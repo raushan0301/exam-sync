@@ -7,6 +7,7 @@ const ibmPlexSans = IBM_Plex_Sans({
   weight: ['400', '500', '600'],
   variable: '--font-sans',
   display: 'swap',
+  preload: false,
 });
 
 const ibmPlexMono = IBM_Plex_Mono({
@@ -14,6 +15,7 @@ const ibmPlexMono = IBM_Plex_Mono({
   weight: ['400', '500'],
   variable: '--font-mono',
   display: 'swap',
+  preload: false,
 });
 
 export const metadata = {
