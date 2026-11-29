@@ -119,6 +119,7 @@ export default function FacultyPage() {
   const columns: DataTableColumn<Faculty>[] = [
     { key: 'employeeCode', header: 'Employee Code', render: (f) => <span className="font-mono text-xs">{f.employeeCode}</span> },
     { key: 'name', header: 'Name', render: (f) => f.name },
+    { key: 'email', header: 'Email', render: (f) => <span className="text-xs text-text-muted">{f.email ?? '—'}</span> },
     { key: 'department', header: 'Department', render: (f) => departmentById.get(f.departmentId)?.name ?? f.departmentId },
     { key: 'status', header: 'Status', render: (f) => <StatusBadge status={f.status} /> },
   ];

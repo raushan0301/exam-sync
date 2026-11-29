@@ -137,7 +137,7 @@ export class StudentsService {
     return this.accessRepository.findScoped(id, actor);
   }
 
-  async list(params: ListStudentsParams): Promise<PaginatedResult<Student>> {
+  async list(params: ListStudentsParams): Promise<PaginatedResult<Student & { email: string | null }>> {
     const limit = resolveLimit(params.limit);
 
     const rows = await this.prisma.student.findMany({
@@ -156,9 +156,16 @@ export class StudentsService {
           : {}),
       },
       orderBy: { createdAt: 'asc' },
+      include: { user: { select: { email: true } } },
     });
 
-    return toPaginatedResult(rows, limit);
+    // Flatten the nested user.email into a top-level email field for the client
+    const items: (Student & { email: string | null })[] = rows.map(({ user, ...student }) => ({
+      ...student,
+      email: user?.email ?? null,
+    }));
+
+    return toPaginatedResult(items, limit);
   }
 
   async update(id: string, dto: UpdateStudentDto, actor: AuthenticatedUser): Promise<Student> {

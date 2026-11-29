@@ -227,6 +227,8 @@ export interface Student {
   batchId: string;
   rollNumber: string;
   status: AcademicStatus;
+  /** Email from the linked User row — included by ADMIN list endpoint. */
+  email: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -238,6 +240,8 @@ export interface Faculty {
   departmentId: string;
   employeeCode: string;
   status: AcademicStatus;
+  /** Email from the linked User row — included by ADMIN list endpoint. */
+  email: string | null;
   createdAt: string;
   updatedAt: string;
 }

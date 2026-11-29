@@ -129,6 +129,7 @@ export default function StudentsPage() {
   const columns: DataTableColumn<Student>[] = [
     { key: 'rollNumber', header: 'Roll No.', render: (s) => <span className="font-mono text-xs">{s.rollNumber}</span> },
     { key: 'name', header: 'Name', render: (s) => s.name },
+    { key: 'email', header: 'Email', render: (s) => <span className="text-xs text-text-muted">{s.email ?? '—'}</span> },
     { key: 'program', header: 'Program', render: (s) => programById.get(s.programId)?.name ?? s.programId },
     { key: 'batch', header: 'Batch', render: (s) => (batchById.get(s.batchId) ? `${batchById.get(s.batchId)!.section}/${batchById.get(s.batchId)!.subsection} (${batchById.get(s.batchId)!.year})` : s.batchId) },
     { key: 'status', header: 'Status', render: (s) => <StatusBadge status={s.status} /> },
