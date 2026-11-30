@@ -13,6 +13,7 @@ import {
   toIncidentApiPayload,
   type IncidentFormValues,
 } from '@/components/incident/IncidentForm';
+import type { SeatingAssignment } from '@/lib/queries/types';
 
 export default function NewIncidentPage() {
   const router = useRouter();
@@ -23,9 +24,22 @@ export default function NewIncidentPage() {
     defaultValues: defaultIncidentFormValues(),
   });
 
-  async function onSubmit(values: IncidentFormValues) {
+  async function onSubmit(values: IncidentFormValues, selectedAssignments: SeatingAssignment[]) {
     try {
-      await createMutation.mutateAsync(toIncidentApiPayload(values));
+      if (selectedAssignments.length > 1) {
+        for (const a of selectedAssignments) {
+          await createMutation.mutateAsync(
+            toIncidentApiPayload({
+              ...values,
+              seat_id: a.seatId,
+              student_id: a.studentId,
+              quiz_id: a.quizId,
+            }),
+          );
+        }
+      } else {
+        await createMutation.mutateAsync(toIncidentApiPayload(values));
+      }
       router.push('/faculty/incidents');
     } catch (err) {
       form.setError('root', { message: mapError(err).description });

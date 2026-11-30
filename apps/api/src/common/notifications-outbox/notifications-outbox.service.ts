@@ -70,23 +70,38 @@ export class NotificationsOutboxService {
     tx: Prisma.TransactionClient | PrismaService | undefined,
     params: QueueNotificationParams,
   ): Promise<void> {
+    await this.queueMany(tx, [params]);
+  }
+
+  /**
+   * Batch variant of `queue` — inserts all notification rows in a single
+   * `createMany` round-trip so high-fan-out operations (e.g. finalizing a
+   * seating plan for 100+ students) don't blow interactive transaction timeouts.
+   */
+  async queueMany(
+    tx: Prisma.TransactionClient | PrismaService | undefined,
+    items: QueueNotificationParams[],
+  ): Promise<void> {
+    if (items.length === 0) return;
     const client = tx ?? this.prisma;
     await client.notification.createMany({
-      data: REQUIRED_CHANNELS.map((channel) => ({
-        recipientType: params.recipientType,
-        recipientId: params.recipientId,
-        eventType: params.eventType,
-        channel,
-        payload: params.payload as Prisma.InputJsonValue,
-        idempotencyKey: buildIdempotencyKey({
-          eventType: params.eventType,
-          channel,
+      data: items.flatMap((params) =>
+        REQUIRED_CHANNELS.map((channel) => ({
           recipientType: params.recipientType,
           recipientId: params.recipientId,
-          entityId: params.entityId,
-          entityVersion: params.entityVersion,
-        }),
-      })),
+          eventType: params.eventType,
+          channel,
+          payload: params.payload as Prisma.InputJsonValue,
+          idempotencyKey: buildIdempotencyKey({
+            eventType: params.eventType,
+            channel,
+            recipientType: params.recipientType,
+            recipientId: params.recipientId,
+            entityId: params.entityId,
+            entityVersion: params.entityVersion,
+          }),
+        })),
+      ),
       skipDuplicates: true,
     });
   }

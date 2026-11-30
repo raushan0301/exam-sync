@@ -1,8 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, ConfirmationDialog, EmptyState, ErrorState, Select, SkeletonText, StatusBadge } from '@/components/ui';
 import { SeatMap } from '@/components/seating/SeatMap';
+import { apiFetch } from '@/lib/api-client';
+import { hasStoredSession } from '@/lib/token-storage';
+import { queryKeys } from '@/lib/queries/queryKeys';
 import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { useCurrentSeatingPlan } from '@/lib/queries/useCurrentSeatingPlan';
 import { useSeatingPlan } from '@/lib/queries/useSeatingPlan';
@@ -15,7 +19,7 @@ import {
   isFinalizeHardViolations409,
 } from '@/lib/mutations/useSeatingMutations';
 import { mapError } from '@/lib/error-mapping';
-import type { ExamSessionDetail, ExamSessionRoom, SeatingAssignment, SeatingStrategyName } from '@/lib/queries/types';
+import type { ExamSessionDetail, ExamSessionRoom, SeatingAssignment, SeatingGenerationSummary, SeatingPlan, SeatingStrategyName } from '@/lib/queries/types';
 
 const STRATEGY_OPTIONS: { value: SeatingStrategyName; label: string; description: string }[] = [
   { value: 'SEQUENTIAL', label: 'Sequential', description: 'Fills seats row by row in roster order — no mixing.' },
@@ -81,8 +85,121 @@ export interface SeatingPanelProps {
 }
 
 export function SeatingPanel({ session, readOnly = false, paused = false, onRequestMoreRooms }: SeatingPanelProps) {
+  const queryClient = useQueryClient();
+  const plannedChoice: ColumnChoice = session.emptyColumnsPlanned === true ? 'skip' : session.emptyColumnsPlanned === false ? 'keep' : 'unset';
+  const [bulkStrategy, setBulkStrategy] = useState<SeatingStrategyName>('SEQUENTIAL');
+  const [bulkColumnChoice, setBulkColumnChoice] = useState<ColumnChoice>(plannedChoice);
+  const [bulkGenerating, setBulkGenerating] = useState(false);
+  const [bulkFinalizing, setBulkFinalizing] = useState(false);
+  const [finalizeAllOpen, setFinalizeAllOpen] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkSuccess, setBulkSuccess] = useState<string | null>(null);
+
+  const currentPlanQueries = useQueries({
+    queries: session.rooms.map((room) => ({
+      queryKey: queryKeys.currentSeatingPlan(session.id, room.id),
+      queryFn: () => apiFetch<{ seating_plan_id: string | null }>(`/exam-sessions/${session.id}/seating/current?room_id=${room.id}`),
+      enabled: hasStoredSession() && !!session.id && !!room.id,
+      staleTime: 0,
+    })),
+  });
+
+  const planIds = currentPlanQueries.map((q) => q.data?.seating_plan_id ?? null);
+  const planDetailQueries = useQueries({
+    queries: planIds.map((id) => ({
+      queryKey: queryKeys.seatingPlan(id ?? ''),
+      queryFn: () => apiFetch<SeatingPlan>(`/seating-plans/${id}`),
+      enabled: hasStoredSession() && !!id,
+      staleTime: 10_000,
+    })),
+  });
+
   if (session.rooms.length === 0) {
     return <EmptyState title="No rooms allocated yet" description="Allocate rooms to this session before seating can be generated." />;
+  }
+
+  const showBulkControls = session.status === 'SEATING_GENERATION' && !readOnly && !paused;
+  const validatedPlans = planDetailQueries
+    .map((q) => q.data)
+    .filter((p): p is SeatingPlan => !!p && p.status === 'VALIDATED');
+  const finalizedCount = planDetailQueries.filter((q) => q.data?.status === 'FINALIZED').length;
+  const nonFinalizedRoomsCount = session.rooms.length - finalizedCount;
+
+  async function onGenerateAll() {
+    setBulkError(null);
+    setBulkSuccess(null);
+    setBulkGenerating(true);
+    try {
+      let generated = 0;
+      const errors: string[] = [];
+
+      for (let i = 0; i < session.rooms.length; i++) {
+        const room = session.rooms[i];
+        const existingPlan = planDetailQueries[i]?.data;
+        if (existingPlan?.status === 'FINALIZED') continue;
+
+        const endpoint = existingPlan
+          ? `/exam-sessions/${session.id}/seating/regenerate`
+          : `/exam-sessions/${session.id}/seating/generate`;
+
+        try {
+          await apiFetch<SeatingGenerationSummary>(endpoint, {
+            method: 'POST',
+            body: {
+              room_id: room.id,
+              strategy: bulkStrategy,
+              skip_alternate_columns: bulkColumnChoice === 'skip',
+            },
+          });
+          generated++;
+        } catch (err) {
+          errors.push(`Room ${room.roomNumber}: ${mapError(err).description}`);
+        }
+      }
+
+      await queryClient.invalidateQueries({ queryKey: queryKeys.examSession(session.id) });
+      await queryClient.invalidateQueries({ queryKey: ['seating-plans'] });
+
+      if (errors.length > 0) {
+        setBulkError(errors.join(' '));
+      } else if (generated > 0) {
+        setBulkSuccess(`Generated seating for ${generated} room${generated === 1 ? '' : 's'}.`);
+      }
+    } finally {
+      setBulkGenerating(false);
+    }
+  }
+
+  async function onFinalizeAll() {
+    setBulkError(null);
+    setBulkSuccess(null);
+    setBulkFinalizing(true);
+    try {
+      let finalized = 0;
+      const errors: string[] = [];
+
+      for (const plan of validatedPlans) {
+        try {
+          await apiFetch<SeatingPlan>(`/seating-plans/${plan.id}/finalize`, { method: 'POST' });
+          finalized++;
+        } catch (err) {
+          const room = session.rooms.find((r) => r.id === plan.roomId);
+          errors.push(`Room ${room?.roomNumber ?? plan.roomId}: ${mapError(err).description}`);
+        }
+      }
+
+      await queryClient.invalidateQueries({ queryKey: queryKeys.examSession(session.id) });
+      await queryClient.invalidateQueries({ queryKey: ['seating-plans'] });
+      setFinalizeAllOpen(false);
+
+      if (errors.length > 0) {
+        setBulkError(errors.join(' '));
+      } else if (finalized > 0) {
+        setBulkSuccess(`Finalized seating for ${finalized} room${finalized === 1 ? '' : 's'}.`);
+      }
+    } finally {
+      setBulkFinalizing(false);
+    }
   }
 
   return (
@@ -93,6 +210,80 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
           their seating again the usual way. Withdraw the request in the Rooms step to carry on right now.
         </Alert>
       )}
+
+      {showBulkControls && (
+        <Card
+          header={
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-text">All Rooms ({session.rooms.length})</h3>
+                <p className="text-xs text-text-muted">
+                  Generate seating or finalize all validated rooms in one click.
+                  {finalizedCount > 0 && ` ${finalizedCount} of ${session.rooms.length} finalized.`}
+                </p>
+              </div>
+              {validatedPlans.length > 0 && (
+                <Button
+                  size="sm"
+                  onClick={() => setFinalizeAllOpen(true)}
+                  disabled={bulkGenerating || bulkFinalizing}
+                >
+                  Finalize All ({validatedPlans.length})
+                </Button>
+              )}
+            </div>
+          }
+          padding="dense"
+        >
+          <div className="flex flex-col gap-3">
+            {bulkError && <Alert color="danger" dismissible>{bulkError}</Alert>}
+            {bulkSuccess && <Alert color="success" dismissible>{bulkSuccess}</Alert>}
+
+            {nonFinalizedRoomsCount > 0 && (
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="w-56">
+                  <Select
+                    label="Strategy (all rooms)"
+                    value={bulkStrategy}
+                    onChange={(e) => setBulkStrategy(e.target.value as SeatingStrategyName)}
+                    options={STRATEGY_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                  />
+                </div>
+                <div className="w-64">
+                  <Select
+                    label="Empty alternate columns?"
+                    value={bulkColumnChoice}
+                    onChange={(e) => setBulkColumnChoice(e.target.value as ColumnChoice)}
+                    options={[
+                      { value: 'unset', label: 'Select an option…' },
+                      { value: 'keep', label: 'No — use every column' },
+                      { value: 'skip', label: 'Yes — leave every 2nd column empty' },
+                    ]}
+                  />
+                </div>
+                <Button
+                  onClick={onGenerateAll}
+                  loading={bulkGenerating}
+                  disabled={bulkColumnChoice === 'unset' || bulkFinalizing}
+                >
+                  Generate Seating for All Rooms
+                </Button>
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
+
+      <ConfirmationDialog
+        open={finalizeAllOpen}
+        onOpenChange={setFinalizeAllOpen}
+        title="Finalize seating for all validated rooms?"
+        description={`This will lock seating and send seat notifications for ${validatedPlans.length} room${validatedPlans.length === 1 ? '' : 's'}. Once finalized, those plans cannot be regenerated.`}
+        confirmLabel={`Finalize All (${validatedPlans.length})`}
+        loading={bulkFinalizing}
+        onConfirm={onFinalizeAll}
+      />
+
       {session.rooms.map((room) => (
         <RoomSeatingCard key={room.id} session={session} room={room} readOnly={readOnly} paused={paused} onRequestMoreRooms={onRequestMoreRooms} />
       ))}

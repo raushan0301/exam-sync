@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { FormProvider, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Alert } from '@/components/ui/Alert';
@@ -160,6 +161,15 @@ function LoginPageInner() {
             </Button>
           </form>
         </FormProvider>
+
+        <div className="mt-6 border-t border-border pt-4 text-center">
+          <Link
+            href="/developers"
+            className="text-xs text-text-muted hover:text-text transition-colors"
+          >
+            Meet the team →
+          </Link>
+        </div>
       </div>
     </main>
   );

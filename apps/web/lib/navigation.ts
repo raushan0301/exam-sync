@@ -73,7 +73,6 @@ export const ADMIN_NAV: NavEntry[] = [
   { label: 'Rooms', href: '/admin/rooms' },
   { label: 'Incidents', href: '/admin/incidents', badgeKey: 'incidents' },
   { label: 'Reports', href: '/admin/reports' },
-  { label: 'Notifications', href: '/admin/notifications', badgeKey: 'notifications' },
   { label: 'Audit Log', href: '/admin/audit-log' },
   { label: 'System Health', href: '/admin/system-health' },
 ];

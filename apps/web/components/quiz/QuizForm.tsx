@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useForm, FormProvider, Controller } from 'react-hook-form';
 import { z } from 'zod';
 import { Input, Select, Textarea, DateInput, TimeInput, Checkbox, FormField, Button, Alert } from '@/components/ui';
 import { useSubjects } from '@/lib/queries/useSubjects';
 import { useBatches } from '@/lib/queries/useBatches';
+import { useMyFaculty } from '@/lib/queries/useFaculty';
+import { useFacultyAssignments } from '@/lib/queries/useFacultyAssignments';
 import { useEligibleStudentCount } from '@/lib/queries/useEligibleStudentCount';
 import type { Quiz } from '@/lib/queries/types';
 
@@ -111,17 +113,111 @@ export interface QuizFormProps {
 export function QuizForm({ form, onSubmit, submitLabel, submitting, rootError, autoFillStudentCount = false }: QuizFormProps) {
   const { data: subjectsData } = useSubjects({ all: true, isActive: true });
   const { data: batchesData } = useBatches({ all: true, status: 'ACTIVE' });
-  const subjectOptions = (subjectsData?.items ?? []).map((s) => ({ value: s.id, label: `${s.code} — ${s.name}` }));
-  const batches = batchesData?.items ?? [];
+  const { data: myFaculty, isLoading: facultyLoading } = useMyFaculty();
+  const { data: assignmentsData, isLoading: assignmentsLoading } = useFacultyAssignments(myFaculty?.id, { all: true });
+  const loadingAssignments = facultyLoading || (!!myFaculty?.id && assignmentsLoading);
+
+  const watchedSubjectId = form.watch('subject_id');
+  const watchedBatchIds = form.watch('batch_ids');
+  const watchedAcademicYear = form.watch('academic_year');
+  const watchedSemester = form.watch('semester');
+
+  const activeAssignments = useMemo(
+    () => (assignmentsData?.items ?? []).filter((a) => !a.endedAt),
+    [assignmentsData],
+  );
+  // Scope strictly to the faculty's assignments whenever a Faculty profile resolves.
+  // Falls back to all subjects/batches only for non-faculty actors (e.g. Admin edit mode).
+  const scopeToFaculty = !!myFaculty?.id;
+  const hasAssignments = activeAssignments.length > 0;
+
+  // Scope subjects to the faculty's active assignments when available.
+  const subjectOptions = useMemo(() => {
+    if (loadingAssignments) return [];
+    const allSubjects = subjectsData?.items ?? [];
+    if (!scopeToFaculty) {
+      return allSubjects.map((s) => ({ value: s.id, label: `${s.code} — ${s.name}` }));
+    }
+    const assignedIds = new Set(activeAssignments.map((a) => a.subjectId));
+    return allSubjects
+      .filter((s) => assignedIds.has(s.id) || s.id === watchedSubjectId)
+      .map((s) => ({ value: s.id, label: `${s.code} — ${s.name}` }));
+  }, [subjectsData, loadingAssignments, scopeToFaculty, activeAssignments, watchedSubjectId]);
+
+  // Scope batches to the selected subject's active assignments when available.
+  const subjectAssignments = useMemo(
+    () => activeAssignments.filter((a) => a.subjectId === watchedSubjectId),
+    [activeAssignments, watchedSubjectId],
+  );
+
+  const batches = useMemo(() => {
+    const allBatches = batchesData?.items ?? [];
+    if (!scopeToFaculty) return allBatches;
+    if (!watchedSubjectId) return [];
+    const assignedBatchIds = new Set(subjectAssignments.map((a) => a.batchId));
+    return allBatches.filter((b) => assignedBatchIds.has(b.id));
+  }, [batchesData, scopeToFaculty, watchedSubjectId, subjectAssignments]);
+
+  // Derive valid academic years & semesters from matching active assignments.
+  const matchingAssignments = useMemo(() => {
+    if (subjectAssignments.length === 0) return [];
+    if (watchedBatchIds.length === 0) return subjectAssignments;
+    const selectedSet = new Set(watchedBatchIds);
+    const filtered = subjectAssignments.filter((a) => selectedSet.has(a.batchId));
+    return filtered.length > 0 ? filtered : subjectAssignments;
+  }, [subjectAssignments, watchedBatchIds]);
+
+  const yearOptions = useMemo(() => {
+    const years = Array.from(new Set(matchingAssignments.map((a) => a.academicYear))).sort().reverse();
+    return years.map((y) => ({ value: y, label: y }));
+  }, [matchingAssignments]);
+
+  const semesterOptions = useMemo(() => {
+    const forYear = watchedAcademicYear
+      ? matchingAssignments.filter((a) => a.academicYear === watchedAcademicYear)
+      : matchingAssignments;
+    const source = forYear.length > 0 ? forYear : matchingAssignments;
+    const semesters = Array.from(new Set(source.map((a) => a.semester))).sort((a, b) => a - b);
+    return semesters.map((s) => ({ value: String(s), label: `Semester ${s}` }));
+  }, [matchingAssignments, watchedAcademicYear]);
+
+  // When subject changes in create mode, prune batches not assigned to it (and auto-check if only 1 batch).
+  useEffect(() => {
+    if (!autoFillStudentCount || !hasAssignments || !watchedSubjectId) return;
+    if (subjectAssignments.length === 0) return;
+    const validIds = new Set(batches.map((b) => b.id));
+    const pruned = watchedBatchIds.filter((id) => validIds.has(id));
+    if (pruned.length !== watchedBatchIds.length) {
+      form.setValue('batch_ids', pruned, { shouldValidate: true });
+    } else if (batches.length === 1 && watchedBatchIds.length === 0) {
+      form.setValue('batch_ids', [batches[0].id], { shouldValidate: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFillStudentCount, hasAssignments, watchedSubjectId, batches]);
+
+  // Auto-select academic year & semester from matching assignments when creating a quiz.
+  useEffect(() => {
+    if (!autoFillStudentCount || yearOptions.length === 0) return;
+    const validYears = yearOptions.map((o) => o.value);
+    if (!watchedAcademicYear || !validYears.includes(watchedAcademicYear)) {
+      form.setValue('academic_year', validYears[0], { shouldValidate: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFillStudentCount, yearOptions]);
+
+  useEffect(() => {
+    if (!autoFillStudentCount || semesterOptions.length === 0) return;
+    const validSemesters = semesterOptions.map((o) => Number(o.value));
+    if (!watchedSemester || !validSemesters.includes(Number(watchedSemester))) {
+      form.setValue('semester', validSemesters[0], { shouldValidate: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoFillStudentCount, semesterOptions]);
 
   // Auto-fills "Number of Students" from real enrollment as soon as
   // subject + batches + academic year + semester are all picked — the
   // faculty can still freely overwrite it; once they've typed their own
   // value (`isDirty`), a later batch/subject change no longer clobbers it.
-  const watchedSubjectId = form.watch('subject_id');
-  const watchedBatchIds = form.watch('batch_ids');
-  const watchedAcademicYear = form.watch('academic_year');
-  const watchedSemester = form.watch('semester');
   const eligibleCountQuery = useEligibleStudentCount({
     subjectId: autoFillStudentCount ? watchedSubjectId : '',
     batchIds: autoFillStudentCount ? watchedBatchIds : [],
@@ -140,19 +236,33 @@ export function QuizForm({ form, onSubmit, submitLabel, submitting, rootError, a
     <FormProvider {...form}>
       <form className="flex flex-col gap-4" onSubmit={form.handleSubmit(onSubmit)}>
         {rootError && <Alert color="danger">{rootError}</Alert>}
+        {scopeToFaculty && !loadingAssignments && !hasAssignments && (
+          <Alert color="warning">
+            You have no active teaching assignments yet. Ask an administrator to assign you to a subject and batch before creating a quiz.
+          </Alert>
+        )}
 
         <FormField<QuizFormValues> name="title" label="Title" required>
           {(field) => <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} />}
         </FormField>
 
-        <FormField<QuizFormValues> name="subject_id" label="Subject" required>
+        <FormField<QuizFormValues>
+          name="subject_id"
+          label="Subject"
+          required
+          description={
+            hasAssignments
+              ? 'Showing only subjects assigned to you.'
+              : undefined
+          }
+        >
           {(field) => (
             <Select
               {...field}
               value={(field.value as string) ?? ''}
               onChange={(e) => field.onChange(e.target.value)}
               options={subjectOptions}
-              placeholder="Select a subject"
+              placeholder={loadingAssignments ? 'Loading assigned subjects…' : 'Select a subject'}
             />
           )}
         </FormField>
@@ -160,51 +270,98 @@ export function QuizForm({ form, onSubmit, submitLabel, submitting, rootError, a
         <Controller
           name="batch_ids"
           control={form.control}
-          render={({ field, fieldState }) => (
-            <div className="flex flex-col gap-2">
-              <span className="text-sm font-medium text-text">
-                Batches <span className="text-danger-text">*</span>
-              </span>
-              <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded border border-border p-2">
-                {batches.length === 0 && <p className="text-sm text-text-muted">No active batches available.</p>}
-                {batches.map((b) => {
-                  const checked = (field.value as string[]).includes(b.id);
-                  return (
-                    <Checkbox
-                      key={b.id}
-                      label={`${b.section}/${b.subsection} (${b.year})`}
-                      checked={checked}
-                      onChange={(e) => {
-                        const current = field.value as string[];
-                        field.onChange(e.target.checked ? [...current, b.id] : current.filter((id) => id !== b.id));
-                      }}
-                    />
-                  );
-                })}
+          render={({ field, fieldState }) => {
+            const currentSelected = field.value as string[];
+            const allSelected = batches.length > 0 && batches.every((b) => currentSelected.includes(b.id));
+
+            return (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-sm font-medium text-text">
+                      Batches <span className="text-danger-text">*</span>
+                    </span>
+                    {hasAssignments && watchedSubjectId && subjectAssignments.length > 0 && (
+                      <span className="text-xs text-text-muted">Filtered to batches assigned for this subject</span>
+                    )}
+                  </div>
+                  {batches.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => field.onChange(allSelected ? [] : batches.map((b) => b.id))}
+                      className="text-xs font-medium text-primary-600 hover:text-primary-800 transition-colors"
+                    >
+                      {allSelected ? 'Clear all' : 'Select all'}
+                    </button>
+                  )}
+                </div>
+                <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded border border-border p-2">
+                  {scopeToFaculty && !watchedSubjectId ? (
+                    <p className="text-sm text-text-muted">Select a subject first to see its assigned batches.</p>
+                  ) : batches.length === 0 ? (
+                    <p className="text-sm text-text-muted">No active batches available.</p>
+                  ) : (
+                    batches.map((b) => {
+                      const checked = currentSelected.includes(b.id);
+                      return (
+                        <Checkbox
+                          key={b.id}
+                          label={`${b.section}/${b.subsection} (${b.year})`}
+                          checked={checked}
+                          onChange={(e) => {
+                            field.onChange(e.target.checked ? [...currentSelected, b.id] : currentSelected.filter((id) => id !== b.id));
+                          }}
+                        />
+                      );
+                    })
+                  )}
+                </div>
+                {fieldState.error && (
+                  <p role="alert" className="text-xs text-danger-text">
+                    {fieldState.error.message}
+                  </p>
+                )}
               </div>
-              {fieldState.error && (
-                <p role="alert" className="text-xs text-danger-text">
-                  {fieldState.error.message}
-                </p>
-              )}
-            </div>
-          )}
+            );
+          }}
         />
 
         <div className="grid grid-cols-2 gap-4">
           <FormField<QuizFormValues> name="academic_year" label="Academic Year" required>
-            {(field) => <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} placeholder="2025-2026" />}
+            {(field) =>
+              yearOptions.length > 0 ? (
+                <Select
+                  {...field}
+                  value={(field.value as string) ?? ''}
+                  onChange={(e) => field.onChange(e.target.value)}
+                  options={yearOptions}
+                  placeholder="Select academic year"
+                />
+              ) : (
+                <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} placeholder="2025-2026" />
+              )
+            }
           </FormField>
           <FormField<QuizFormValues> name="semester" label="Semester" required>
-            {(field) => (
-              <Input
-                type="number"
-                min={1}
-                {...field}
-                value={(field.value as number | string) ?? ''}
-                onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
-              />
-            )}
+            {(field) =>
+              semesterOptions.length > 0 ? (
+                <Select
+                  {...field}
+                  value={field.value !== undefined && field.value !== null ? String(field.value) : ''}
+                  onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
+                  options={semesterOptions}
+                  placeholder="Select semester"
+                />
+              ) : (
+                <Input
+                  type="number"
+                  min={1}
+                  {...field}
+                  value={(field.value as number | string) ?? ''}
+                  onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
+                />
+              )
+            }
           </FormField>
         </div>
 
@@ -242,7 +399,7 @@ export function QuizForm({ form, onSubmit, submitLabel, submitting, rootError, a
           </FormField>
         </div>
 
-        <FormField<QuizFormValues> name="quiz_type" label="Quiz Type">
+        <FormField<QuizFormValues> name="quiz_type" label="Exam Type">
           {(field) => <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} placeholder="QUIZ, MIDTERM, FINAL…" />}
         </FormField>
 

@@ -20,6 +20,8 @@ export interface SeatMapProps {
   coloring?: 'subject' | 'attendance' | 'incident';
   /** `coloring="incident"` only: the currently-picked seat, highlighted distinctly from other occupied seats. */
   selectedSeatId?: string;
+  /** `coloring="incident"` only: multiple picked seats (bulk selection), highlighted distinctly. */
+  selectedSeatIds?: string[];
   /** `coloring="incident"` only: called when an occupied seat is clicked. Empty seats are not clickable. */
   onIncidentSeatClick?: (assignment: SeatingAssignment) => void;
   /**
@@ -95,9 +97,15 @@ export function SeatMap({
   onAttendanceSeatClick,
   attendanceOverrideBySeatId,
   selectedSeatId,
+  selectedSeatIds,
   onIncidentSeatClick,
 }: SeatMapProps) {
   const [openSeatId, setOpenSeatId] = useState<string | null>(null);
+  const selectedSeatSet = useMemo(() => {
+    const set = new Set(selectedSeatIds ?? []);
+    if (selectedSeatId) set.add(selectedSeatId);
+    return set;
+  }, [selectedSeatId, selectedSeatIds]);
 
   const assignmentBySeatId = useMemo(() => {
     const map = new Map<string, SeatingAssignment>();
@@ -147,7 +155,7 @@ export function SeatMap({
 
   function seatColor(assignment: SeatingAssignment | undefined, seatId: string): string | undefined {
     if (!assignment) return undefined;
-    if (isIncidentMode && seatId === selectedSeatId) return SELECTED_INCIDENT_COLOR;
+    if (isIncidentMode && selectedSeatSet.has(seatId)) return SELECTED_INCIDENT_COLOR;
     if (isAttendanceMode) {
       const status = effectiveStatus(seatId);
       return status ? ATTENDANCE_COLORS[status] : UNMARKED_COLOR;
@@ -158,7 +166,7 @@ export function SeatMap({
   function seatLabel(assignment: SeatingAssignment | undefined, seatId: string, seatLabelText: string): string {
     if (!assignment) return `Seat ${seatLabelText}, empty`;
     if (isIncidentMode) {
-      const selectedText = seatId === selectedSeatId ? ', selected' : '';
+      const selectedText = selectedSeatSet.has(seatId) ? ', selected' : '';
       return `Seat ${seatLabelText}, ${assignment.student.name} (${assignment.student.rollNumber})${selectedText}`;
     }
     if (isAttendanceMode) {
@@ -301,8 +309,8 @@ export function SeatMap({
               <dd className="inline text-text">{openAssignment.student.name}</dd>
             </div>
             <div>
-              <dt className="inline text-text-muted">Quiz: </dt>
-              <dd className="inline text-text">{openAssignment.quiz.title}</dd>
+              <dt className="inline text-text-muted">Roll No.: </dt>
+              <dd className="inline font-mono text-xs text-text">{openAssignment.student.rollNumber}</dd>
             </div>
           </dl>
           {/* Deliberately no edit/reassign/swap action here — read-only, see component doc comment. */}

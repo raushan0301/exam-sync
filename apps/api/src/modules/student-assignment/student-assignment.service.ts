@@ -125,52 +125,109 @@ export class StudentAssignmentService {
       // transaction, so a concurrent assign-students/roster-add for a
       // DIFFERENT, overlapping-time session touching the same student
       // can't race past this one undetected (ADR-003).
-      const quizResults = await runSerializable(this.prisma, async (tx) => {
-        const conflictResult = await this.conflictEngine.checkSessionAssembly(
-          {
-            examSessionId,
-            quizIds: [quizId],
-            sessionDate: session.sessionDate,
-            startTime: session.startTime,
-            endTime: session.endTime,
-          },
-          tx,
-        );
-        // Conflict Engine messages already carry the student's name/roll
-        // number and the conflicting session's name (see
-        // ConflictEngineService.checkSessionAssembly) — reuse that
-        // human-readable text per student instead of building a fresh
-        // message from the raw id here.
-        const conflictMessageByStudentId = new Map(
-          conflictResult.hard.filter((d) => d.type === 'STUDENT_OVERLAP' && d.studentId).map((d) => [d.studentId!, d.message]),
-        );
+      const quizResults = await runSerializable(
+        this.prisma,
+        async (tx) => {
+          const conflictResult = await this.conflictEngine.checkSessionAssembly(
+            {
+              examSessionId,
+              quizIds: [quizId],
+              sessionDate: session.sessionDate,
+              startTime: session.startTime,
+              endTime: session.endTime,
+            },
+            tx,
+          );
+          // Conflict Engine messages already carry the student's name/roll
+          // number and the conflicting session's name (see
+          // ConflictEngineService.checkSessionAssembly) — reuse that
+          // human-readable text per student instead of building a fresh
+          // message from the raw id here.
+          const conflictMessageByStudentId = new Map(
+            conflictResult.hard.filter((d) => d.type === 'STUDENT_OVERLAP' && d.studentId).map((d) => [d.studentId!, d.message]),
+          );
 
-        const rows: ImportRowResult[] = [];
-        for (const chunk of this.chunk(eligibleStudentIds, ASSIGNMENT_CHUNK_SIZE)) {
-          for (const studentId of chunk) {
-            const conflictMessage = conflictMessageByStudentId.get(studentId);
-            if (conflictMessage) {
-              rows.push({
-                row: 0, // renumbered below, once merged across all quizzes
-                status: 'FAILURE',
-                error: conflictMessage,
-              });
-              continue;
+          const rows: ImportRowResult[] = [];
+          const canBulkWrite =
+            typeof tx.quizStudentAssignment.createMany === 'function' &&
+            typeof tx.quizStudentAssignment.updateMany === 'function';
+
+          if (canBulkWrite) {
+            const assignableIds: string[] = [];
+            for (const studentId of eligibleStudentIds) {
+              const conflictMessage = conflictMessageByStudentId.get(studentId);
+              if (conflictMessage) {
+                rows.push({ row: 0, status: 'FAILURE', error: conflictMessage });
+              } else {
+                assignableIds.push(studentId);
+              }
             }
-            try {
-              await this.upsertAssignment(quizId, examSessionId, studentId, tx);
-              rows.push({ row: 0, status: 'SUCCESS', id: `${quizId}:${studentId}` });
-            } catch (err) {
-              rows.push({
-                row: 0,
-                status: 'FAILURE',
-                error: err instanceof Error ? err.message : 'Unknown error',
+
+            const now = new Date();
+            for (const chunk of this.chunk(assignableIds, ASSIGNMENT_CHUNK_SIZE)) {
+              const existing = await tx.quizStudentAssignment.findMany({
+                where: { quizId, studentId: { in: chunk } },
+                select: { studentId: true },
               });
+              const existingSet = new Set(existing.map((r) => r.studentId));
+              const toUpdate = chunk.filter((id) => existingSet.has(id));
+              const toCreate = chunk.filter((id) => !existingSet.has(id));
+
+              if (toUpdate.length > 0) {
+                await tx.quizStudentAssignment.updateMany({
+                  where: { quizId, studentId: { in: toUpdate } },
+                  data: {
+                    examSessionId,
+                    status: QuizStudentAssignmentStatus.ASSIGNED,
+                    assignedAt: now,
+                    cancelledAt: null,
+                  },
+                });
+              }
+              if (toCreate.length > 0) {
+                await tx.quizStudentAssignment.createMany({
+                  data: toCreate.map((studentId) => ({
+                    quizId,
+                    examSessionId,
+                    studentId,
+                    status: QuizStudentAssignmentStatus.ASSIGNED,
+                  })),
+                  skipDuplicates: true,
+                });
+              }
+              for (const studentId of chunk) {
+                rows.push({ row: 0, status: 'SUCCESS', id: `${quizId}:${studentId}` });
+              }
+            }
+          } else {
+            for (const chunk of this.chunk(eligibleStudentIds, ASSIGNMENT_CHUNK_SIZE)) {
+              for (const studentId of chunk) {
+                const conflictMessage = conflictMessageByStudentId.get(studentId);
+                if (conflictMessage) {
+                  rows.push({
+                    row: 0, // renumbered below, once merged across all quizzes
+                    status: 'FAILURE',
+                    error: conflictMessage,
+                  });
+                  continue;
+                }
+                try {
+                  await this.upsertAssignment(quizId, examSessionId, studentId, tx);
+                  rows.push({ row: 0, status: 'SUCCESS', id: `${quizId}:${studentId}` });
+                } catch (err) {
+                  rows.push({
+                    row: 0,
+                    status: 'FAILURE',
+                    error: err instanceof Error ? err.message : 'Unknown error',
+                  });
+                }
+              }
             }
           }
-        }
-        return rows;
-      });
+          return rows;
+        },
+        { maxWait: 10_000, timeout: 60_000 },
+      );
 
       for (const row of quizResults) {
         rowNumber += 1;

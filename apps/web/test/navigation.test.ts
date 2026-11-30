@@ -43,10 +43,9 @@ describe('nav config data shape', () => {
     }
   });
 
-  it('ADMIN nav includes a Notifications item with an href', () => {
+  it('ADMIN nav does not include Notifications in the sidebar (accessed via header bell)', () => {
     const item = ADMIN_NAV.find((e) => !isNavGroup(e) && e.label === 'Notifications');
-    expect(item).toBeTruthy();
-    expect((item as { href?: string }).href).toBe('/admin/notifications');
+    expect(item).toBeUndefined();
   });
 
   it('FACULTY nav has 7 top-level entries including Dashboard and Notifications', () => {

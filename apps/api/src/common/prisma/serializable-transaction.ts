@@ -24,12 +24,14 @@ const MAX_ATTEMPTS = 3;
 export async function runSerializable<T>(
   prisma: PrismaService,
   fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  options?: { maxWait?: number; timeout?: number },
 ): Promise<T> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       return await prisma.$transaction(fn, {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        ...options,
       });
     } catch (err) {
       lastError = err;

@@ -6,6 +6,8 @@ import { Card, Alert, SkeletonText, ErrorState, EmptyState, StatusBadge } from '
 import { SeatMap } from '@/components/seating/SeatMap';
 import { AttendanceQuickMarkPanel } from '@/components/exam-session/AttendanceQuickMarkPanel';
 import { useExamSession } from '@/lib/queries/useExamSession';
+import { useMyFaculty } from '@/lib/queries/useFaculty';
+import { useInvigilationDuties } from '@/lib/queries/useInvigilationDuties';
 import { useSeatingPlan } from '@/lib/queries/useSeatingPlan';
 import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { useSessionAttendance } from '@/lib/queries/useSessionAttendance';
@@ -38,8 +40,10 @@ import type { Attendance, AttendanceStatus, ExamSessionRoom, SeatingAssignment, 
 export default function FacultyAttendanceMarkingPage() {
   const params = useParams<{ id: string }>();
   const sessionQuery = useExamSession(params.id);
+  const myFacultyQuery = useMyFaculty();
+  const dutiesQuery = useInvigilationDuties(myFacultyQuery.data?.id, { all: true });
 
-  if (sessionQuery.isLoading) {
+  if (sessionQuery.isLoading || myFacultyQuery.isLoading || (!!myFacultyQuery.data?.id && dutiesQuery.isLoading)) {
     return (
       <Card>
         <SkeletonText lines={6} />
@@ -53,6 +57,16 @@ export default function FacultyAttendanceMarkingPage() {
 
   const session = sessionQuery.data;
   if (!session) return null;
+
+  const assignedRoomIds = new Set(
+    (dutiesQuery.data?.items ?? [])
+      .filter((d) => d.examSessionId === session.id)
+      .map((d) => d.roomId),
+  );
+  // Scope strictly to rooms the faculty is assigned to invigilate once their Faculty profile resolves.
+  const visibleRooms = myFacultyQuery.data?.id
+    ? session.rooms.filter((r) => assignedRoomIds.has(r.id))
+    : session.rooms;
 
   if (session.status !== 'IN_PROGRESS') {
     return (
@@ -80,8 +94,13 @@ export default function FacultyAttendanceMarkingPage() {
       </div>
       {session.rooms.length === 0 ? (
         <EmptyState title="No rooms allocated" description="This session has no allocated rooms yet." />
+      ) : visibleRooms.length === 0 ? (
+        <EmptyState
+          title="No rooms assigned to you"
+          description="You are not assigned as an invigilator for any room in this exam session."
+        />
       ) : (
-        session.rooms.map((room) => <RoomAttendanceCard key={room.id} examSessionId={session.id} room={room} />)
+        visibleRooms.map((room) => <RoomAttendanceCard key={room.id} examSessionId={session.id} room={room} />)
       )}
     </div>
   );

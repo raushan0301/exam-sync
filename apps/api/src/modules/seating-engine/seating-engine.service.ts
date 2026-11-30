@@ -402,62 +402,73 @@ export class SeatingEngineService {
       ).map((s) => [s.id, s.userId]),
     );
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      // Atomic conditional update, not a plain `update` — the VALIDATED
-      // check above is a separate read outside this transaction, so two
-      // concurrent `finalize` calls on the same plan could both pass it
-      // before either commits. Guarding the WHERE on `status: VALIDATED`
-      // means only the first transaction's write actually matches; the
-      // second gets `count: 0` and cleanly 409s instead of both
-      // committing and double-queuing every SEAT_ASSIGNED notification
-      // plus a duplicate audit row.
-      const { count } = await tx.seatingPlan.updateMany({
-        where: { id: planId, status: SeatingPlanStatus.VALIDATED },
-        data: { status: SeatingPlanStatus.FINALIZED, finalizedAt: new Date() },
-      });
-      if (count === 0) {
-        throw new ConflictException('This seating plan was already finalized by a concurrent request.');
-      }
-      const finalized = await tx.seatingPlan.findUniqueOrThrow({ where: { id: planId } });
-
-      for (const assignment of persistedAssignments) {
-        const recipientId = studentUserIds.get(assignment.studentId);
-        if (!recipientId) {
-          continue;
-        }
-        await this.notificationsOutbox.queue(tx, {
-          recipientType: NotificationRecipientType.STUDENT,
-          recipientId,
-          eventType: NotificationEventType.SEAT_ASSIGNED,
-          entityId: `${finalized.id}:${assignment.studentId}`,
-          entityVersion: finalized.finalizedAt?.toISOString() ?? finalized.id,
-          payload: {
-            seating_plan_id: finalized.id,
-            exam_session_id: finalized.examSessionId,
-            room_label: roomLabel,
-            seat_label: seatLabels.get(assignment.seatId) ?? assignment.seatId,
-            quiz_id: assignment.quizId,
-            session_name: session?.name ?? null,
-            session_date: session?.sessionDate ? new Date(session.sessionDate).toISOString().slice(0, 10) : null,
-            start_time: session?.startTime ?? null,
-          },
+    const updated = await this.prisma.$transaction(
+      async (tx) => {
+        // Atomic conditional update, not a plain `update` — the VALIDATED
+        // check above is a separate read outside this transaction, so two
+        // concurrent `finalize` calls on the same plan could both pass it
+        // before either commits. Guarding the WHERE on `status: VALIDATED`
+        // means only the first transaction's write actually matches; the
+        // second gets `count: 0` and cleanly 409s instead of both
+        // committing and double-queuing every SEAT_ASSIGNED notification
+        // plus a duplicate audit row.
+        const { count } = await tx.seatingPlan.updateMany({
+          where: { id: planId, status: SeatingPlanStatus.VALIDATED },
+          data: { status: SeatingPlanStatus.FINALIZED, finalizedAt: new Date() },
         });
-      }
+        if (count === 0) {
+          throw new ConflictException('This seating plan was already finalized by a concurrent request.');
+        }
+        const finalized = await tx.seatingPlan.findUniqueOrThrow({ where: { id: planId } });
 
-      await this.auditHook.record(
-        {
-          actor,
-          action: 'UPDATE',
-          entityType: 'SeatingPlan',
-          entityId: planId,
-          oldValue: { status: plan.status },
-          newValue: { status: finalized.status },
-        },
-        tx,
-      );
+        const notifications = persistedAssignments.flatMap((assignment) => {
+          const recipientId = studentUserIds.get(assignment.studentId);
+          if (!recipientId) return [];
+          return [
+            {
+              recipientType: NotificationRecipientType.STUDENT,
+              recipientId,
+              eventType: NotificationEventType.SEAT_ASSIGNED,
+              entityId: `${finalized.id}:${assignment.studentId}`,
+              entityVersion: finalized.finalizedAt?.toISOString() ?? finalized.id,
+              payload: {
+                seating_plan_id: finalized.id,
+                exam_session_id: finalized.examSessionId,
+                room_label: roomLabel,
+                seat_label: seatLabels.get(assignment.seatId) ?? assignment.seatId,
+                quiz_id: assignment.quizId,
+                session_name: session?.name ?? null,
+                session_date: session?.sessionDate ? new Date(session.sessionDate).toISOString().slice(0, 10) : null,
+                start_time: session?.startTime ?? null,
+              },
+            },
+          ];
+        });
 
-      return finalized;
-    });
+        if (typeof this.notificationsOutbox.queueMany === 'function') {
+          await this.notificationsOutbox.queueMany(tx, notifications);
+        } else {
+          for (const notification of notifications) {
+            await this.notificationsOutbox.queue(tx, notification);
+          }
+        }
+
+        await this.auditHook.record(
+          {
+            actor,
+            action: 'UPDATE',
+            entityType: 'SeatingPlan',
+            entityId: planId,
+            oldValue: { status: plan.status },
+            newValue: { status: finalized.status },
+          },
+          tx,
+        );
+
+        return finalized;
+      },
+      { maxWait: 10_000, timeout: 60_000 },
+    );
 
     return updated;
   }

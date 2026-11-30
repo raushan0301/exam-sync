@@ -85,7 +85,7 @@ export function toIncidentApiPayload(values: IncidentFormValues) {
 
 export interface IncidentFormProps {
   form: ReturnType<typeof useForm<IncidentFormValues>>;
-  onSubmit: (values: IncidentFormValues) => void | Promise<void>;
+  onSubmit: (values: IncidentFormValues, selectedAssignments: SeatingAssignment[]) => void | Promise<void>;
   submitLabel: string;
   submitting?: boolean;
   rootError?: string;
@@ -105,12 +105,12 @@ function dutyLabel(duty: InvigilatorDuty): string {
  */
 function IncidentSeatPicker({
   duty,
-  selectedSeatId,
+  selectedSeatIds,
   onPick,
   onClear,
 }: {
   duty: InvigilatorDuty;
-  selectedSeatId: string | undefined;
+  selectedSeatIds: string[];
   onPick: (assignment: SeatingAssignment) => void;
   onClear: () => void;
 }) {
@@ -168,13 +168,13 @@ function IncidentSeatPicker({
         seats={seatsQuery.data ?? []}
         assignments={planQuery.data.assignments}
         coloring="incident"
-        selectedSeatId={selectedSeatId}
+        selectedSeatIds={selectedSeatIds}
         onIncidentSeatClick={onPick}
       />
-      {selectedSeatId && (
+      {selectedSeatIds.length > 0 && (
         <div className="flex justify-end">
           <Button type="button" variant="secondary" size="sm" onClick={onClear}>
-            Clear seat selection
+            {selectedSeatIds.length > 1 ? 'Clear all selections' : 'Clear seat selection'}
           </Button>
         </div>
       )}
@@ -202,6 +202,7 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
   const myFacultyQuery = useMyFaculty();
   const dutiesQuery = useInvigilationDuties(myFacultyQuery.data?.id, { all: true });
   const [selectedDutyId, setSelectedDutyId] = useState<string>('');
+  const [selectedAssignments, setSelectedAssignments] = useState<SeatingAssignment[]>([]);
 
   // Only sessions still active/in-process are reportable — a COMPLETED
   // session has attendance already locked (BR-035) and a CANCELLED one
@@ -210,34 +211,40 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
     (d) => d.examSession.status !== 'COMPLETED' && d.examSession.status !== 'CANCELLED',
   );
   const selectedDuty = duties.find((d) => d.id === selectedDutyId);
-  const selectedSeatId = form.watch('seat_id');
-  const selectedStudentId = form.watch('student_id');
+
+  function syncFormSelection(next: SeatingAssignment[]) {
+    const first = next[0];
+    form.setValue('seat_id', first?.seatId ?? '');
+    form.setValue('student_id', first?.studentId ?? '');
+    form.setValue('quiz_id', first?.quizId ?? '');
+  }
 
   function onDutyChange(dutyId: string) {
     setSelectedDutyId(dutyId);
     const duty = duties.find((d) => d.id === dutyId);
     form.setValue('exam_session_id', duty?.examSessionId ?? '', { shouldValidate: true });
     form.setValue('room_id', duty?.roomId ?? '');
-    form.setValue('seat_id', '');
-    form.setValue('student_id', '');
-    form.setValue('quiz_id', '');
+    setSelectedAssignments([]);
+    syncFormSelection([]);
   }
 
   function onSeatPick(assignment: SeatingAssignment) {
-    form.setValue('seat_id', assignment.seatId);
-    form.setValue('student_id', assignment.studentId);
-    form.setValue('quiz_id', assignment.quizId);
+    setSelectedAssignments((prev) => {
+      const exists = prev.some((a) => a.seatId === assignment.seatId);
+      const next = exists ? prev.filter((a) => a.seatId !== assignment.seatId) : [...prev, assignment];
+      syncFormSelection(next);
+      return next;
+    });
   }
 
   function onClearSeat() {
-    form.setValue('seat_id', '');
-    form.setValue('student_id', '');
-    form.setValue('quiz_id', '');
+    setSelectedAssignments([]);
+    syncFormSelection([]);
   }
 
   return (
     <FormProvider {...form}>
-      <form className="flex flex-col gap-4" onSubmit={form.handleSubmit(onSubmit)}>
+      <form className="flex flex-col gap-4" onSubmit={form.handleSubmit((values) => onSubmit(values, selectedAssignments))}>
         {rootError && <Alert color="danger">{rootError}</Alert>}
 
         {myFacultyQuery.isError && (
@@ -332,24 +339,53 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
         {selectedDuty && (
           <div className="flex flex-col gap-2 rounded border border-border p-3">
             <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-text">Involve a specific student (optional)</p>
-              {selectedStudentId && <span className="text-xs text-text-muted">Student attached to this report</span>}
+              <p className="text-sm font-medium text-text">Involve specific student(s) (optional)</p>
+              {selectedAssignments.length > 0 && (
+                <span className="text-xs font-medium text-primary-700">
+                  {selectedAssignments.length} student{selectedAssignments.length === 1 ? '' : 's'} selected
+                </span>
+              )}
             </div>
             <p className="text-xs text-text-muted">
-              Load this room&apos;s seat map and click the student&apos;s seat to attach them to this report.
+              Load this room&apos;s seat map and click one or more student seats to attach them to this report. Click a selected seat again to deselect it.
             </p>
             <IncidentSeatPicker
               duty={selectedDuty}
-              selectedSeatId={selectedSeatId || undefined}
+              selectedSeatIds={selectedAssignments.map((a) => a.seatId)}
               onPick={onSeatPick}
               onClear={onClearSeat}
             />
+            {selectedAssignments.length > 0 && (
+              <div className="mt-2 flex flex-col gap-1.5 rounded border border-border bg-neutral-50 p-2.5">
+                <span className="text-xs font-medium text-text">Selected Students</span>
+                <ul className="flex flex-wrap gap-2">
+                  {selectedAssignments.map((a) => (
+                    <li
+                      key={a.seatId}
+                      className="inline-flex items-center gap-2 rounded border border-border bg-surface px-2.5 py-1 text-xs"
+                    >
+                      <span className="font-mono text-text-muted">{a.seat.seatLabel}</span>
+                      <span className="font-medium text-text">{a.student.name}</span>
+                      <span className="font-mono text-text-muted">({a.student.rollNumber})</span>
+                      <button
+                        type="button"
+                        onClick={() => onSeatPick(a)}
+                        aria-label={`Remove ${a.student.name}`}
+                        className="ml-0.5 text-text-muted hover:text-danger-text"
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
 
         <div className="flex justify-end">
           <Button type="submit" loading={submitting}>
-            {submitLabel}
+            {selectedAssignments.length > 1 ? `${submitLabel} (${selectedAssignments.length} Students)` : submitLabel}
           </Button>
         </div>
       </form>

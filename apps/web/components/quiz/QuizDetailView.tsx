@@ -45,7 +45,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
   const [rejectReason, setRejectReason] = useState('');
   // The admin's note about the room request — sent with Approve/Reject so it is saved however the admin ordered their clicks.
   const [roomNote, setRoomNote] = useState('');
-  const [conflictMessage, setConflictMessage] = useState<string | null>(null);
+  const [conflictAlert, setConflictAlert] = useState<{ title: string; message: string; color: 'warning' | 'danger' } | null>(null);
 
   const updateMutation = useUpdateQuiz(quizId);
   const submitMutation = useSubmitQuiz(quizId);
@@ -83,7 +83,11 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
       setEditing(false);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setConflictMessage('This quiz was changed by someone else since you loaded it. Refresh to see the latest version before editing again.');
+        setConflictAlert({
+          title: 'Changed by someone else',
+          message: 'This quiz was changed by someone else since you loaded it. Refresh to see the latest version before editing again.',
+          color: 'warning',
+        });
         quizQuery.refetch();
       } else {
         editForm.setError('root', { message: specificForbiddenMessage(err) ?? mapError(err).description });
@@ -102,13 +106,35 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
   }
 
   async function onApprove() {
+    setConflictAlert(null);
     try {
       await approveMutation.mutateAsync({ version: quiz!.version, roomNote });
       setApproveOpen(false);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setConflictMessage('This quiz was changed by someone else since you loaded it. It has been refreshed — please review and try again.');
+        const isVersionMismatch =
+          err.message.toLowerCase().includes('version') ||
+          err.message.toLowerCase().includes('modified since');
+        if (isVersionMismatch) {
+          setConflictAlert({
+            title: 'Changed by someone else',
+            message: 'This quiz was changed by someone else since you loaded it. It has been refreshed — please review and try again.',
+            color: 'warning',
+          });
+        } else {
+          setConflictAlert({
+            title: 'Cannot approve quiz',
+            message: err.message,
+            color: 'danger',
+          });
+        }
         quizQuery.refetch();
+      } else {
+        setConflictAlert({
+          title: 'Cannot approve quiz',
+          message: specificForbiddenMessage(err) ?? mapError(err).description,
+          color: 'danger',
+        });
       }
       setApproveOpen(false);
     }
@@ -129,9 +155,9 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      {conflictMessage && (
-        <Alert color="warning" title="Changed by someone else" dismissible>
-          {conflictMessage}
+      {conflictAlert && (
+        <Alert color={conflictAlert.color} title={conflictAlert.title} dismissible>
+          {conflictAlert.message}
         </Alert>
       )}
 
@@ -204,7 +230,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
               <dd className="text-text">{quiz.studentCount ?? '—'}</dd>
             </div>
             <div>
-              <dt className="text-text-muted">Quiz Type</dt>
+              <dt className="text-text-muted">Exam Type</dt>
               <dd className="text-text">{quiz.quizType ?? '—'}</dd>
             </div>
             <div>

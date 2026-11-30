@@ -1,7 +1,10 @@
 'use client';
 
-import { useState } from 'react';
-import { Alert, Button, ConfirmationDialog, EmptyState, ErrorState, Modal, Select, SkeletonText } from '@/components/ui';
+import { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Alert, Button, ConfirmationDialog, EmptyState, ErrorState, Input, Modal, Select, SkeletonText } from '@/components/ui';
+import { apiFetch } from '@/lib/api-client';
+import { queryKeys } from '@/lib/queries/queryKeys';
 import { useFaculty } from '@/lib/queries/useFaculty';
 import { useSessionInvigilators } from '@/lib/queries/useInvigilationDuties';
 import { useAssignInvigilator, useRemoveInvigilator } from '@/lib/mutations/useInvigilationMutations';
@@ -27,11 +30,20 @@ export interface InvigilatorPanelProps {
  * state.
  */
 export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanelProps) {
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [roomId, setRoomId] = useState('');
   const [facultyId, setFacultyId] = useState('');
+  const [facultySearch, setFacultySearch] = useState('');
   const [role, setRole] = useState<InvigilatorRole>('LEAD_INVIGILATOR');
   const [removing, setRemoving] = useState<Invigilator | null>(null);
+
+  // Bulk-assign modal state: one { facultyId, role } entry per room.
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkSearch, setBulkSearch] = useState('');
+  const [bulkRows, setBulkRows] = useState<Record<string, { facultyId: string; role: InvigilatorRole }>>({});
+  const [bulkPending, setBulkPending] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
 
   const facultyQuery = useFaculty({ all: true, status: 'ACTIVE' });
   const invigilatorsQuery = useSessionInvigilators(session.id, { all: true });
@@ -48,6 +60,13 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
   // again automatically, since this just re-derives from the live list.
   const alreadyAssignedFacultyIds = new Set((invigilatorsQuery.data?.items ?? []).map((inv) => inv.facultyId));
   const assignableFaculty = (facultyQuery.data?.items ?? []).filter((f) => !alreadyAssignedFacultyIds.has(f.id));
+  const filteredFaculty = useMemo(() => {
+    const q = facultySearch.trim().toLowerCase();
+    if (!q) return assignableFaculty;
+    return assignableFaculty.filter(
+      (f) => f.name.toLowerCase().includes(q) || f.employeeCode.toLowerCase().includes(q) || f.id === facultyId,
+    );
+  }, [assignableFaculty, facultySearch, facultyId]);
 
   async function onAssign() {
     try {
@@ -55,6 +74,7 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
       setOpen(false);
       setRoomId('');
       setFacultyId('');
+      setFacultySearch('');
       setRole('LEAD_INVIGILATOR');
     } catch {
       // surfaced below via assignMutation.error, keep the modal open
@@ -71,10 +91,55 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
     }
   }
 
+  function openBulkModal() {
+    const initial: Record<string, { facultyId: string; role: InvigilatorRole }> = {};
+    for (const r of session.rooms) {
+      initial[r.id] = { facultyId: '', role: 'LEAD_INVIGILATOR' };
+    }
+    setBulkRows(initial);
+    setBulkSearch('');
+    setBulkError(null);
+    setBulkOpen(true);
+  }
+
+  const bulkSelectedEntries = Object.entries(bulkRows).filter(([, entry]) => !!entry.facultyId);
+
+  async function onBulkAssign() {
+    if (bulkSelectedEntries.length === 0) return;
+    setBulkPending(true);
+    setBulkError(null);
+    const errors: string[] = [];
+
+    for (const [targetRoomId, entry] of bulkSelectedEntries) {
+      try {
+        await apiFetch<Invigilator>(`/exam-sessions/${session.id}/invigilators`, {
+          method: 'POST',
+          body: { room_id: targetRoomId, faculty_id: entry.facultyId, role: entry.role },
+        });
+      } catch (err) {
+        const roomLabel = roomById.get(targetRoomId)?.roomNumber ?? targetRoomId;
+        errors.push(`Room ${roomLabel}: ${mapError(err).description}`);
+      }
+    }
+
+    await queryClient.invalidateQueries({ queryKey: queryKeys.examSession(session.id) });
+    await queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'invigilators', session.id] });
+    setBulkPending(false);
+
+    if (errors.length > 0) {
+      setBulkError(errors.join(' '));
+    } else {
+      setBulkOpen(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-3">
       {!readOnly && (
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-2">
+          <Button size="sm" variant="secondary" onClick={openBulkModal} disabled={session.rooms.length === 0}>
+            Bulk Assign
+          </Button>
           <Button size="sm" onClick={() => setOpen(true)} disabled={session.rooms.length === 0}>
             Assign Invigilator
           </Button>
@@ -124,7 +189,10 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
         open={open}
         onOpenChange={(next) => {
           setOpen(next);
-          if (!next) assignMutation.reset();
+          if (!next) {
+            assignMutation.reset();
+            setFacultySearch('');
+          }
         }}
         title="Assign Invigilator"
         description="Assign a faculty member to invigilate a specific room for this session."
@@ -157,21 +225,128 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
               ...session.rooms.map((r) => ({ value: r.id, label: `${r.building} · Room ${r.roomNumber}` })),
             ]}
           />
-          <Select
-            label="Faculty"
-            value={facultyId}
-            onChange={(e) => setFacultyId(e.target.value)}
-            options={[
-              { value: '', label: 'Select a faculty member…' },
-              ...assignableFaculty.map((f) => ({ value: f.id, label: f.name })),
-            ]}
-          />
+          <div className="flex flex-col gap-2">
+            <Input
+              label="Search Faculty"
+              value={facultySearch}
+              onChange={(e) => setFacultySearch(e.target.value)}
+              placeholder="Search by name or employee code…"
+            />
+            <Select
+              label="Faculty"
+              value={facultyId}
+              onChange={(e) => setFacultyId(e.target.value)}
+              options={[
+                {
+                  value: '',
+                  label: filteredFaculty.length === 0 ? 'No matching faculty found' : 'Select a faculty member…',
+                },
+                ...filteredFaculty.map((f) => ({ value: f.id, label: `${f.name} (${f.employeeCode})` })),
+              ]}
+            />
+          </div>
           <Select
             label="Role"
             value={role}
             onChange={(e) => setRole(e.target.value as InvigilatorRole)}
             options={ROLE_OPTIONS}
           />
+        </div>
+      </Modal>
+
+      <Modal
+        open={bulkOpen}
+        onOpenChange={(next) => {
+          setBulkOpen(next);
+          if (!next) setBulkError(null);
+        }}
+        title="Bulk Assign Invigilators"
+        description="Assign a faculty member and role for each room in one go."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setBulkOpen(false)} disabled={bulkPending}>
+              Cancel
+            </Button>
+            <Button onClick={onBulkAssign} loading={bulkPending} disabled={bulkSelectedEntries.length === 0}>
+              Assign All ({bulkSelectedEntries.length})
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          {bulkError && (
+            <Alert color="danger" title="Some assignments failed">
+              {bulkError}
+            </Alert>
+          )}
+
+          <Input
+            label="Search Faculty"
+            value={bulkSearch}
+            onChange={(e) => setBulkSearch(e.target.value)}
+            placeholder="Filter faculty by name or employee code…"
+          />
+
+          <div className="flex max-h-80 flex-col gap-3 overflow-y-auto pr-1">
+            {session.rooms.map((room) => {
+              const row = bulkRows[room.id] ?? { facultyId: '', role: 'LEAD_INVIGILATOR' as InvigilatorRole };
+              const existingInRoom = (invigilatorsQuery.data?.items ?? []).filter((inv) => inv.roomId === room.id);
+              const selectedElsewhere = new Set(
+                Object.entries(bulkRows)
+                  .filter(([rId, val]) => rId !== room.id && !!val.facultyId)
+                  .map(([, val]) => val.facultyId),
+              );
+
+              const q = bulkSearch.trim().toLowerCase();
+              const options = assignableFaculty.filter((f) => {
+                if (selectedElsewhere.has(f.id) && f.id !== row.facultyId) return false;
+                if (!q) return true;
+                return f.name.toLowerCase().includes(q) || f.employeeCode.toLowerCase().includes(q) || f.id === row.facultyId;
+              });
+
+              return (
+                <div key={room.id} className="flex flex-col gap-2 rounded border border-border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-text">
+                      {room.building} · Room {room.roomNumber}
+                    </span>
+                    {existingInRoom.length > 0 && (
+                      <span className="text-xs text-text-muted">
+                        Current: {existingInRoom.map((inv) => facultyById.get(inv.facultyId)?.name ?? inv.facultyId).join(', ')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <Select
+                      aria-label={`Faculty for Room ${room.roomNumber}`}
+                      value={row.facultyId}
+                      onChange={(e) =>
+                        setBulkRows((prev) => ({
+                          ...prev,
+                          [room.id]: { ...row, facultyId: e.target.value },
+                        }))
+                      }
+                      options={[
+                        { value: '', label: options.length === 0 ? 'No matching faculty' : 'Skip / choose later…' },
+                        ...options.map((f) => ({ value: f.id, label: `${f.name} (${f.employeeCode})` })),
+                      ]}
+                    />
+                    <Select
+                      aria-label={`Role for Room ${room.roomNumber}`}
+                      value={row.role}
+                      onChange={(e) =>
+                        setBulkRows((prev) => ({
+                          ...prev,
+                          [room.id]: { ...row, role: e.target.value as InvigilatorRole },
+                        }))
+                      }
+                      options={ROLE_OPTIONS}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </Modal>
 
