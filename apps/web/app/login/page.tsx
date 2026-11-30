@@ -117,8 +117,12 @@ function LoginPageInner() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background px-4">
-      <div className="w-full max-w-sm rounded-lg border border-border bg-surface p-6 shadow-sm sm:p-8">
+    <main
+      className="relative flex min-h-screen items-center justify-center bg-cover bg-center bg-no-repeat px-4"
+      style={{ backgroundImage: "url('/login-bg.jpg')" }}
+    >
+      <div className="absolute inset-0 bg-black/35" aria-hidden="true" />
+      <div className="relative z-10 w-full max-w-sm rounded-lg border border-neutral-300/80 bg-neutral-100/90 p-6 shadow-xl backdrop-blur-md sm:p-8">
         <h1 className="mb-1 text-xl font-semibold text-text">Exam-Sync</h1>
         <p className="mb-6 text-sm text-text-muted">Sign in to continue.</p>
 
@@ -139,6 +143,7 @@ function LoginPageInner() {
                   type="email"
                   autoComplete="email"
                   disabled={login.isPending}
+                  className="bg-neutral-200/75 border-neutral-300/90 focus:bg-neutral-100"
                 />
               )}
             </FormField>
@@ -152,6 +157,7 @@ function LoginPageInner() {
                   type="password"
                   autoComplete="current-password"
                   disabled={login.isPending}
+                  className="bg-neutral-200/75 border-neutral-300/90 focus:bg-neutral-100"
                 />
               )}
             </FormField>
