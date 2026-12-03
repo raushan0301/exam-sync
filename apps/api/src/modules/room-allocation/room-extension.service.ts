@@ -20,6 +20,7 @@ import { FacultyService } from '../faculty';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { RoomSuggestionService, SuggestedRoom } from './room-suggestion.service';
 import { packMixed } from './mixed-room-packing';
+import { copySharedRoomInvigilators } from './shared-room-invigilators';
 import { describeLocation, nearestToExistingPlan, PoolRoom } from './room-suggestion-planner';
 import { ApproveRoomRequestDto, CreateRoomRequestDto, RejectRoomRequestByAdminDto } from './dto/room-extension.dto';
 
@@ -442,6 +443,10 @@ export class RoomExtensionService {
           await tx.examSessionRoomStudent.createMany({ data: slice.map((studentId) => ({ examSessionRoomId: roomRowId!, quizId: placement.quizId, studentId })), skipDuplicates: true });
         }
       }
+
+      // A newly added room shared with another exam keeps that exam's invigilators (one duty for the shared room).
+      const newRoomIds = orderedRoomIds.filter((rid) => !analysis.sessionRooms.some((r) => r.roomId === rid) && rowIdByRoom.has(rid));
+      await copySharedRoomInvigilators(tx, request.examSessionId, newRoomIds, session);
 
       // The not-finalized rooms' old seating no longer matches their students: supersede it (they show "not generated yet").
       await tx.seatingPlan.updateMany({

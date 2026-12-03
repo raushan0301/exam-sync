@@ -59,15 +59,20 @@ export interface SessionStatusProgressProps {
    * done and "Assign Invigilator" becomes the current step instead.
    */
   seatingReady?: boolean;
+  /**
+   * Every allocated room has at least one invigilator (the backend's real gate). When given, the "Assign Invigilator"
+   * step is only done once ALL rooms are covered — one room with an invigilator is not enough to start the exam.
+   */
+  allRoomsInvigilated?: boolean;
 }
 
-export function SessionStatusProgress({ status, invigilatorCount, seatingReady }: SessionStatusProgressProps) {
+export function SessionStatusProgress({ status, invigilatorCount, seatingReady, allRoomsInvigilated }: SessionStatusProgressProps) {
   if (status === 'CANCELLED') {
     return <p className="text-sm text-danger-text">This exam session was cancelled.</p>;
   }
 
   const currentIndex = PROGRESSION.findIndex((p) => p.status === status);
-  const hasInvigilator = (invigilatorCount ?? 0) > 0;
+  const hasInvigilator = allRoomsInvigilated ?? (invigilatorCount ?? 0) > 0;
   // Seating is functionally complete but the enum hasn't (and, per the
   // invigilator gate, correctly can't) advance yet — treat "Seating
   // Generation" as done and shift "current" onto "Assign Invigilator".
@@ -83,7 +88,8 @@ export function SessionStatusProgress({ status, invigilatorCount, seatingReady }
   steps.splice(seatingGenerationIndex + 1, 0, {
     key: 'INVIGILATION',
     label: 'Assign Invigilator',
-    done: hasInvigilator,
+    // Past Seating Generation the backend has already checked every room has one.
+    done: hasInvigilator || currentIndex > seatingGenerationIndex,
     current: waitingOnInvigilatorOnly,
   });
 

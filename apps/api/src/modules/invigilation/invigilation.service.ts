@@ -21,6 +21,15 @@ import { FacultyService } from '../faculty';
 import { ConflictEngineService } from '../conflict-engine';
 import { CreateInvigilatorDto } from './dto/create-invigilator.dto';
 
+/** Exams that are over: their invigilators are the record of who watched, never removed. */
+const REMOVAL_CLOSED_STATUSES: ExamSessionStatus[] = [ExamSessionStatus.COMPLETED, ExamSessionStatus.CANCELLED];
+/** Exams past "ready" (seating finalized / students notified / running): every room must keep at least one invigilator. */
+const KEEP_ONE_INVIGILATOR_STATUSES: ExamSessionStatus[] = [
+  ExamSessionStatus.FINALIZED,
+  ExamSessionStatus.NOTIFIED,
+  ExamSessionStatus.IN_PROGRESS,
+];
+
 export interface ListDutiesParams {
   cursor?: string;
   limit?: number;
@@ -39,6 +48,11 @@ export interface InvigilatorDuty extends ExamInvigilator {
   room: { building: string; roomNumber: string };
   /** The quizzes this session's students sit in this room, with how many students each — one card can list both exams of a shared room. */
   quizzes: { quizId: string; title: string; students: number }[];
+}
+
+/** A session's invigilator row, plus the other exams (sharing the room at an overlapping time) this same duty covers. */
+export interface SessionInvigilator extends ExamInvigilator {
+  sharedWith: string[];
 }
 
 /**
@@ -344,16 +358,56 @@ export class InvigilationService {
     if (!invigilator || invigilator.examSessionId !== examSessionId) {
       throw new NotFoundException();
     }
+    if (REMOVAL_CLOSED_STATUSES.includes(session.status)) {
+      throw new ConflictException(
+        'This exam session is completed or cancelled, so its invigilators are kept as the record and cannot be removed.',
+      );
+    }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.examInvigilator.delete({ where: { id: invigilatorId } });
-      // The shared room's other exam loses the same invigilator (it is one duty).
-      const partners = await this.sharedRoomPartners(tx, examSessionId, invigilator.roomId, session);
-      if (partners.length > 0) {
-        await tx.examInvigilator.deleteMany({
-          where: { examSessionId: { in: partners }, roomId: invigilator.roomId, facultyId: invigilator.facultyId },
+      // The shared room's other exam loses the same invigilator (it is one duty) — except a partner exam that is
+      // already over, whose record stays as it was.
+      const partnerIds = await this.sharedRoomPartners(tx, examSessionId, invigilator.roomId, session);
+      const partnerRows = partnerIds.length
+        ? await tx.examInvigilator.findMany({
+            where: {
+              examSessionId: { in: partnerIds },
+              roomId: invigilator.roomId,
+              facultyId: invigilator.facultyId,
+              examSession: { status: { notIn: REMOVAL_CLOSED_STATUSES } },
+            },
+          })
+        : [];
+      if (partnerRows.length > 0) {
+        await tx.examInvigilator.deleteMany({ where: { id: { in: partnerRows.map((r) => r.id) } } });
+        for (const row of partnerRows) {
+          await this.auditHook.record(
+            { actor, action: 'UPDATE', entityType: 'ExamInvigilator', entityId: row.id, oldValue: row, newValue: null, reason: 'Removed from the shared room' },
+            tx,
+          );
+        }
+      }
+
+      // Every room needs at least one invigilator. A session that was only ready to start goes back a step; one that
+      // is already finalized / notified / running can't lose the room's last invigilator (attendance and incidents
+      // need one) — assign a replacement first. Throwing here rolls the whole removal back.
+      const roomLabel = await this.roomLabel(tx, invigilator.roomId);
+      for (const id of [examSessionId, ...partnerRows.map((r) => r.examSessionId)]) {
+        const left = await tx.examInvigilator.count({ where: { examSessionId: id, roomId: invigilator.roomId } });
+        if (left > 0) continue;
+        const affected = await tx.examSession.findUnique({ where: { id }, select: { name: true, status: true } });
+        if (affected && KEEP_ONE_INVIGILATOR_STATUSES.includes(affected.status)) {
+          throw new ConflictException(
+            `This is the only invigilator for Room ${roomLabel} in "${affected.name}", which is already ${affected.status === ExamSessionStatus.IN_PROGRESS ? 'in progress' : 'finalized'}. Assign another invigilator to this room first, then remove this one.`,
+          );
+        }
+        await tx.examSession.updateMany({
+          where: { id, status: ExamSessionStatus.READY_FOR_FINALIZATION },
+          data: { status: ExamSessionStatus.SEATING_GENERATION, version: { increment: 1 } },
         });
       }
+
       // AuditAction has no DELETE member (this codebase's audit log is
       // otherwise append-only over soft-deletes/status changes) — UPDATE
       // with a null newValue is the closest honest mapping for this one
@@ -378,7 +432,7 @@ export class InvigilationService {
         payload: {
           exam_session_id: examSessionId,
           session_name: session.name,
-          room_label: await this.roomLabel(tx, invigilator.roomId),
+          room_label: roomLabel,
           cause: 'REMOVED',
         },
       });
@@ -426,8 +480,8 @@ export class InvigilationService {
     examSessionId: string,
     actor: AuthenticatedUser,
     params: ListDutiesParams,
-  ): Promise<PaginatedResult<ExamInvigilator>> {
-    await this.examSessionsService.findByIdScoped(examSessionId, actor);
+  ): Promise<PaginatedResult<SessionInvigilator>> {
+    const session = await this.examSessionsService.findByIdScoped(examSessionId, actor);
 
     const limit = resolveLimit(params.limit);
     const rows = await this.prisma.examInvigilator.findMany({
@@ -435,7 +489,29 @@ export class InvigilationService {
       orderBy: { assignedAt: 'desc' },
       ...cursorFindManyArgs(params.cursor, limit),
     });
-    return toPaginatedResult(rows, limit);
+
+    // The same duty in another exam that shares the room at an overlapping time (assigned from either exam).
+    const shared =
+      rows.length === 0
+        ? []
+        : await this.prisma.examInvigilator.findMany({
+            where: {
+              examSessionId: { not: examSessionId },
+              OR: rows.map((r) => ({ roomId: r.roomId, facultyId: r.facultyId })),
+              examSession: {
+                status: { not: ExamSessionStatus.CANCELLED },
+                sessionDate: session.sessionDate,
+                startTime: { lt: session.endTime },
+                endTime: { gt: session.startTime },
+              },
+            },
+            select: { roomId: true, facultyId: true, examSession: { select: { name: true } } },
+          });
+    const withShared: SessionInvigilator[] = rows.map((r) => ({
+      ...r,
+      sharedWith: shared.filter((x) => x.roomId === r.roomId && x.facultyId === r.facultyId).map((x) => x.examSession.name),
+    }));
+    return toPaginatedResult(withShared, limit);
   }
 
   /**

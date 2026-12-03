@@ -108,6 +108,20 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   // for everyone. Fixed on the backend to FACULTY-only + ownership-scoped,
   // matching every other action here; mirrored with `!readOnly` below.
   const canStart = !readOnly && session.status === 'READY_FOR_FINALIZATION';
+  // What still blocks "Start Exam Session" while the session sits in Seating Generation: every room needs finalized
+  // seating AND at least one invigilator (ExamSessionsService.maybeAdvanceToReadyForFinalization).
+  const invigilatedRoomIds = new Set((invigilatorsForProgress.data?.items ?? []).map((inv) => inv.roomId));
+  const roomsWithoutInvigilator = invigilatorsForProgress.data ? session.rooms.filter((r) => !invigilatedRoomIds.has(r.id)) : [];
+  const allRoomsInvigilated = invigilatorsForProgress.data ? roomsWithoutInvigilator.length === 0 && session.rooms.length > 0 : undefined;
+  const blockers: string[] = [];
+  if (session.status === 'SEATING_GENERATION') {
+    if (!session.seatingReady) blockers.push('Generate, validate and finalize the seating for every room.');
+    if (roomsWithoutInvigilator.length > 0) {
+      blockers.push(
+        `Assign an invigilator to ${roomsWithoutInvigilator.map((r) => `${r.building}-${r.roomNumber}`).join(', ')} (every room needs one).`,
+      );
+    }
+  }
   const canComplete = !readOnly && session.status === 'IN_PROGRESS';
 
   async function onStart() {
@@ -194,7 +208,18 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
           status={session.status}
           invigilatorCount={invigilatorsForProgress.data?.items.length}
           seatingReady={session.seatingReady}
+          allRoomsInvigilated={allRoomsInvigilated}
         />
+        {!readOnly && blockers.length > 0 && (
+          <Alert color="info" title="Before you can start the exam" className="mt-3">
+            <ul className="list-disc pl-5" data-testid="start-blockers">
+              {blockers.map((b) => (
+                <li key={b}>{b}</li>
+              ))}
+            </ul>
+            <p className="mt-1">The Start Exam Session button appears here once these are done.</p>
+          </Alert>
+        )}
         {startMutation.isError && (
           <Alert color="danger" title="Couldn't start exam session" className="mt-3">
             {mapError(startMutation.error).description}

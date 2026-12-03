@@ -52,6 +52,40 @@ function share(overrides: Partial<RoomShare> = {}): RoomShare {
 }
 
 describe('Room Share Requests page', () => {
+  it('accepts every waiting request with Accept all and reports any that fail', async () => {
+    setTokens(FACULTY_ACCESS_TOKEN, 'r');
+    let rows: RoomShare[] = [
+      share({ id: 'share-1' }),
+      share({ id: 'share-2', room: { id: 'room-2', building: 'B', roomNumber: '108', capacity: 60 } }),
+      share({ id: 'share-3', room: { id: 'room-3', building: 'B', roomNumber: '109', capacity: 60 } }),
+      share({ id: 'share-4', status: 'ACCEPTED' }),
+    ];
+    const acceptedIds: string[] = [];
+    server.use(
+      http.get(`${API_BASE_URL}/room-shares`, () => HttpResponse.json(rows)),
+      http.post(`${API_BASE_URL}/room-shares/:id/accept`, ({ params }) => {
+        if (params.id === 'share-3') {
+          return HttpResponse.json({ statusCode: 409, message: 'This request was already closed.' }, { status: 409 });
+        }
+        acceptedIds.push(params.id as string);
+        rows = rows.map((r) => (r.id === params.id ? { ...r, status: 'ACCEPTED' } : r));
+        return HttpResponse.json(rows.find((r) => r.id === params.id));
+      }),
+    );
+    const user = userEvent.setup();
+
+    renderWithProviders(<RoomShareList />);
+
+    await user.click(await screen.findByRole('button', { name: 'Accept all (3)' }));
+    const list = await screen.findByTestId('accept-all-list');
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+    await user.click(screen.getByRole('button', { name: 'Accept all' }));
+
+    expect(await screen.findByText('Accepted 2 requests.')).toBeInTheDocument();
+    expect(acceptedIds).toEqual(['share-1', 'share-2']);
+    expect(screen.getByText(/1 request could not be accepted — B-109/)).toBeInTheDocument();
+  });
+
   it('lists incoming and outgoing requests and accepts an incoming one', async () => {
     setTokens(FACULTY_ACCESS_TOKEN, 'r');
     let rows: RoomShare[] = [

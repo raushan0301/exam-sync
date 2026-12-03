@@ -197,6 +197,49 @@ describe('Bulk invigilator assignment — all rooms in one request, all or nothi
 });
 
 describe('Invigilator assignment', () => {
+  it('lists the rooms still missing an invigilator as what blocks Start Exam Session', async () => {
+    setUpBaseFixtures({ status: 'SEATING_GENERATION' });
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    const blockers = await screen.findByTestId('start-blockers');
+    expect(within(blockers).getByText(/Assign an invigilator to .*101/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /start exam session/i })).not.toBeInTheDocument();
+  });
+
+  it('shows the invigilator another exam chose for a shared room, and lets this exam add another', async () => {
+    setUpBaseFixtures();
+    server.use(
+      http.get(`${API_BASE_URL}/exam-sessions/:id/invigilators`, () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: 'inv-shared',
+              examSessionId: 'session-1',
+              roomId: 'room-1',
+              facultyId: 'fac-1',
+              role: 'LEAD_INVIGILATOR',
+              assignedAt: '2026-01-01T00:00:00.000Z',
+              createdAt: '2026-01-01T00:00:00.000Z',
+              sharedWith: ['DMS Sessional 1 — Exam'],
+            },
+          ],
+          next_cursor: null,
+        }),
+      ),
+    );
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    const room = await screen.findByTestId('invigilator-room-room-1');
+    expect(await within(room).findByText(/dr\. smith/i)).toBeInTheDocument();
+    expect(within(room).getByText('Shared with DMS Sessional 1 — Exam')).toBeInTheDocument();
+    expect(within(room).getByText('Also covers DMS Sessional 1 — Exam')).toBeInTheDocument();
+
+    await userEvent.click(within(room).getByRole('button', { name: 'Add another' }));
+    const dialog = await screen.findByRole('dialog', { name: /assign invigilator/i });
+    expect(within(dialog).getByLabelText(/room/i)).toHaveValue('room-1');
+    expect(within(dialog).getByLabelText(/role/i)).toHaveValue('ASSISTANT_INVIGILATOR');
+  });
+
   it('assigns an invigilator successfully', async () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
@@ -233,6 +276,42 @@ describe('Invigilator assignment', () => {
 
     await waitFor(() => expect(screen.queryByText(/dr\. smith/i)).not.toBeInTheDocument());
     expect(await screen.findByText(/no invigilators assigned yet/i)).toBeInTheDocument();
+  });
+
+  it('shows why a removal was refused, outside the closed dialog, and keeps the invigilator listed', async () => {
+    setUpBaseFixtures({ status: 'IN_PROGRESS' });
+    setMockInvigilators([
+      { id: 'inv-1', examSessionId: 'session-1', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
+    ]);
+    server.use(
+      http.delete(`${API_BASE_URL}/exam-sessions/:id/invigilators/:invigilatorId`, () =>
+        HttpResponse.json(
+          { statusCode: 409, message: 'This is the only invigilator for Room Main Hall-101 in "Midterm Session", which is already in progress. Assign another invigilator to this room first, then remove this one.' },
+          { status: 409 },
+        ),
+      ),
+    );
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    const row = (await screen.findByText(/dr\. smith/i)).closest('li')!;
+    await userEvent.click(within(row).getByRole('button', { name: /remove/i }));
+    const confirm = await screen.findByRole('dialog', { name: /remove invigilator/i });
+    await userEvent.click(within(confirm).getByRole('button', { name: /^remove$/i }));
+
+    expect(await screen.findByText(/Assign another invigilator to this room first/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: /remove invigilator/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/dr\. smith/i)).toBeInTheDocument();
+  });
+
+  it('has no Remove button once the session is completed', async () => {
+    setUpBaseFixtures({ status: 'COMPLETED' });
+    setMockInvigilators([
+      { id: 'inv-1', examSessionId: 'session-1', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
+    ]);
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    const row = (await screen.findByText(/dr\. smith/i)).closest('li')!;
+    expect(within(row).queryByRole('button', { name: /remove/i })).not.toBeInTheDocument();
   });
 
   it('shows the BR-031 overlap 409 clearly', async () => {

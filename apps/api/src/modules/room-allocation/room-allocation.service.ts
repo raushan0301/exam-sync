@@ -1,3 +1,4 @@
+import { copySharedRoomInvigilators } from './shared-room-invigilators';
 import { packMixed } from './mixed-room-packing';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
@@ -720,7 +721,7 @@ export class RoomAllocationService {
         }
 
         // A room shared with another exam has one invigilator: whoever already watches it watches this exam too.
-        await this.copySharedRoomInvigilators(tx, examSessionId, [...perRoomTotals.keys()], session);
+        await copySharedRoomInvigilators(tx, examSessionId, [...perRoomTotals.keys()], session);
 
         // The real booking now exists, so the seats held for these quizzes have done their job.
         await this.roomHolds.consumeForQuizzes(tx, sessionQuizIds);
@@ -762,34 +763,6 @@ export class RoomAllocationService {
       .catch((err) => this.mapExclusionViolation(err));
 
     return updatedSession;
-  }
-
-  /** Invigilators of other sessions sharing these rooms at an overlapping time are added to this session's rooms too. */
-  private async copySharedRoomInvigilators(
-    tx: Prisma.TransactionClient,
-    examSessionId: string,
-    roomIds: string[],
-    session: Pick<ExamSession, 'sessionDate' | 'startTime' | 'endTime'>,
-  ): Promise<void> {
-    if (roomIds.length === 0) return;
-    const partners = await tx.examInvigilator.findMany({
-      where: {
-        roomId: { in: roomIds },
-        examSessionId: { not: examSessionId },
-        examSession: {
-          status: { not: ExamSessionStatus.CANCELLED },
-          sessionDate: session.sessionDate,
-          startTime: { lt: session.endTime },
-          endTime: { gt: session.startTime },
-        },
-      },
-      select: { roomId: true, facultyId: true, role: true },
-    });
-    if (partners.length === 0) return;
-    await tx.examInvigilator.createMany({
-      data: partners.map((p) => ({ examSessionId, roomId: p.roomId, facultyId: p.facultyId, role: p.role })),
-      skipDuplicates: true,
-    });
   }
 
   /** A session sent back to the Rooms step by a "more rooms" request is decided under Room Requests, never through the first-allocation actions. */

@@ -37,6 +37,9 @@ export function RoomShareList() {
   const [declining, setDeclining] = useState<RoomShare | null>(null);
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [acceptingAll, setAcceptingAll] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   if (sharesQuery.isLoading) return <Card><SkeletonText lines={4} /></Card>;
   if (sharesQuery.isError) {
@@ -45,6 +48,7 @@ export function RoomShareList() {
   const shares = sharesQuery.data ?? [];
   const incoming = shares.filter((s) => s.direction === 'INCOMING');
   const outgoing = shares.filter((s) => s.direction === 'OUTGOING');
+  const pendingIncoming = incoming.filter((s) => s.status === 'PENDING');
 
   async function onAccept(share: RoomShare) {
     setError(null);
@@ -53,6 +57,27 @@ export function RoomShareList() {
     } catch (err) {
       setError(mapError(err).description);
     }
+  }
+
+  /** Accepts every waiting request one by one; a request that can't be accepted is reported and the rest still go through. */
+  async function onAcceptAll() {
+    setError(null);
+    setNotice(null);
+    setAcceptingAll(true);
+    const failures: string[] = [];
+    let accepted = 0;
+    for (const share of pendingIncoming) {
+      try {
+        await accept.mutateAsync(share.id);
+        accepted += 1;
+      } catch (err) {
+        failures.push(`${roomLabel(share)} (${share.requesterQuiz.title}): ${mapError(err).description}`);
+      }
+    }
+    setAcceptingAll(false);
+    setConfirmAll(false);
+    if (accepted > 0) setNotice(`Accepted ${accepted} request${accepted === 1 ? '' : 's'}.`);
+    if (failures.length > 0) setError(`${failures.length} request${failures.length === 1 ? '' : 's'} could not be accepted — ${failures.join('; ')}`);
   }
 
   async function onDecline() {
@@ -69,13 +94,30 @@ export function RoomShareList() {
 
   return (
     <div className="flex flex-col gap-4">
+      {notice && (
+        <Alert key={notice} color="success" dismissible>
+          {notice}
+        </Alert>
+      )}
       {error && (
         <Alert color="danger" title="Couldn't update the request" dismissible>
           {error}
         </Alert>
       )}
 
-      <Card header={<h2 className="text-sm font-semibold text-text">Asking to share your rooms</h2>} padding="dense">
+      <Card
+        header={
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-semibold text-text">Asking to share your rooms</h2>
+            {pendingIncoming.length > 1 && (
+              <Button size="sm" onClick={() => setConfirmAll(true)} disabled={acceptingAll || accept.isPending}>
+                Accept all ({pendingIncoming.length})
+              </Button>
+            )}
+          </div>
+        }
+        padding="dense"
+      >
         {incoming.length === 0 ? (
           <EmptyState title="No requests" description="When another faculty member wants to hold their exam in a room your quiz uses, it shows here." />
         ) : (
@@ -96,10 +138,10 @@ export function RoomShareList() {
                 </div>
                 {s.status === 'PENDING' && (
                   <div className="flex gap-2">
-                    <Button variant="secondary" onClick={() => { setDeclining(s); setReason(''); }}>
+                    <Button variant="secondary" onClick={() => { setDeclining(s); setReason(''); }} disabled={acceptingAll}>
                       Decline
                     </Button>
-                    <Button onClick={() => onAccept(s)} loading={accept.isPending && accept.variables === s.id}>
+                    <Button onClick={() => onAccept(s)} loading={accept.isPending && accept.variables === s.id} disabled={acceptingAll}>
                       Accept
                     </Button>
                   </div>
@@ -138,6 +180,27 @@ export function RoomShareList() {
           </ul>
         )}
       </Card>
+
+      <Modal
+        open={confirmAll}
+        onOpenChange={(open) => { if (!open && !acceptingAll) setConfirmAll(false); }}
+        title={`Accept all ${pendingIncoming.length} requests?`}
+        description="Each faculty member's quiz will share the room with yours at the listed time."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmAll(false)} disabled={acceptingAll}>Cancel</Button>
+            <Button onClick={onAcceptAll} loading={acceptingAll}>Accept all</Button>
+          </>
+        }
+      >
+        <ul className="flex flex-col gap-1 text-sm text-text" data-testid="accept-all-list">
+          {pendingIncoming.map((s) => (
+            <li key={s.id}>
+              <strong>{roomLabel(s)}</strong> — {s.requesterName}, &ldquo;{s.requesterQuiz.title}&rdquo; ({s.seatsRequested} seats), {when(s)}
+            </li>
+          ))}
+        </ul>
+      </Modal>
 
       <Modal
         open={!!declining}

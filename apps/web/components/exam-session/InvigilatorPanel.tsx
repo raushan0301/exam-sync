@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, ConfirmationDialog, EmptyState, ErrorState, Input, Modal, Select, SkeletonText } from '@/components/ui';
+import { Alert, Badge, Button, ConfirmationDialog, EmptyState, ErrorState, Input, Modal, Select, SkeletonText } from '@/components/ui';
 import { apiFetch } from '@/lib/api-client';
 import { queryKeys } from '@/lib/queries/queryKeys';
 import { useFaculty } from '@/lib/queries/useFaculty';
@@ -68,6 +68,17 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
     );
   }, [assignableFaculty, facultySearch, facultyId]);
 
+  const allInvigilators = invigilatorsQuery.data?.items ?? [];
+  /** A completed or cancelled exam keeps its invigilators as the record (the API refuses removal too). */
+  const sessionOver = session.status === 'COMPLETED' || session.status === 'CANCELLED';
+
+  /** Opens the assign dialog with the room already chosen (the per-room "Add invigilator" button). */
+  function openAssignFor(targetRoomId: string) {
+    setRoomId(targetRoomId);
+    setRole(allInvigilators.some((inv) => inv.roomId === targetRoomId) ? 'ASSISTANT_INVIGILATOR' : 'LEAD_INVIGILATOR');
+    setOpen(true);
+  }
+
   async function onAssign() {
     try {
       await assignMutation.mutateAsync({ room_id: roomId, faculty_id: facultyId, role });
@@ -87,7 +98,8 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
       await removeMutation.mutateAsync(removing.id);
       setRemoving(null);
     } catch {
-      // surfaced below via removeMutation.error, keep the dialog open
+      // Close the dialog so the reason (e.g. "assign another invigilator first") shows above the room list.
+      setRemoving(null);
     }
   }
 
@@ -134,10 +146,16 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
           <Button size="sm" variant="secondary" onClick={openBulkModal} disabled={session.rooms.length === 0}>
             Bulk Assign
           </Button>
-          <Button size="sm" onClick={() => setOpen(true)} disabled={session.rooms.length === 0}>
+          <Button size="sm" onClick={() => { setRoomId(''); setRole('LEAD_INVIGILATOR'); setOpen(true); }} disabled={session.rooms.length === 0}>
             Assign Invigilator
           </Button>
         </div>
+      )}
+
+      {removeMutation.isError && (
+        <Alert color="danger" title="Couldn't remove invigilator" dismissible>
+          {mapError(removeMutation.error).description}
+        </Alert>
       )}
 
       {invigilatorsQuery.isLoading ? (
@@ -148,35 +166,65 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
           description={mapError(invigilatorsQuery.error).description}
           onRetry={() => invigilatorsQuery.refetch()}
         />
-      ) : (invigilatorsQuery.data?.items.length ?? 0) === 0 ? (
-        <EmptyState
-          title="No invigilators assigned yet"
-          description="Assignments made for this session appear here."
-        />
+      ) : session.rooms.length === 0 ? (
+        <EmptyState title="No rooms yet" description="Invigilators are assigned per room once rooms are allocated." />
       ) : (
-        <ul className="flex flex-col gap-2">
-          {invigilatorsQuery.data!.items.map((inv) => (
-            <li key={inv.id} className="flex items-center justify-between gap-3 rounded border border-border px-3 py-2 text-sm">
-              <span className="text-text">
-                {facultyById.get(inv.facultyId)?.name ?? inv.facultyId} — {roomById.get(inv.roomId)?.roomNumber ?? inv.roomId}
-              </span>
-              <div className="flex items-center gap-3">
-                <span className="text-text-muted">{ROLE_OPTIONS.find((r) => r.value === inv.role)?.label}</span>
-                {!readOnly && (
-                  <Button size="sm" variant="tertiary" onClick={() => setRemoving(inv)}>
-                    Remove
-                  </Button>
+        <div className="flex flex-col gap-3">
+          {allInvigilators.length === 0 && <p className="text-sm text-text-muted">No invigilators assigned yet.</p>}
+          {session.rooms.map((room) => {
+            const inRoom = allInvigilators.filter((inv) => inv.roomId === room.id);
+            const sharedWith = [...new Set(inRoom.flatMap((inv) => inv.sharedWith ?? []))];
+            return (
+              <div key={room.id} className="rounded-lg border border-border" data-testid={`invigilator-room-${room.id}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-neutral-50 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium text-text">
+                      {room.building} · Room {room.roomNumber}
+                    </span>
+                    {sharedWith.length > 0 && (
+                      <Badge color="info">Shared with {sharedWith.join(', ')}</Badge>
+                    )}
+                  </div>
+                  {!readOnly && (
+                    <Button size="sm" variant="secondary" onClick={() => openAssignFor(room.id)}>
+                      {inRoom.length === 0 ? 'Add invigilator' : 'Add another'}
+                    </Button>
+                  )}
+                </div>
+                {sharedWith.length > 0 && (
+                  <p className="px-3 pt-2 text-xs text-text-muted">
+                    This room is shared with another exam at the same time. Invigilators here watch both exams; either exam&rsquo;s
+                    faculty can add more.
+                  </p>
+                )}
+                {inRoom.length === 0 ? (
+                  <p className="px-3 py-2 text-sm text-text-muted">No invigilator yet.</p>
+                ) : (
+                  <ul className="flex flex-col divide-y divide-border">
+                    {inRoom.map((inv) => (
+                      <li key={inv.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                        <div className="flex flex-col">
+                          <span className="text-text">{facultyById.get(inv.facultyId)?.name ?? inv.facultyId}</span>
+                          {(inv.sharedWith?.length ?? 0) > 0 && (
+                            <span className="text-xs text-text-muted">Also covers {inv.sharedWith!.join(', ')}</span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <span className="text-text-muted">{ROLE_OPTIONS.find((r) => r.value === inv.role)?.label}</span>
+                          {!readOnly && !sessionOver && (
+                            <Button size="sm" variant="tertiary" onClick={() => { removeMutation.reset(); setRemoving(inv); }}>
+                              Remove
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {removeMutation.isError && (
-        <Alert color="danger" title="Couldn't remove invigilator">
-          {mapError(removeMutation.error).description}
-        </Alert>
+            );
+          })}
+        </div>
       )}
 
       <Modal
@@ -189,7 +237,7 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
           }
         }}
         title="Assign Invigilator"
-        description="Assign a faculty member to invigilate a specific room for this session."
+        description="Assign a faculty member to invigilate a specific room for this session. In a room shared with another exam, they watch both exams."
         footer={
           <>
             <Button variant="secondary" onClick={() => setOpen(false)} disabled={assignMutation.isPending}>
@@ -355,7 +403,7 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
         title="Remove invigilator?"
         description={
           removing
-            ? `"${facultyById.get(removing.facultyId)?.name ?? removing.facultyId}" will no longer be assigned to invigilate ${roomById.get(removing.roomId)?.roomNumber ?? 'this room'}. You can assign a different faculty member afterward.`
+            ? `"${facultyById.get(removing.facultyId)?.name ?? removing.facultyId}" will no longer be assigned to invigilate ${roomById.get(removing.roomId)?.roomNumber ?? 'this room'}.${(removing.sharedWith?.length ?? 0) > 0 ? ` The room is shared, so they are also removed from ${removing.sharedWith!.join(', ')}.` : ''} You can assign a different faculty member afterward.`
             : ''
         }
         confirmLabel="Remove"

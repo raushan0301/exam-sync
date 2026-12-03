@@ -765,6 +765,8 @@ export interface Invigilator {
   role: InvigilatorRole;
   assignedAt: string;
   createdAt: string;
+  /** Other exams sharing this room at an overlapping time that this same duty covers (assigned from either exam). */
+  sharedWith?: string[];
 }
 
 /**

@@ -52,6 +52,7 @@ function build() {
     },
     examSessionRoomQuiz: { deleteMany: jest.fn(), create: jest.fn() },
     examSessionRoomStudent: { createMany: jest.fn(), deleteMany: jest.fn() },
+    examInvigilator: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
     examSession: {
       findUniqueOrThrow: jest.fn().mockResolvedValue({ name: 'Finals', sessionDate: DATE, startTime: START, endTime: END, status: 'ROOM_ALLOCATION' }),
       update: jest.fn().mockResolvedValue({ id: 's1', status: 'SEATING_GENERATION' }),
@@ -256,6 +257,10 @@ describe('RoomExtensionService.approve — re-split the rooms that are not final
     // R3 is created, R2 is updated; R1 (finalized) gets neither a new count nor a deleted breakdown.
     expect(db.examSessionRoom.create).toHaveBeenCalledWith({ data: expect.objectContaining({ examSessionId: 's1', roomId: 'R3' }) });
     expect(db.examSessionRoom.update).toHaveBeenCalledTimes(1);
+    // Only the new room picks up invigilators already watching it for another exam that shares it.
+    expect(db.examInvigilator.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ roomId: { in: ['R3'] }, examSessionId: { not: 's1' } }) }),
+    );
     expect(db.examSessionRoom.update.mock.calls[0][0].where).toEqual({ id: 'esr-2' });
     expect(db.examSessionRoomQuiz.deleteMany).toHaveBeenCalledWith({ where: { examSessionRoomId: { in: ['esr-2'] } } });
 
