@@ -549,50 +549,53 @@ export class QuizzesService {
 
     const owningFaculty = await this.facultyService.findById(existing.createdByFacultyId);
 
-    const quiz = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.quiz.update({
-        where: { id },
-        data: { status: QuizStatus.APPROVED, version: { increment: 1 }, ...this.roomNoteData(roomNote) },
-      });
+    const quiz = await this.prisma.$transaction(
+      async (tx) => {
+        const updated = await tx.quiz.update({
+          where: { id },
+          data: { status: QuizStatus.APPROVED, version: { increment: 1 }, ...this.roomNoteData(roomNote) },
+        });
 
-      // Approval keeps the requested rooms' seats free for this quiz's exam window until a session allocates them.
-      // If another quiz already holds those seats this throws 409 and the whole approval rolls back — swap a room, then approve.
-      await this.roomHolds.placeForApprovedQuiz(tx, updated);
+        // Approval keeps the requested rooms' seats free for this quiz's exam window until a session allocates them.
+        // If another quiz already holds those seats this throws 409 and the whole approval rolls back — swap a room, then approve.
+        await this.roomHolds.placeForApprovedQuiz(tx, updated);
 
-      await this.approvalHistoryService.record(
-        {
-          quizId: updated.id,
-          action: QuizApprovalAction.APPROVED,
-          actorId: actor.id,
-          previousStatus: existing.status,
-          newStatus: QuizStatus.APPROVED,
-        },
-        tx,
-      );
+        await this.approvalHistoryService.record(
+          {
+            quizId: updated.id,
+            action: QuizApprovalAction.APPROVED,
+            actorId: actor.id,
+            previousStatus: existing.status,
+            newStatus: QuizStatus.APPROVED,
+          },
+          tx,
+        );
 
-      await this.notificationsOutbox.queue(tx, {
-        recipientType: NotificationRecipientType.FACULTY,
-        recipientId: owningFaculty.userId,
-        eventType: NotificationEventType.QUIZ_APPROVED,
-        entityId: updated.id,
-        entityVersion: updated.version,
-        payload: { quiz_id: updated.id, quiz_title: updated.title },
-      });
-
-      await this.auditHook.record(
-        {
-          actor,
-          action: 'UPDATE',
-          entityType: 'Quiz',
+        await this.notificationsOutbox.queue(tx, {
+          recipientType: NotificationRecipientType.FACULTY,
+          recipientId: owningFaculty.userId,
+          eventType: NotificationEventType.QUIZ_APPROVED,
           entityId: updated.id,
-          oldValue: existing,
-          newValue: updated,
-        },
-        tx,
-      );
+          entityVersion: updated.version,
+          payload: { quiz_id: updated.id, quiz_title: updated.title },
+        });
 
-      return updated;
-    });
+        await this.auditHook.record(
+          {
+            actor,
+            action: 'UPDATE',
+            entityType: 'Quiz',
+            entityId: updated.id,
+            oldValue: existing,
+            newValue: updated,
+          },
+          tx,
+        );
+
+        return updated;
+      },
+      { maxWait: 10_000, timeout: 60_000 },
+    );
 
     return quiz;
   }
@@ -628,48 +631,51 @@ export class QuizzesService {
 
     const owningFaculty = await this.facultyService.findById(existing.createdByFacultyId);
 
-    const quiz = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.quiz.update({
-        where: { id },
-        data: { status: QuizStatus.REJECTED, version: { increment: 1 }, ...this.roomNoteData(dto.room_note) },
-      });
+    const quiz = await this.prisma.$transaction(
+      async (tx) => {
+        const updated = await tx.quiz.update({
+          where: { id },
+          data: { status: QuizStatus.REJECTED, version: { increment: 1 }, ...this.roomNoteData(dto.room_note) },
+        });
 
-      await this.approvalHistoryService.record(
-        {
-          quizId: updated.id,
-          action: QuizApprovalAction.REJECTED,
-          actorId: actor.id,
-          reason: dto.reason,
-          previousStatus: existing.status,
-          newStatus: QuizStatus.REJECTED,
-        },
-        tx,
-      );
+        await this.approvalHistoryService.record(
+          {
+            quizId: updated.id,
+            action: QuizApprovalAction.REJECTED,
+            actorId: actor.id,
+            reason: dto.reason,
+            previousStatus: existing.status,
+            newStatus: QuizStatus.REJECTED,
+          },
+          tx,
+        );
 
-      await this.notificationsOutbox.queue(tx, {
-        recipientType: NotificationRecipientType.FACULTY,
-        recipientId: owningFaculty.userId,
-        eventType: NotificationEventType.QUIZ_REJECTED,
-        entityId: updated.id,
-        entityVersion: updated.version,
-        payload: { quiz_id: updated.id, quiz_title: updated.title, reason: dto.reason },
-      });
-
-      await this.auditHook.record(
-        {
-          actor,
-          action: 'UPDATE',
-          entityType: 'Quiz',
+        await this.notificationsOutbox.queue(tx, {
+          recipientType: NotificationRecipientType.FACULTY,
+          recipientId: owningFaculty.userId,
+          eventType: NotificationEventType.QUIZ_REJECTED,
           entityId: updated.id,
-          oldValue: existing,
-          newValue: updated,
-          reason: dto.reason,
-        },
-        tx,
-      );
+          entityVersion: updated.version,
+          payload: { quiz_id: updated.id, quiz_title: updated.title, reason: dto.reason },
+        });
 
-      return updated;
-    });
+        await this.auditHook.record(
+          {
+            actor,
+            action: 'UPDATE',
+            entityType: 'Quiz',
+            entityId: updated.id,
+            oldValue: existing,
+            newValue: updated,
+            reason: dto.reason,
+          },
+          tx,
+        );
+
+        return updated;
+      },
+      { maxWait: 10_000, timeout: 60_000 },
+    );
 
     return quiz;
   }
