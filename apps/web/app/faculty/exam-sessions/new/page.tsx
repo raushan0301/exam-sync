@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useForm, FormProvider } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
+import { minutesBetween, MIN_EXAM_MINUTES } from '@/lib/exam-clock';
 import Link from 'next/link';
 import { Card, Input, DateInput, TimeInput, FormField, Button, Alert, ConfirmationDialog, Radio, RadioGroup, StatusBadge, EmptyState, LoadingState } from '@/components/ui';
 import { mapError } from '@/lib/error-mapping';
@@ -29,6 +30,9 @@ const createExamSessionSchema = z.object({
   session_date: z.string().min(1, 'Date is required.'),
   start_time: z.string().regex(TIME_REGEX, 'Start time must be in HH:MM format.'),
   end_time: z.string().regex(TIME_REGEX, 'End time must be in HH:MM format.'),
+}).refine((v) => (minutesBetween(v.start_time, v.end_time) ?? MIN_EXAM_MINUTES) >= MIN_EXAM_MINUTES, {
+  path: ['end_time'],
+  message: `End time must be at least ${MIN_EXAM_MINUTES} minutes after the start time.`,
 });
 
 type CreateExamSessionFormValues = z.infer<typeof createExamSessionSchema>;

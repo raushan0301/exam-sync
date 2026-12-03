@@ -14,6 +14,8 @@ export const STATUS_CONFIG = {
   PENDING: { label: 'Pending', color: 'warning' },
   APPROVED: { label: 'Approved', color: 'success' },
   REJECTED: { label: 'Rejected', color: 'danger' },
+  // Quiz whose exam session was suspended: resubmit it to schedule it again.
+  SUSPENDED: { label: 'Suspended', color: 'warning' },
 
   // Exam session
   ASSIGNING_STUDENTS: { label: 'Assigning Students', color: 'info' },
@@ -31,6 +33,9 @@ export const STATUS_CONFIG = {
   VALIDATED: { label: 'Validated', color: 'info' },
   FAILED: { label: 'Failed', color: 'danger' },
   SUPERSEDED: { label: 'Superseded', color: 'neutral' },
+
+  // SuspensionRequestStatus — the faculty took back a pending request.
+  WITHDRAWN: { label: 'Withdrawn', color: 'neutral' },
 
   // Incident
   OPEN: { label: 'Open', color: 'warning' },

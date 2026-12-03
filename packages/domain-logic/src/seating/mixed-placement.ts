@@ -36,18 +36,18 @@ export function generateMixedPlacement(
   }
   const groupList = [...groups.entries()].map(([key, queue]) => ({ key, queue }));
 
-  // Neighbour lookup on the seat list: left/right = same row, front/back = same column, adjacent row.
+  // Neighbour lookup on the seat list, by real position: left/right = same row, column ±1; front/back = same column,
+  // row ±1. A gap — a disabled/missing seat, an aisle column, or a whole missing row — means the seats on either side
+  // are NOT neighbours (there is an empty space between them), so they never count as a clash.
   const rows = [...new Set(seats.map((s) => s.rowIndex))].sort((a, b) => a - b);
   const indexAt = new Map<string, number>();
   seats.forEach((s, i) => indexAt.set(`${s.rowIndex}:${s.colIndex}`, i));
-  const rowBefore = new Map(rows.map((r, i) => [r, rows[i - 1]]));
-  const rowAfter = new Map(rows.map((r, i) => [r, rows[i + 1]]));
   const neighbours: number[][] = seats.map((s) => {
     const list: (number | undefined)[] = [
       indexAt.get(`${s.rowIndex}:${s.colIndex - 1}`),
       indexAt.get(`${s.rowIndex}:${s.colIndex + 1}`),
-      rowBefore.get(s.rowIndex) === undefined ? undefined : indexAt.get(`${rowBefore.get(s.rowIndex)}:${s.colIndex}`),
-      rowAfter.get(s.rowIndex) === undefined ? undefined : indexAt.get(`${rowAfter.get(s.rowIndex)}:${s.colIndex}`),
+      indexAt.get(`${s.rowIndex - 1}:${s.colIndex}`),
+      indexAt.get(`${s.rowIndex + 1}:${s.colIndex}`),
     ];
     return list.filter((j): j is number => j !== undefined);
   });

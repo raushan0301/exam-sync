@@ -1,7 +1,10 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
-import { Alert } from '@/components/ui';
+import { Alert, Button, ConfirmationDialog } from '@/components/ui';
+import { useMyFaculty } from '@/lib/queries/useFaculty';
+import { useWithdrawSuspension } from '@/lib/mutations/useSuspensionMutations';
 import type { SuspensionRequest } from '@/lib/queries/types';
 
 const when = (iso: string) => new Date(iso).toLocaleString();
@@ -33,9 +36,13 @@ export function SuspensionStatusBanner({ request, isAdmin }: SuspensionStatusBan
             </Link>
           </p>
         )}
+        {!isAdmin && <WithdrawSuspension request={request} />}
       </Alert>
     );
   }
+
+  // A withdrawn request changes nothing about the session, so there is nothing to show.
+  if (request.status === 'WITHDRAWN') return null;
 
   if (request.status === 'REJECTED') {
     return (
@@ -56,5 +63,40 @@ export function SuspensionStatusBanner({ request, isAdmin }: SuspensionStatusBan
         {request.reviewNote ? ` Admin note: ${request.reviewNote}` : ''}
       </p>
     </Alert>
+  );
+}
+
+/** Lets the faculty member who filed a pending request take it back (co-instructors don't see it). */
+function WithdrawSuspension({ request }: { request: SuspensionRequest }) {
+  const { data: me } = useMyFaculty();
+  const withdraw = useWithdrawSuspension();
+  const [open, setOpen] = useState(false);
+
+  if (!me || me.id !== request.requestedByFacultyId) return null;
+
+  return (
+    <div className="mt-2">
+      <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>
+        Withdraw request
+      </Button>
+      {withdraw.isError && (
+        <p role="alert" className="mt-1 text-sm text-danger-text">
+          {withdraw.error instanceof Error ? withdraw.error.message : 'Could not withdraw the request.'}
+        </p>
+      )}
+      <ConfirmationDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Withdraw the suspension request?"
+        description="The admins are told you withdrew it and the session stays scheduled. You can file a new request later."
+        confirmLabel="Withdraw request"
+        loading={withdraw.isPending}
+        onConfirm={() =>
+          withdraw.mutate(request.id, {
+            onSettled: () => setOpen(false),
+          })
+        }
+      />
+    </div>
   );
 }

@@ -50,7 +50,7 @@ function build() {
         ...Array.from({ length: 20 }, (_, i) => ({ quizId: 'qb', studentId: `b-${String(i).padStart(2, '0')}` })),
       ]),
     },
-    examSessionRoomQuiz: { deleteMany: jest.fn(), create: jest.fn() },
+    examSessionRoomQuiz: { deleteMany: jest.fn(), create: jest.fn(), createMany: jest.fn() },
     examSessionRoomStudent: { createMany: jest.fn(), deleteMany: jest.fn() },
     examInvigilator: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
     examSession: {
@@ -265,6 +265,9 @@ describe('RoomExtensionService.approve — re-split the rooms that are not final
     expect(db.examSessionRoomQuiz.deleteMany).toHaveBeenCalledWith({ where: { examSessionRoomId: { in: ['esr-2'] } } });
 
     // Who sits where: R1's finalized students are recorded; the other 30 are split, nobody twice, nobody lost.
+    // The re-split's per-quiz counts are written in one batch.
+    expect(db.examSessionRoomQuiz.createMany).toHaveBeenCalledTimes(1);
+    expect(db.examSessionRoomQuiz.create).not.toHaveBeenCalled();
     const memberRows = db.examSessionRoomStudent.createMany.mock.calls.flatMap((c: any[]) => c[0].data as { examSessionRoomId: string; quizId: string; studentId: string }[]);
     const r1 = memberRows.filter((m: any) => m.examSessionRoomId === 'esr-1');
     const r2 = memberRows.filter((m: any) => m.examSessionRoomId === 'esr-2');

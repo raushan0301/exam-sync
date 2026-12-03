@@ -1,23 +1,14 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { Card, Alert, SkeletonText, ErrorState, EmptyState, StatusBadge } from '@/components/ui';
-import { SeatMap } from '@/components/seating/SeatMap';
-import { PrintSeatingPlan } from '@/components/seating/PrintSeatingPlan';
-import { AttendanceQuickMarkPanel } from '@/components/exam-session/AttendanceQuickMarkPanel';
+import { Card, SkeletonText, ErrorState, EmptyState, StatusBadge } from '@/components/ui';
+import { RoomAttendanceCard, type RoomExam } from '@/components/exam-session/RoomAttendanceCard';
 import { useExamSession } from '@/lib/queries/useExamSession';
 import { useMyFaculty } from '@/lib/queries/useFaculty';
 import { useInvigilationDuties } from '@/lib/queries/useInvigilationDuties';
-import { useSeatingPlan } from '@/lib/queries/useSeatingPlan';
-import { useRoomSeats } from '@/lib/queries/useRoomSeats';
-import { useSessionAttendance } from '@/lib/queries/useSessionAttendance';
 import { useExamSessionRoster } from '@/lib/queries/useExamSessionRoster';
 import { DETAIN_REASON_LABELS } from '@/lib/queries/types';
-import { useMarkAllPresent, useMarkAttendance, useUpdateAttendance } from '@/lib/mutations/useAttendanceMutations';
-import { apiFetch } from '@/lib/api-client';
 import { mapError } from '@/lib/error-mapping';
-import type { Attendance, AttendanceStatus, ExamSessionRoom, SeatingAssignment } from '@/lib/queries/types';
 
 /**
  * FACULTY attendance-marking page — the invigilator physically in the
@@ -68,6 +59,22 @@ export default function FacultyAttendanceMarkingPage() {
     ? session.rooms.filter((r) => assignedRoomIds.has(r.id))
     : session.rooms;
 
+  /**
+   * Other running exams this faculty member also invigilates in the same room at an overlapping time (a shared room):
+   * their students are marked in the same grid, so one page covers the whole room.
+   */
+  function sharedExamsInRoom(roomId: string): RoomExam[] {
+    const me = session!;
+    const seen = new Map<string, RoomExam>();
+    for (const d of dutiesQuery.data?.items ?? []) {
+      if (d.roomId !== roomId || d.examSessionId === me.id || d.examSession.status !== 'IN_PROGRESS') continue;
+      if (d.examSession.sessionDate.slice(0, 10) !== me.sessionDate.slice(0, 10)) continue;
+      const overlaps = timeOfDay(d.examSession.startTime) < timeOfDay(me.endTime) && timeOfDay(d.examSession.endTime) > timeOfDay(me.startTime);
+      if (overlaps) seen.set(d.examSessionId, { id: d.examSessionId, name: d.examSession.name });
+    }
+    return [...seen.values()];
+  }
+
   if (session.status !== 'IN_PROGRESS') {
     return (
       <div className="flex flex-col gap-4">
@@ -100,7 +107,14 @@ export default function FacultyAttendanceMarkingPage() {
           description="You are not assigned as an invigilator for any room in this exam session."
         />
       ) : (
-        visibleRooms.map((room) => <RoomAttendanceCard key={room.id} examSessionId={session.id} session={session} room={room} />)
+        visibleRooms.map((room) => (
+          <RoomAttendanceCard
+            key={room.id}
+            exams={[{ id: session.id, name: session.name }, ...sharedExamsInRoom(room.id)]}
+            session={session}
+            room={room}
+          />
+        ))
       )}
       <DetainedStudentsCard examSessionId={session.id} />
     </div>
@@ -136,212 +150,7 @@ function DetainedStudentsCard({ examSessionId }: { examSessionId: string }) {
   );
 }
 
-function RoomAttendanceCard({
-  examSessionId,
-  session,
-  room,
-}: {
-  examSessionId: string;
-  session: { name: string; sessionDate: string; startTime: string; endTime: string };
-  room: ExamSessionRoom;
-}) {
-  const [planId, setPlanId] = useState<string | undefined>(undefined);
-  const [probeError, setProbeError] = useState<string | null>(null);
-  // Only used for a LOCKED record (BR-035 needs a reason before it can
-  // change) — the common, unlocked case toggles Present/Absent directly
-  // on click, no panel involved (see `onSeatToggle` below).
-  const [activeSeat, setActiveSeat] = useState<{ assignment: SeatingAssignment; attendance: Attendance | undefined } | null>(null);
-  const [toggleError, setToggleError] = useState<string | null>(null);
-  // Display-only optimistic status per seat, set the instant a seat is
-  // clicked so the color/tooltip update immediately instead of waiting on
-  // the mutation round trip plus the subsequent query refetch — see
-  // SeatMap's own `attendanceOverrideBySeatId` doc comment. Reconciled
-  // away below once the real (refetched) data agrees with it; reverted
-  // immediately on a failed mutation.
-  const [optimisticStatusBySeatId, setOptimisticStatusBySeatId] = useState<Map<string, AttendanceStatus>>(new Map());
-  const markMutation = useMarkAttendance(examSessionId);
-  const updateMutation = useUpdateAttendance(examSessionId);
-  const markAllPresentMutation = useMarkAllPresent(examSessionId, room.id);
-  const [autoFillTried, setAutoFillTried] = useState(false);
-
-  // Recovers this room's seating-plan id without a list endpoint — see
-  // this file's own header comment for why this probe can never create a
-  // new plan here (the session is always IN_PROGRESS by this point).
-  useEffect(() => {
-    if (planId) return;
-    let cancelled = false;
-    // Read-only lookup: an invigilator of a shared room may not own this session, so it must never go through the
-    // owner-only "generate" endpoint.
-    apiFetch<{ seating_plan_id: string | null }>(`/exam-sessions/${examSessionId}/seating/current?room_id=${room.id}`)
-      .then((result) => {
-        if (cancelled) return;
-        if (result.seating_plan_id) setPlanId(result.seating_plan_id);
-        else setProbeError('This room has no seating plan yet.');
-      })
-      .catch((err) => {
-        if (!cancelled) setProbeError(mapError(err).description);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [planId, examSessionId, room.id]);
-
-  const planQuery = useSeatingPlan(planId);
-  const seatsQuery = useRoomSeats(planId ? room.id : undefined);
-  const attendanceQuery = useSessionAttendance(examSessionId, { all: true });
-
-  const attendanceBySeatId = useMemo(() => {
-    const map = new Map<string, Attendance>();
-    for (const a of attendanceQuery.data?.items ?? []) map.set(a.seatId, a);
-    return map;
-  }, [attendanceQuery.data]);
-
-  // Once the refetched real data agrees with an optimistic guess, drop
-  // it — the real map is now the source of truth for that seat again.
-  useEffect(() => {
-    if (optimisticStatusBySeatId.size === 0) return;
-    setOptimisticStatusBySeatId((prev) => {
-      let changed = false;
-      const next = new Map(prev);
-      for (const [seatId, status] of prev) {
-        if (attendanceBySeatId.get(seatId)?.status === status) {
-          next.delete(seatId);
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [attendanceBySeatId, optimisticStatusBySeatId]);
-
-  const assignments = planQuery.data?.assignments ?? [];
-  const markedCount = assignments.filter((a) => attendanceBySeatId.has(a.seatId) || optimisticStatusBySeatId.has(a.seatId)).length;
-  const absentCount = assignments.filter(
-    (a) => (optimisticStatusBySeatId.get(a.seatId) ?? attendanceBySeatId.get(a.seatId)?.status) === 'ABSENT',
-  ).length;
-
-  // Everyone starts as Present: once the finalized plan and the attendance list are loaded, any seated student
-  // without a record yet is marked Present in one go (once per visit), so the invigilator only marks absentees.
-  const planFinalized = planQuery.data?.status === 'FINALIZED';
-  const hasUnmarked = assignments.some((a) => !attendanceBySeatId.has(a.seatId));
-  useEffect(() => {
-    if (autoFillTried || !planFinalized || !attendanceQuery.isSuccess || !hasUnmarked) return;
-    setAutoFillTried(true);
-    markAllPresentMutation.mutate();
-  }, [autoFillTried, planFinalized, attendanceQuery.isSuccess, hasUnmarked, markAllPresentMutation]);
-
-  return (
-    <Card
-      header={
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-text">
-            {room.building} · Floor {room.floor} · Room {room.roomNumber}
-          </h3>
-          {planQuery.data && (
-            <PrintSeatingPlan
-              session={session}
-              room={room}
-              seats={seatsQuery.data ?? []}
-              assignments={assignments}
-              takenByOthers={planQuery.data.takenByOthers}
-              statusLabel={planQuery.data.status === 'FINALIZED' ? 'Finalized' : 'Draft — not finalized yet'}
-              disabled={seatsQuery.isLoading}
-            />
-          )}
-        </div>
-      }
-      padding="dense"
-    >
-      <div className="flex flex-col gap-3">
-        {!planId && !probeError && <SkeletonText lines={4} />}
-
-        {!planId && probeError && (
-          <ErrorState title="Couldn't find a seating plan for this room" description={probeError} />
-        )}
-
-        {planId && planQuery.isLoading && <SkeletonText lines={4} />}
-        {planId && planQuery.isError && (
-          <ErrorState
-            title="Couldn't load this seating plan"
-            description={mapError(planQuery.error).description}
-            onRetry={() => planQuery.refetch()}
-          />
-        )}
-
-        {planId && planQuery.data && planQuery.data.status !== 'FINALIZED' && (
-          <Alert color="warning" title="This plan isn't finalized">
-            Attendance can only be marked against a FINALIZED seating plan (status is currently {planQuery.data.status}).
-          </Alert>
-        )}
-
-        {planId && planQuery.data?.status === 'FINALIZED' && (
-          <div className="flex flex-col gap-3">
-            <Alert color="info" title="All students are marked Present">
-              Mark only the absentees: tap a student&apos;s seat to mark them Absent (it turns red). Tap it again to undo.
-            </Alert>
-            <p className="text-sm text-text-muted" data-testid="attendance-counts">
-              {markAllPresentMutation.isPending
-                ? 'Marking everyone present…'
-                : `${markedCount - absentCount} present · ${absentCount} absent${markedCount < assignments.length ? ` · ${assignments.length - markedCount} not marked` : ''} — ${assignments.length} students`}
-            </p>
-            {markAllPresentMutation.isError && (
-              <Alert color="warning" title="Couldn't mark everyone present">
-                {mapError(markAllPresentMutation.error).description} Students not yet marked show grey; tap a seat to mark it.
-              </Alert>
-            )}
-            {toggleError && (
-              <Alert color="danger" title="Couldn't record attendance">
-                {toggleError}
-              </Alert>
-            )}
-            {seatsQuery.isLoading ? (
-              <SkeletonText lines={4} />
-            ) : (
-              <SeatMap
-                seats={seatsQuery.data ?? []}
-                assignments={assignments}
-                coloring="attendance"
-                takenByOthers={planQuery.data.takenByOthers}
-                attendanceBySeatId={attendanceBySeatId}
-                attendanceOverrideBySeatId={optimisticStatusBySeatId}
-                onAttendanceSeatClick={(assignment, attendance) => {
-                  setToggleError(null);
-                  // A locked record (session already completed, an
-                  // after-the-fact correction) needs a reason before it can
-                  // change (BR-035) — that still goes through the panel
-                  // below. Otherwise, toggle Present/Absent immediately:
-                  // this IS the interaction, no confirm step.
-                  if (attendance?.locked) {
-                    setActiveSeat({ assignment, attendance });
-                    return;
-                  }
-                  const nextStatus: AttendanceStatus = attendance?.status === 'PRESENT' ? 'ABSENT' : 'PRESENT';
-                  setOptimisticStatusBySeatId((prev) => new Map(prev).set(assignment.seatId, nextStatus));
-                  const promise = attendance
-                    ? updateMutation.mutateAsync({ attendanceId: attendance.id, status: nextStatus })
-                    : markMutation.mutateAsync({ student_id: assignment.student.id, status: nextStatus, method: 'SEAT_BASED' });
-                  promise.catch((err) => {
-                    setToggleError(mapError(err).description);
-                    // Revert the optimistic guess — the mutation never went through.
-                    setOptimisticStatusBySeatId((prev) => {
-                      const next = new Map(prev);
-                      next.delete(assignment.seatId);
-                      return next;
-                    });
-                  });
-                }}
-              />
-            )}
-            {activeSeat && (
-              <AttendanceQuickMarkPanel
-                examSessionId={examSessionId}
-                assignment={activeSeat.assignment}
-                attendance={activeSeat.attendance}
-                onClose={() => setActiveSeat(null)}
-              />
-            )}
-          </div>
-        )}
-      </div>
-    </Card>
-  );
+/** "17:10" from either an ISO time ("1970-01-01T17:10:00.000Z") or a bare "17:10:00", for comparing times of day. */
+function timeOfDay(raw: string): string {
+  return (raw.match(/T(\d{2}:\d{2})/) ?? raw.match(/^(\d{2}:\d{2})/))?.[1] ?? raw;
 }

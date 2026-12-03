@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ExamSession,
   ExamSessionStatus,
@@ -9,6 +9,7 @@ import {
   QuizStudentAssignmentStatus,
   SeatingPlanStatus,
 } from '@exam-sync/db';
+import { MIN_EXAM_MINUTES } from '../../common/exam-clock';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { runSerializable } from '../../common/prisma/serializable-transaction';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
@@ -118,6 +119,7 @@ export class ExamSessionsService {
    * the original creator's own next attach call).
    */
   async create(dto: CreateExamSessionDto, actor: AuthenticatedUser): Promise<ExamSession> {
+    this.assertMinimumLength(dto.start_time, dto.end_time);
     return this.prisma.$transaction(async (tx) => {
       const session = await tx.examSession.create({
         data: {
@@ -531,6 +533,7 @@ export class ExamSessionsService {
       );
     }
 
+    this.assertMinimumLength(dto.start_time, dto.end_time);
     const newSessionDate = this.toDate(dto.session_date);
     const newStartTime = this.toTime(dto.start_time);
     const newEndTime = this.toTime(dto.end_time);
@@ -878,6 +881,14 @@ export class ExamSessionsService {
 
   private toDate(dateStr: string): Date {
     return new Date(`${dateStr}T00:00:00Z`);
+  }
+
+  /** An exam runs at least MIN_EXAM_MINUTES (and ends after it starts, on the same day). */
+  private assertMinimumLength(startTime: string, endTime: string): void {
+    const minutes = (this.toTime(endTime).getTime() - this.toTime(startTime).getTime()) / 60_000;
+    if (!(minutes >= MIN_EXAM_MINUTES)) {
+      throw new BadRequestException(`End time must be at least ${MIN_EXAM_MINUTES} minutes after the start time.`);
+    }
   }
 
   private toTime(timeStr: string): Date {

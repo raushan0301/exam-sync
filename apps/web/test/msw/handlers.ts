@@ -90,7 +90,7 @@ function issueTokenPair(user: MockUser) {
 export interface MockQuiz {
   id: string;
   title: string;
-  status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED';
+  status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
   subjectId: string;
   createdByFacultyId: string;
   durationMinutes?: number | null;
@@ -413,7 +413,7 @@ export interface MockSuspensionRequest {
   examSessionId: string;
   requestedByFacultyId: string;
   reason: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
   reviewedByAdminId: string | null;
   reviewNote: string | null;
   reviewedAt: string | null;
@@ -1026,7 +1026,7 @@ export const handlers = [
     const idx = QUIZZES.findIndex((q) => q.id === params.id);
     if (idx === -1) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
     const quiz = QUIZZES[idx];
-    if (quiz.status !== 'DRAFT' && quiz.status !== 'REJECTED') {
+    if (!['DRAFT', 'REJECTED', 'SUSPENDED'].includes(quiz.status)) {
       return HttpResponse.json({ message: `Quiz is in status "${quiz.status}" and cannot be submitted from this state.` }, { status: 409 });
     }
     const missing: string[] = [];
@@ -1910,6 +1910,21 @@ export const handlers = [
       updatedAt: NOW(),
       examSessionStatus: 'CANCELLED',
     };
+    return HttpResponse.json(SUSPENSION_REQUESTS[idx]);
+  }),
+
+  http.post(`${API_BASE_URL}/suspension-requests/:id/withdraw`, ({ request, params }) => {
+    const user = userFromAuthHeader(request);
+    const faculty = user ? FACULTY.find((f) => f.userId === user.id) : undefined;
+    const idx = SUSPENSION_REQUESTS.findIndex((r) => r.id === params.id);
+    if (idx === -1 || !faculty || SUSPENSION_REQUESTS[idx].requestedByFacultyId !== faculty.id) {
+      return HttpResponse.json({ message: 'Not found' }, { status: 404 });
+    }
+    const req = SUSPENSION_REQUESTS[idx];
+    if (req.status !== 'PENDING') {
+      return HttpResponse.json({ message: `This suspension request was already ${req.status.toLowerCase()}.` }, { status: 409 });
+    }
+    SUSPENSION_REQUESTS[idx] = { ...req, status: 'WITHDRAWN', reviewedAt: NOW(), updatedAt: NOW() };
     return HttpResponse.json(SUSPENSION_REQUESTS[idx]);
   }),
 

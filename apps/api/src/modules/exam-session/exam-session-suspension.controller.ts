@@ -40,6 +40,14 @@ export class ExamSessionSuspensionController {
     });
   }
 
+  /** The faculty member who filed the request takes it back before review. */
+  @Roles(ROLE.FACULTY)
+  @Post('suspension-requests/:id/withdraw')
+  @HttpCode(HttpStatus.OK)
+  withdraw(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.suspensionService.withdraw(id, actor);
+  }
+
   @Roles(ROLE.ADMIN)
   @Post('suspension-requests/:id/approve')
   @HttpCode(HttpStatus.OK)

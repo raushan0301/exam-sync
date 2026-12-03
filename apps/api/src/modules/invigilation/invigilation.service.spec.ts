@@ -48,7 +48,7 @@ const activeSession = {
 
 describe('InvigilationService', () => {
   let prisma: ReturnType<typeof buildPrismaMock>;
-  let auditHook: { record: jest.Mock };
+  let auditHook: { record: jest.Mock; recordMany: jest.Mock };
   let examSessionsService: { findById: jest.Mock; findByIdScoped: jest.Mock; maybeAdvanceToReadyForFinalization: jest.Mock };
   let facultyService: { findById: jest.Mock; findByUserId: jest.Mock };
   let conflictEngine: { checkInvigilatorAssignment: jest.Mock };
@@ -58,7 +58,7 @@ describe('InvigilationService', () => {
 
   beforeEach(() => {
     prisma = buildPrismaMock();
-    auditHook = { record: jest.fn() };
+    auditHook = { record: jest.fn(), recordMany: jest.fn() };
     examSessionsService = { findById: jest.fn(), findByIdScoped: jest.fn(), maybeAdvanceToReadyForFinalization: jest.fn() };
     facultyService = { findById: jest.fn(), findByUserId: jest.fn() };
     conflictEngine = { checkInvigilatorAssignment: jest.fn() };
@@ -467,7 +467,7 @@ describe('InvigilationService', () => {
 
       // The shared exam's copy of the duty goes too, and is audited.
       expect(prisma.__tx.examInvigilator.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['inv-s2'] } } });
-      expect(auditHook.record).toHaveBeenCalledWith(expect.objectContaining({ entityId: 'inv-s2', newValue: null }), prisma.__tx);
+      expect(auditHook.recordMany).toHaveBeenCalledWith([expect.objectContaining({ entityId: 'inv-s2', newValue: null })], prisma.__tx);
       for (const id of ['s1', 's2']) {
         expect(prisma.__tx.examSession.updateMany).toHaveBeenCalledWith({
           where: { id, status: ExamSessionStatus.READY_FOR_FINALIZATION },

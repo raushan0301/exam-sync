@@ -232,7 +232,7 @@ export function SeatMap({
               title={
                 assignment
                   ? showNames
-                    ? `Roll No. ${assignment.student.rollNumber} — ${assignment.student.name} · Seat ${seat.seatLabel}`
+                    ? `Roll No. ${assignment.student.rollNumber} — ${assignment.student.name} · ${assignment.quiz.title} · Seat ${seat.seatLabel}`
                     : seatLabel(assignment, seat.id, seat.seatLabel)
                   : `Seat ${seat.seatLabel}, empty`
               }

@@ -12,6 +12,8 @@ function buildPrismaMock() {
   const tx = {
     examSessionSuspensionRequest: { create: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
     user: { findMany: jest.fn().mockResolvedValue([]) },
+    quiz: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
+    quizApprovalHistory: { createMany: jest.fn() },
   };
   return {
     examSessionSuspensionRequest: {
@@ -20,6 +22,7 @@ function buildPrismaMock() {
       findMany: jest.fn(),
       findUniqueOrThrow: jest.fn(),
     },
+    examSessionQuiz: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
   } as any;
@@ -33,8 +36,8 @@ const REASON = 'The venue has been double-booked and cannot be moved.';
 
 describe('ExamSessionSuspensionService — suspension = cancellation behind an admin approval', () => {
   let prisma: ReturnType<typeof buildPrismaMock>;
-  let auditHook: { record: jest.Mock };
-  let notificationsOutbox: { queue: jest.Mock };
+  let auditHook: { record: jest.Mock; recordMany: jest.Mock };
+  let notificationsOutbox: { queue: jest.Mock; queueMany: jest.Mock };
   let examSessionsService: { findById: jest.Mock; cancelSession: jest.Mock };
   let ownership: { isOwnerOrCoInstructor: jest.Mock };
   let facultyService: { findByUserId: jest.Mock };
@@ -42,8 +45,8 @@ describe('ExamSessionSuspensionService — suspension = cancellation behind an a
 
   beforeEach(() => {
     prisma = buildPrismaMock();
-    auditHook = { record: jest.fn() };
-    notificationsOutbox = { queue: jest.fn() };
+    auditHook = { record: jest.fn(), recordMany: jest.fn() };
+    notificationsOutbox = { queue: jest.fn(), queueMany: jest.fn() };
     examSessionsService = { findById: jest.fn().mockResolvedValue(session), cancelSession: jest.fn() };
     ownership = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
     facultyService = { findByUserId: jest.fn().mockResolvedValue({ id: 'fac-1', name: 'Dr. Smith', userId: facultyActor.id }) };
@@ -55,6 +58,47 @@ describe('ExamSessionSuspensionService — suspension = cancellation behind an a
       ownership as unknown as ExamSessionOwnershipService,
       facultyService as unknown as FacultyService,
     );
+  });
+
+  describe('withdraw', () => {
+    const pending = { id: 'req-1', examSessionId: 's1', requestedByFacultyId: 'fac-1', status: 'PENDING', examSession: { name: session.name } };
+
+    it('lets the faculty who filed it withdraw it, keeps it as WITHDRAWN and tells the admins', async () => {
+      prisma.examSessionSuspensionRequest.findUnique.mockResolvedValue(pending);
+      prisma.__tx.examSessionSuspensionRequest.updateMany.mockResolvedValue({ count: 1 });
+      prisma.__tx.examSessionSuspensionRequest.findUniqueOrThrow.mockResolvedValue({ ...pending, status: 'WITHDRAWN' });
+      prisma.__tx.user.findMany.mockResolvedValue([{ id: 'admin-1' }, { id: 'admin-2' }]);
+
+      const result = await service.withdraw('req-1', facultyActor);
+
+      expect(result.status).toBe('WITHDRAWN');
+      expect(prisma.__tx.examSessionSuspensionRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: 'req-1', status: 'PENDING' },
+        data: expect.objectContaining({ status: 'WITHDRAWN' }),
+      });
+      const sent = notificationsOutbox.queueMany.mock.calls[0][1];
+      expect(sent.map((n: any) => n.recipientId)).toEqual(['admin-1', 'admin-2']);
+      expect(sent[0]).toMatchObject({ eventType: 'SUSPENSION_WITHDRAWN', payload: { session_name: session.name, faculty_name: 'Dr. Smith' } });
+      expect(auditHook.record).toHaveBeenCalledWith(expect.objectContaining({ newValue: { status: 'WITHDRAWN' } }), prisma.__tx);
+      expect(examSessionsService.cancelSession).not.toHaveBeenCalled();
+    });
+
+    it('404s for another faculty member (only the requester may withdraw)', async () => {
+      prisma.examSessionSuspensionRequest.findUnique.mockResolvedValue({ ...pending, requestedByFacultyId: 'fac-other' });
+      await expect(service.withdraw('req-1', facultyActor)).rejects.toThrow(NotFoundException);
+    });
+
+    it('refuses once an admin has reviewed it', async () => {
+      prisma.examSessionSuspensionRequest.findUnique.mockResolvedValue({ ...pending, status: 'APPROVED' });
+      await expect(service.withdraw('req-1', facultyActor)).rejects.toThrow('This suspension request was already approved.');
+    });
+
+    it('refuses if an admin reviews it at the same moment', async () => {
+      prisma.examSessionSuspensionRequest.findUnique.mockResolvedValue(pending);
+      prisma.__tx.examSessionSuspensionRequest.updateMany.mockResolvedValue({ count: 0 });
+      await expect(service.withdraw('req-1', facultyActor)).rejects.toThrow(ConflictException);
+      expect(notificationsOutbox.queueMany).not.toHaveBeenCalled();
+    });
   });
 
   describe('request', () => {
@@ -190,6 +234,21 @@ describe('ExamSessionSuspensionService — suspension = cancellation behind an a
         where: { id: 'req-1', status: 'PENDING' },
         data: expect.objectContaining({ status: 'APPROVED', reviewedByAdminId: 'admin-1', reviewNote: 'Rebook in November' }),
       });
+    });
+
+    it('marks the session\'s Approved quizzes SUSPENDED (so they can\'t be scheduled again until resubmitted), with history + audit', async () => {
+      prisma.examSessionQuiz.findMany.mockResolvedValue([{ quizId: 'q1' }, { quizId: 'q2' }]);
+      prisma.__tx.quiz.findMany.mockResolvedValue([{ id: 'q1' }]); // q2 is no longer APPROVED
+
+      await service.approve('req-1', {}, admin);
+
+      expect(prisma.examSessionQuiz.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { examSessionId: 's1', isActiveAttachment: true } }));
+      expect(prisma.__tx.quiz.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['q1', 'q2'] }, status: 'APPROVED' } }));
+      expect(prisma.__tx.quiz.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['q1'] } }, data: { status: 'SUSPENDED', version: { increment: 1 } } });
+      expect(prisma.__tx.quizApprovalHistory.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ quizId: 'q1', action: 'SUSPENDED', actorId: 'admin-1', previousStatus: 'APPROVED', newStatus: 'SUSPENDED', reason: REASON })],
+      });
+      expect(auditHook.recordMany).toHaveBeenCalledWith([expect.objectContaining({ entityType: 'Quiz', entityId: 'q1', newValue: { status: 'SUSPENDED' } })], prisma.__tx);
     });
 
     it('notifies the requesting faculty, with the admin\'s note', async () => {

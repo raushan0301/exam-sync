@@ -26,7 +26,7 @@ export const quizFormSchema = z.object({
   batch_ids: z.array(z.string().uuid()).min(1, 'Select at least one batch.'),
   academic_year: z.string().min(1, 'Academic year is required.'),
   semester: z.coerce.number().int('Semester must be a whole number.').min(1, 'Semester must be at least 1.'),
-  duration_minutes: z.union([z.coerce.number().int().min(1), z.literal('')]).optional(),
+  duration_minutes: z.union([z.coerce.number().int().min(10, 'An exam must be at least 10 minutes long.'), z.literal('')]).optional(),
   student_count: z.coerce.number().int('Number of students must be a whole number.').min(1, 'Number of students is required.'),
   instructions: z.string().optional(),
   quiz_type: z.string().trim().min(1, 'Exam type is required.'),

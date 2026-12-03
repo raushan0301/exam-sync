@@ -16,6 +16,7 @@ const STATUS_OPTIONS: { value: '' | QuizStatus; label: string }[] = [
   { value: 'SUBMITTED', label: 'Submitted' },
   { value: 'APPROVED', label: 'Approved' },
   { value: 'REJECTED', label: 'Rejected' },
+  { value: 'SUSPENDED', label: 'Suspended' },
 ];
 
 /**

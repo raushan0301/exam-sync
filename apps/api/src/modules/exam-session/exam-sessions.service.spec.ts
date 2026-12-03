@@ -108,6 +108,17 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
         expect.anything(),
       );
     });
+
+    it.each([
+      ['10:00', '10:01'],
+      ['10:00', '10:09'],
+      ['10:00', '09:00'],
+    ])('refuses an exam shorter than 10 minutes (%s to %s)', async (start_time, end_time) => {
+      await expect(
+        service.create({ name: 'Too short', session_date: '2026-05-01', start_time, end_time }, admin),
+      ).rejects.toThrow('End time must be at least 10 minutes after the start time.');
+      expect(prisma.__tx.examSession.create).not.toHaveBeenCalled();
+    });
   });
 
   describe('attachAndDetachQuizzes — BR-011/BR-017 (unapproved), BR-053 (already attached elsewhere)', () => {

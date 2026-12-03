@@ -26,7 +26,7 @@ export interface QuizRoomRequestPanelProps {
  * booked.
  */
 export function QuizRoomRequestPanel({ quiz }: QuizRoomRequestPanelProps) {
-  const enabled = quiz.status === 'DRAFT' || quiz.status === 'REJECTED';
+  const enabled = quiz.status === 'DRAFT' || quiz.status === 'REJECTED' || quiz.status === 'SUSPENDED';
   // Asked first: with empty columns only about half of each room's seats are usable, so the rooms suggested differ.
   const [emptyColumns, setEmptyColumns] = useState<EmptyColumnsAnswer>(
     quiz.emptyColumnsPlanned === true ? 'yes' : quiz.emptyColumnsPlanned === false ? 'no' : 'unset',

@@ -45,7 +45,7 @@ export class CreateQuizDto {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(10, { message: 'An exam must be at least 10 minutes long.' })
   duration_minutes?: number;
 
   /** Expected headcount for this quiz's cohort — required so RoomSuggestionService has something real to size rooms against. */

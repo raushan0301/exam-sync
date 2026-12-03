@@ -116,6 +116,11 @@ export function describeNotification(eventType: string, payload: Record<string, 
         body: `Your request to suspend ${quoted(str(p.session_name))} was declined${note ? `: ${note}` : '.'} The session stays scheduled.`,
       };
     }
+    case 'SUSPENSION_WITHDRAWN':
+      return {
+        title: 'Suspension request withdrawn',
+        body: `${str(p.faculty_name) || 'A faculty member'} withdrew the request to suspend ${quoted(str(p.session_name))}. Nothing needs reviewing; the session stays scheduled.`,
+      };
     case 'INVIGILATOR_ASSIGNED': {
       const room = str(p.room_label);
       const date = str(p.session_date);

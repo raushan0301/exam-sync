@@ -4,6 +4,8 @@ import {
   NotificationEventType,
   NotificationRecipientType,
   Prisma,
+  QuizApprovalAction,
+  QuizStatus,
   SuspensionRequestStatus,
 } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -172,6 +174,14 @@ export class ExamSessionSuspensionService {
   async approve(id: string, dto: ApproveSuspensionDto, actor: AuthenticatedUser): Promise<ExamSessionSuspensionRequest> {
     const request = await this.findPending(id);
     const note = dto.note?.trim() || null;
+    // The session's quizzes, read before cancelling detaches them: they become SUSPENDED (not Approved) so they
+    // can't be picked for a new session until the faculty resubmits them and an admin approves them again.
+    const quizIds = (
+      await this.prisma.examSessionQuiz.findMany({
+        where: { examSessionId: request.examSessionId, isActiveAttachment: true },
+        select: { quizId: true },
+      })
+    ).map((a) => a.quizId);
 
     await this.examSessionsService.cancelSession(request.examSessionId, request.reason, actor, async (tx) => {
       const { count } = await tx.examSessionSuspensionRequest.updateMany({
@@ -182,6 +192,7 @@ export class ExamSessionSuspensionService {
         throw new ConflictException('This suspension request was already reviewed by someone else.');
       }
       await this.notifyFaculty(tx, request, NotificationEventType.SUSPENSION_APPROVED, SuspensionRequestStatus.APPROVED, note);
+      await this.suspendQuizzes(tx, quizIds, actor, request.reason);
       await this.auditHook.record(
         {
           actor,
@@ -197,6 +208,37 @@ export class ExamSessionSuspensionService {
     });
 
     return this.prisma.examSessionSuspensionRequest.findUniqueOrThrow({ where: { id } });
+  }
+
+  /** Approved quizzes of a suspended session move to SUSPENDED, with approval history and audit rows. */
+  private async suspendQuizzes(tx: Prisma.TransactionClient, quizIds: string[], actor: AuthenticatedUser, reason: string) {
+    if (quizIds.length === 0) return;
+    const toSuspend = await tx.quiz.findMany({ where: { id: { in: quizIds }, status: QuizStatus.APPROVED }, select: { id: true } });
+    if (toSuspend.length === 0) return;
+    const ids = toSuspend.map((q) => q.id);
+    await tx.quiz.updateMany({ where: { id: { in: ids } }, data: { status: QuizStatus.SUSPENDED, version: { increment: 1 } } });
+    await tx.quizApprovalHistory.createMany({
+      data: ids.map((quizId) => ({
+        quizId,
+        action: QuizApprovalAction.SUSPENDED,
+        actorId: actor.id,
+        reason,
+        previousStatus: QuizStatus.APPROVED,
+        newStatus: QuizStatus.SUSPENDED,
+      })),
+    });
+    await this.auditHook.recordMany(
+      ids.map((id) => ({
+        actor,
+        action: 'UPDATE' as const,
+        entityType: 'Quiz',
+        entityId: id,
+        oldValue: { status: QuizStatus.APPROVED },
+        newValue: { status: QuizStatus.SUSPENDED },
+        reason: `Session suspended: ${reason}`,
+      })),
+      tx,
+    );
   }
 
   /** `POST /suspension-requests/{id}/reject` (ADMIN). The session is left exactly as it was. */
@@ -222,6 +264,64 @@ export class ExamSessionSuspensionService {
           oldValue: { status: SuspensionRequestStatus.PENDING },
           newValue: { status: SuspensionRequestStatus.REJECTED },
           reason: note,
+        },
+        tx,
+      );
+      return tx.examSessionSuspensionRequest.findUniqueOrThrow({ where: { id } });
+    });
+  }
+
+  /**
+   * `POST /suspension-requests/{id}/withdraw` (FACULTY) — the faculty member who asked takes the request back before an
+   * admin reviews it. Kept as WITHDRAWN (not deleted) for the record; the session is left exactly as it was, and the
+   * admins who were asked are told there is nothing to review.
+   */
+  async withdraw(id: string, actor: AuthenticatedUser): Promise<ExamSessionSuspensionRequest> {
+    const faculty = await this.facultyService.findByUserId(actor.id);
+    const request = await this.prisma.examSessionSuspensionRequest.findUnique({
+      where: { id },
+      include: { examSession: { select: { name: true } } },
+    });
+    // Only the faculty member who filed it may withdraw it; anyone else gets the same 404 as a missing request.
+    if (!request || !faculty || request.requestedByFacultyId !== faculty.id) {
+      throw new NotFoundException();
+    }
+    if (request.status !== SuspensionRequestStatus.PENDING) {
+      throw new ConflictException(`This suspension request was already ${request.status.toLowerCase()}.`);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.examSessionSuspensionRequest.updateMany({
+        where: { id, status: SuspensionRequestStatus.PENDING },
+        data: { status: SuspensionRequestStatus.WITHDRAWN, reviewedAt: new Date() },
+      });
+      if (count === 0) {
+        throw new ConflictException('An admin reviewed this suspension request just now, so it can no longer be withdrawn.');
+      }
+      const admins = await tx.user.findMany({
+        where: { roles: { some: { role: { name: ROLE.ADMIN } } } },
+        select: { id: true },
+      });
+      await this.notificationsOutbox.queueMany(
+        tx,
+        admins.map((admin) => ({
+          recipientType: NotificationRecipientType.ADMIN,
+          recipientId: admin.id,
+          eventType: NotificationEventType.SUSPENSION_WITHDRAWN,
+          entityId: id,
+          entityVersion: SuspensionRequestStatus.WITHDRAWN,
+          payload: { request_id: id, session_id: request.examSessionId, session_name: request.examSession.name, faculty_name: faculty.name },
+        })),
+      );
+      await this.auditHook.record(
+        {
+          actor,
+          action: 'UPDATE',
+          entityType: 'ExamSessionSuspensionRequest',
+          entityId: id,
+          oldValue: { status: SuspensionRequestStatus.PENDING },
+          newValue: { status: SuspensionRequestStatus.WITHDRAWN },
+          reason: 'Withdrawn by the requesting faculty',
         },
         tx,
       );

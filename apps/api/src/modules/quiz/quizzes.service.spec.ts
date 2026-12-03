@@ -536,6 +536,23 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       );
     });
 
+    it('a SUSPENDED quiz (its session was suspended) may be resubmitted for approval, recording RESUBMITTED', async () => {
+      const suspendedQuiz = { ...baseQuiz, status: QuizStatus.SUSPENDED };
+      prisma.quiz.findUnique.mockResolvedValue(suspendedQuiz);
+      facultyService.findByUserId.mockResolvedValue({ id: 'faculty-1' });
+      prisma.quizBatch.findMany.mockResolvedValue([{ batchId: 'batch-A' }]);
+      facultyAssignmentsService.hasActiveAssignment.mockResolvedValue(true);
+      prisma.__tx.quiz.update.mockResolvedValue({ ...suspendedQuiz, status: QuizStatus.SUBMITTED, version: 2 });
+
+      const result = await service.submit('q1', facultyActor);
+
+      expect(result.status).toBe(QuizStatus.SUBMITTED);
+      expect(approvalHistoryService.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'RESUBMITTED', previousStatus: QuizStatus.SUSPENDED }),
+        expect.anything(),
+      );
+    });
+
     it('rejects submitting a quiz that is neither DRAFT nor REJECTED (e.g. already APPROVED) with 409', async () => {
       prisma.quiz.findUnique.mockResolvedValue({ ...baseQuiz, status: QuizStatus.APPROVED });
       facultyService.findByUserId.mockResolvedValue({ id: 'faculty-1' });

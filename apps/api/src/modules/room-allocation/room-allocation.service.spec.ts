@@ -26,6 +26,15 @@ function buildPrismaMock() {
     user: { findMany: jest.fn().mockResolvedValue([]) },
     faculty: { findMany: jest.fn().mockResolvedValue([]) },
   };
+  // The service writes rooms and their per-quiz rows in batches; route each batched row through the per-row mocks so
+  // tests can keep inspecting individual rows (and overriding `create` per test).
+  (tx.examSessionRoom as any).createManyAndReturn = jest.fn(async ({ data }: any) =>
+    Promise.all(data.map((row: any) => tx.examSessionRoom.create({ data: row }))),
+  );
+  (tx.examSessionRoomQuiz as any).createMany = jest.fn(async ({ data }: any) => {
+    for (const row of data) await tx.examSessionRoomQuiz.create({ data: row });
+    return { count: data.length };
+  });
   return {
     quizStudentAssignment: { groupBy: jest.fn() },
     room: { findMany: jest.fn() },
@@ -66,7 +75,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
   let quizzesService: { findById: jest.Mock };
   let quizOwnershipService: { isOwnerOrCoInstructor: jest.Mock };
   let roomHolds: { heldSeatsByRoom: jest.Mock; sharedHoldsByRoom: jest.Mock; consumeForQuizzes: jest.Mock; roomIssues: jest.Mock; usableSeatCounts: jest.Mock };
-  let notificationsOutbox: { queue: jest.Mock };
+  let notificationsOutbox: { queue: jest.Mock; queueMany: jest.Mock };
   let roomShares: { syncForQuiz: jest.Mock };
   let service: RoomAllocationService;
 
@@ -90,7 +99,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       roomIssues: jest.fn().mockResolvedValue([]),
       usableSeatCounts: jest.fn().mockResolvedValue(new Map()),
     };
-    notificationsOutbox = { queue: jest.fn() };
+    notificationsOutbox = { queue: jest.fn(), queueMany: jest.fn() };
 
     service = new RoomAllocationService(
       prisma,
@@ -372,6 +381,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
 
       expect(prisma.__tx.examSessionRoom.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ roomId: 'room-main' }) }));
       expect(notificationsOutbox.queue).not.toHaveBeenCalled();
+      expect(notificationsOutbox.queueMany).not.toHaveBeenCalled();
     });
 
     it('swaps in the backup when the main room is unavailable, and tells the faculty and every admin', async () => {
@@ -389,7 +399,9 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       await service.allocatePreApproved('s1', admin);
 
       expect(prisma.__tx.examSessionRoom.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ roomId: 'room-backup' }) }));
-      const sent = notificationsOutbox.queue.mock.calls.map((c: any[]) => c[1]);
+      // One batched write for every recipient.
+      expect(notificationsOutbox.queueMany).toHaveBeenCalledTimes(1);
+      const sent = notificationsOutbox.queueMany.mock.calls[0][1];
       expect(sent).toHaveLength(2);
       expect(sent.map((n: any) => n.recipientId).sort()).toEqual(['admin-1', 'user-fac-1']);
       expect(sent[0]).toMatchObject({ eventType: 'BACKUP_ROOM_USED', payload: { unavailable_room: 'B-105', backup_room: 'B-204', session_name: 'Finals' } });
@@ -402,6 +414,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
 
       await expect(service.allocatePreApproved('s1', admin)).rejects.toThrow(ConflictException);
       expect(notificationsOutbox.queue).not.toHaveBeenCalled();
+      expect(notificationsOutbox.queueMany).not.toHaveBeenCalled();
     });
   });
 

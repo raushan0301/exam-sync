@@ -15,6 +15,7 @@ const TABS: { value: SuspensionRequestStatus | ''; label: string }[] = [
   { value: 'PENDING', label: 'Pending' },
   { value: 'APPROVED', label: 'Approved' },
   { value: 'REJECTED', label: 'Rejected' },
+  { value: 'WITHDRAWN', label: 'Withdrawn' },
   { value: '', label: 'All' },
 ];
 
@@ -82,10 +83,12 @@ function ReviewDrawer({ request, onClose }: { request: SuspensionRequest; onClos
         {!pending && (
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-              {request.status === 'APPROVED' ? 'Approved' : 'Declined'}
+              {request.status === 'APPROVED' ? 'Approved' : request.status === 'WITHDRAWN' ? 'Withdrawn by the faculty' : 'Declined'}
               {request.reviewedAt ? ` on ${dateTime(request.reviewedAt)}` : ''}
             </p>
-            <p className="mt-1 text-sm text-text">{request.reviewNote || 'No note was added.'}</p>
+            {request.status !== 'WITHDRAWN' && (
+              <p className="mt-1 text-sm text-text">{request.reviewNote || 'No note was added.'}</p>
+            )}
           </div>
         )}
 

@@ -89,6 +89,11 @@ export function renderMessage(
         title: 'Suspension declined',
         body: `Your request to suspend "${str(payload.session_name)}" was declined. Reason: ${str(payload.note)}`,
       };
+    case 'SUSPENSION_WITHDRAWN':
+      return {
+        title: 'Suspension request withdrawn',
+        body: `${str(payload.faculty_name) || 'A faculty member'} withdrew the request to suspend "${str(payload.session_name)}". Nothing needs reviewing; the session stays scheduled.`,
+      };
     case 'INVIGILATOR_ASSIGNED': {
       const room = str(payload.room_label);
       const date = str(payload.session_date);

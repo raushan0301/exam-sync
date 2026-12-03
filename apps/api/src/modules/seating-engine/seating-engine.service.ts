@@ -582,10 +582,10 @@ export class SeatingEngineService {
         select: { quizId: true, studentId: true },
       });
       const detainedKeys = new Set(detained.map((d) => `${d.quizId}:${d.studentId}`));
-      const subjectByQuiz = new Map<string, string>();
-      for (const quizId of new Set(explicitMembers.map((m) => m.quizId))) {
-        subjectByQuiz.set(quizId, (await this.quizzesService.findById(quizId)).subjectId);
-      }
+      // Each quiz's subject, fetched in parallel (one round trip of waiting, not one per quiz).
+      const quizIds = [...new Set(explicitMembers.map((m) => m.quizId))];
+      const quizzes = await Promise.all(quizIds.map((quizId) => this.quizzesService.findById(quizId)));
+      const subjectByQuiz = new Map(quizIds.map((quizId, i) => [quizId, quizzes[i].subjectId]));
       for (const member of explicitMembers) {
         if (detainedKeys.has(`${member.quizId}:${member.studentId}`)) continue; // detained: not seated
         if (seenStudentIds.has(member.studentId)) continue; // BR-025: one seat per plan
@@ -600,11 +600,29 @@ export class SeatingEngineService {
       }
     }
 
-    for (const entry of explicitMembers.length > 0 ? [] : thisRoomBreakdown) {
-      const allRoomsForQuiz = await this.prisma.examSessionRoomQuiz.findMany({
-        where: { quizId: entry.quizId, examSessionRoom: { examSessionId } },
-        include: { examSessionRoom: true },
-      });
+    // Each quiz's rooms, students and subject are fetched in parallel up front; students are then taken quiz by quiz in
+    // the same order as before (so "first quiz wins" for a student listed twice is unchanged).
+    const derivedEntries = explicitMembers.length > 0 ? [] : thisRoomBreakdown;
+    const derivedData = await Promise.all(
+      derivedEntries.map((entry) =>
+        Promise.all([
+          this.prisma.examSessionRoomQuiz.findMany({
+            where: { quizId: entry.quizId, examSessionRoom: { examSessionId } },
+            include: { examSessionRoom: true },
+          }),
+          this.prisma.quizStudentAssignment.findMany({
+            // Detained students are not seated (the room's share was sized without them).
+            where: { examSessionId, quizId: entry.quizId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
+            orderBy: { studentId: 'asc' },
+            select: { studentId: true },
+          }),
+          this.quizzesService.findById(entry.quizId),
+        ]),
+      ),
+    );
+
+    for (const [entryIndex, entry] of derivedEntries.entries()) {
+      const [allRoomsForQuiz, assignedStudents, quiz] = derivedData[entryIndex];
       allRoomsForQuiz.sort(
         (a, b) =>
           a.examSessionRoom.createdAt.getTime() - b.examSessionRoom.createdAt.getTime() ||
@@ -619,15 +637,8 @@ export class SeatingEngineService {
         offset += row.studentCount;
       }
 
-      const assignedStudents = await this.prisma.quizStudentAssignment.findMany({
-        // Detained students are not seated (the room's share was sized without them).
-        where: { examSessionId, quizId: entry.quizId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
-        orderBy: { studentId: 'asc' },
-        select: { studentId: true },
-      });
       const slice = assignedStudents.slice(offset, offset + entry.studentCount);
 
-      const quiz = await this.quizzesService.findById(entry.quizId);
       for (const { studentId } of slice) {
         // A student appearing via more than one quiz in the SAME room's
         // cohort is a rare, accepted edge case — BR-025 permits them only

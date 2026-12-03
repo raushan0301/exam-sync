@@ -243,6 +243,25 @@ describe('Submit for approval', () => {
     await waitFor(() => expect(screen.getAllByText('Submitted').length).toBeGreaterThan(0));
   });
 
+  it('a SUSPENDED quiz (its session was suspended) explains why and can be resubmitted', async () => {
+    await loginAs('faculty@exam-sync.test');
+    seedSubjectAndBatch();
+    currentQuizId = 'q-susp';
+    setMockQuizzes([makeQuiz({ id: 'q-susp', status: 'SUSPENDED' })]);
+    setMockQuizApprovalHistory([]);
+    const user = userEvent.setup();
+
+    renderWithProviders(<QuizDetailView quizId="q-susp" role="FACULTY" />);
+
+    expect(await screen.findByText(/this quiz's exam session was suspended/i)).toBeInTheDocument();
+    expect(screen.getAllByText('Suspended').length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('button', { name: 'Submit for Approval' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
+
+    await waitFor(() => expect(screen.getAllByText('Submitted').length).toBeGreaterThan(0));
+  });
+
   it('shows the real 422 completeness message for an incomplete quiz', async () => {
     await loginAs('faculty@exam-sync.test');
     seedSubjectAndBatch();

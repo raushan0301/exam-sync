@@ -1,11 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Card, StatusBadge, Button, Alert, SkeletonText, ErrorState, ConfirmationDialog } from '@/components/ui';
 import { useExamSession } from '@/lib/queries/useExamSession';
 import { useSessionInvigilators } from '@/lib/queries/useInvigilationDuties';
 import { mapError } from '@/lib/error-mapping';
 import { formatTimeRange } from '@/lib/format-time';
+import { earliestStartInstant, examWallClock } from '@/lib/exam-clock';
 import { useCheckExamSessionConflicts } from '@/lib/mutations/useExamSessionMutations';
 import { useStartExamSession, useCompleteExamSession } from '@/lib/mutations/useExamSessionLifecycleMutations';
 import { SessionStatusProgress } from './SessionStatusProgress';
@@ -74,6 +75,12 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   const extraRoomsQuery = useExtraRooms(sessionId, !readOnly && seatingStarted);
   const canRequestMoreRooms = !readOnly && !!extraRoomsQuery.data?.canRequest;
   const [startOpen, setStartOpen] = useState(false);
+  // Re-checked every 30 s so the Start button enables on its own when the start window opens.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   const [completeOpen, setCompleteOpen] = useState(false);
 
   if (sessionQuery.isLoading) {
@@ -108,6 +115,9 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   // for everyone. Fixed on the backend to FACULTY-only + ownership-scoped,
   // matching every other action here; mirrored with `!readOnly` below.
   const canStart = !readOnly && session.status === 'READY_FOR_FINALIZATION';
+  // The API refuses a start more than 30 minutes before the scheduled time (India time); show when it opens.
+  const earliestStart = earliestStartInstant(session.sessionDate, session.startTime);
+  const startTooEarly = !!earliestStart && now < earliestStart.getTime();
   // What still blocks "Start Exam Session" while the session sits in Seating Generation: every room needs finalized
   // seating AND at least one invigilator (ExamSessionsService.maybeAdvanceToReadyForFinalization).
   const invigilatedRoomIds = new Set((invigilatorsForProgress.data?.items ?? []).map((inv) => inv.roomId));
@@ -190,8 +200,13 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
         footer={
           (canStart || canComplete) && (
             <div className="flex justify-end gap-2">
+              {canStart && startTooEarly && earliestStart && (
+                <span className="self-center text-sm text-text-muted" data-testid="start-opens-at">
+                  Can be started from {examWallClock(earliestStart)} (30 minutes before the exam).
+                </span>
+              )}
               {canStart && (
-                <Button onClick={() => setStartOpen(true)} loading={startMutation.isPending}>
+                <Button onClick={() => setStartOpen(true)} loading={startMutation.isPending} disabled={startTooEarly}>
                   Start Exam Session
                 </Button>
               )}

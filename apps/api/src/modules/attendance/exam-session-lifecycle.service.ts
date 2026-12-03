@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ExamSession, ExamSessionStatus, SeatingPlanStatus } from '@exam-sync/db';
+import { EARLY_START_MINUTES, earliestStartInstant, scheduledStartInstant, wallClockDate, wallClockLabel } from '../../common/exam-clock';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
@@ -65,6 +66,16 @@ export class ExamSessionLifecycleService {
     if (session.status !== ExamSessionStatus.READY_FOR_FINALIZATION) {
       throw new ConflictException(
         `Exam session is in status "${session.status}" and can only be started from READY_FOR_FINALIZATION.`,
+      );
+    }
+
+    // Not before the exam's day / time: from EARLY_START_MINUTES before the scheduled start (late starts stay allowed —
+    // an exam that runs behind must still be startable).
+    const earliest = earliestStartInstant(session);
+    if (Date.now() < earliest.getTime()) {
+      throw new ConflictException(
+        `This exam is scheduled for ${wallClockDate(scheduledStartInstant(session))} at ${wallClockLabel(scheduledStartInstant(session))}. ` +
+          `It can be started from ${wallClockLabel(earliest)} on ${wallClockDate(earliest)} (${EARLY_START_MINUTES} minutes before).`,
       );
     }
 

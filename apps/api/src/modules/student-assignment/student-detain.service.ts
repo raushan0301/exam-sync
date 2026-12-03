@@ -71,20 +71,19 @@ export class StudentDetainService {
       });
       const seatingReset = await this.clearGeneratedSeating(tx, examSessionId);
 
-      for (const row of toChange) {
-        await this.auditHook.record(
-          {
-            actor,
-            action: 'UPDATE',
-            entityType: 'QuizStudentAssignment',
-            entityId: row.id,
-            oldValue: { detained: false },
-            newValue: { detained: true, detainReason: dto.reason, detainNote: note },
-            reason: `Detained: ${DETAIN_REASON_LABELS[dto.reason]}${note ? ` — ${note}` : ''}`,
-          },
-          tx,
-        );
-      }
+      // One audit row per student, written in a single INSERT (one round trip, however many students).
+      await this.auditHook.recordMany(
+        toChange.map((row) => ({
+          actor,
+          action: 'UPDATE' as const,
+          entityType: 'QuizStudentAssignment',
+          entityId: row.id,
+          oldValue: { detained: false },
+          newValue: { detained: true, detainReason: dto.reason, detainNote: note },
+          reason: `Detained: ${DETAIN_REASON_LABELS[dto.reason]}${note ? ` — ${note}` : ''}`,
+        })),
+        tx,
+      );
       await this.notificationsOutbox.queueMany(
         tx,
         toChange.map((row) => ({
@@ -124,20 +123,18 @@ export class StudentDetainService {
       });
       const seatingReset = await this.clearGeneratedSeating(tx, examSessionId);
 
-      for (const row of toChange) {
-        await this.auditHook.record(
-          {
-            actor,
-            action: 'UPDATE',
-            entityType: 'QuizStudentAssignment',
-            entityId: row.id,
-            oldValue: { detained: true, detainReason: row.detainReason, detainNote: row.detainNote },
-            newValue: { detained: false },
-            reason: 'Allowed to sit the exam',
-          },
-          tx,
-        );
-      }
+      await this.auditHook.recordMany(
+        toChange.map((row) => ({
+          actor,
+          action: 'UPDATE' as const,
+          entityType: 'QuizStudentAssignment',
+          entityId: row.id,
+          oldValue: { detained: true, detainReason: row.detainReason, detainNote: row.detainNote },
+          newValue: { detained: false },
+          reason: 'Allowed to sit the exam',
+        })),
+        tx,
+      );
       await this.notificationsOutbox.queueMany(
         tx,
         toChange.map((row) => ({
@@ -226,10 +223,14 @@ export class StudentDetainService {
 
     const addedByQuiz = new Map<string, number>();
     for (const r of toChange) addedByQuiz.set(r.quizId, (addedByQuiz.get(r.quizId) ?? 0) + 1);
+    const sittingRows = await tx.quizStudentAssignment.groupBy({
+      by: ['quizId'],
+      where: { examSessionId, quizId: { in: [...addedByQuiz.keys()] }, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
+      _count: { _all: true },
+    });
+    const sittingByQuiz = new Map(sittingRows.map((r) => [r.quizId, r._count._all]));
     for (const [quizId, added] of addedByQuiz) {
-      const sitting = await tx.quizStudentAssignment.count({
-        where: { examSessionId, quizId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
-      });
+      const sitting = sittingByQuiz.get(quizId) ?? 0;
       const placed = placedByQuiz.get(quizId) ?? 0;
       if (sitting + added > placed) {
         throw new ConflictException(

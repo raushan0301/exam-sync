@@ -14,7 +14,7 @@ import { mapError } from '@/lib/error-mapping';
 import { formatTime } from '@/lib/format-time';
 import type { QuizStatus } from '@/lib/queries/types';
 
-const QUIZ_STATUS_ORDER: QuizStatus[] = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED'];
+const QUIZ_STATUS_ORDER: QuizStatus[] = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED', 'SUSPENDED'];
 
 /**
  * Faculty dashboard — "my quizzes by status" and "my reported incidents"

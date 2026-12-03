@@ -58,7 +58,7 @@ export class NavCountsService {
       if (faculty) {
         const seen = await this.seenAt(actor.id);
         const [rejected, assignments, duties, incidents, roomShares] = await Promise.all([
-          this.prisma.quiz.count({ where: { createdByFacultyId: faculty.id, status: QuizStatus.REJECTED } }),
+          this.prisma.quiz.count({ where: { createdByFacultyId: faculty.id, status: { in: [QuizStatus.REJECTED, QuizStatus.SUSPENDED] } } }),
           this.prisma.facultySubjectBatchAssignment.count({
             where: { facultyId: faculty.id, endedAt: null, createdAt: { gt: seen.assignments } },
           }),

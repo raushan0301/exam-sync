@@ -1,5 +1,5 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { ExamSessionStatus, QuizStatus, QuizStudentAssignmentStatus, RoomStatus } from '@exam-sync/db';
+import { ExamSessionStatus, QuizStudentAssignmentStatus, RoomStatus } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
@@ -7,7 +7,7 @@ import { ConflictEngineService } from '../conflict-engine';
 import { RoomsService } from '../rooms';
 import { MAX_EXAMS_PER_ROOM, RoomHoldsService, SharedHold } from '../../common/room-holds/room-holds.service';
 import { fewestRoomsPlan, PoolRoom, RoomPlan, spreadEvenly, togetherPlan } from './room-suggestion-planner';
-import { QuizzesService, QuizOwnershipService } from '../quiz';
+import { QuizzesService, QuizOwnershipService, RESUBMITTABLE_QUIZ_STATUSES } from '../quiz';
 
 /** Never a real exam_session id — passed as the `examSessionId` a conflict check excludes, so a quiz-stage check (no real session yet) excludes nothing and compares against every booking. */
 const NIL_EXAM_SESSION_ID = '00000000-0000-0000-0000-000000000000';
@@ -170,7 +170,7 @@ export class RoomSuggestionService {
     if (!(await this.quizOwnershipService.isOwnerOrCoInstructor(quiz, actor))) {
       throw new NotFoundException();
     }
-    if (quiz.status !== QuizStatus.DRAFT && quiz.status !== QuizStatus.REJECTED) {
+    if (!RESUBMITTABLE_QUIZ_STATUSES.includes(quiz.status)) {
       throw new ConflictException(
         `Room suggestions are only meaningful before a quiz is submitted for approval (current status "${quiz.status}").`,
       );

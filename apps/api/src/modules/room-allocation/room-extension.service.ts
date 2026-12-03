@@ -419,6 +419,8 @@ export class RoomExtensionService {
       const totalsByRoom = new Map<string, number>();
       const rowIdByRoom = new Map(analysis.sessionRooms.map((r) => [r.roomId, r.id]));
 
+      const breakdownRows: { examSessionRoomId: string; quizId: string; studentCount: number }[] = [];
+      const memberRows: { examSessionRoomId: string; quizId: string; studentId: string }[] = [];
       for (const roomId of orderedRoomIds) {
         const mine = placements.filter((p) => p.roomId === roomId);
         const total = mine.reduce((sum, p) => sum + p.count, 0);
@@ -439,10 +441,13 @@ export class RoomExtensionService {
         for (const placement of mine) {
           const queue = queues.get(placement.quizId) ?? [];
           const slice = queue.splice(0, placement.count);
-          await tx.examSessionRoomQuiz.create({ data: { examSessionRoomId: roomRowId, quizId: placement.quizId, studentCount: placement.count } });
-          await tx.examSessionRoomStudent.createMany({ data: slice.map((studentId) => ({ examSessionRoomId: roomRowId!, quizId: placement.quizId, studentId })), skipDuplicates: true });
+          breakdownRows.push({ examSessionRoomId: roomRowId, quizId: placement.quizId, studentCount: placement.count });
+          memberRows.push(...slice.map((studentId) => ({ examSessionRoomId: roomRowId!, quizId: placement.quizId, studentId })));
         }
       }
+      // Every room's per-quiz counts and student lists in two INSERTs, not two per room and quiz.
+      if (breakdownRows.length > 0) await tx.examSessionRoomQuiz.createMany({ data: breakdownRows });
+      if (memberRows.length > 0) await tx.examSessionRoomStudent.createMany({ data: memberRows, skipDuplicates: true });
 
       // A newly added room shared with another exam keeps that exam's invigilators (one duty for the shared room).
       const newRoomIds = orderedRoomIds.filter((rid) => !analysis.sessionRooms.some((r) => r.roomId === rid) && rowIdByRoom.has(rid));

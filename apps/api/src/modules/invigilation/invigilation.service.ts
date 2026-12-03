@@ -381,12 +381,10 @@ export class InvigilationService {
         : [];
       if (partnerRows.length > 0) {
         await tx.examInvigilator.deleteMany({ where: { id: { in: partnerRows.map((r) => r.id) } } });
-        for (const row of partnerRows) {
-          await this.auditHook.record(
-            { actor, action: 'UPDATE', entityType: 'ExamInvigilator', entityId: row.id, oldValue: row, newValue: null, reason: 'Removed from the shared room' },
-            tx,
-          );
-        }
+        await this.auditHook.recordMany(
+          partnerRows.map((row) => ({ actor, action: 'UPDATE' as const, entityType: 'ExamInvigilator', entityId: row.id, oldValue: row, newValue: null, reason: 'Removed from the shared room' })),
+          tx,
+        );
       }
 
       // Every room needs at least one invigilator. A session that was only ready to start goes back a step; one that

@@ -8,6 +8,9 @@ import {
   setMockExamSessionRooms,
   setMockQuizzes,
   setMockSuspensionRequests,
+  setMockFaculty,
+  SESSION_TOKENS,
+  FACULTY_USER,
   EXAM_SESSIONS,
   SUSPENSION_REQUESTS,
   VALID_ACCESS_TOKEN,
@@ -167,6 +170,40 @@ describe('Faculty: request a session suspension (replaces direct cancel)', () =>
     expect(await screen.findByText(/this session was suspended/i)).toBeInTheDocument();
     expect(screen.getByText(/rebook in november/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /request suspension/i })).not.toBeInTheDocument();
+  });
+
+  it('the faculty who filed a pending request can withdraw it; the session stays and they can ask again', async () => {
+    seedSession(makeSession(), [makeRequest()]);
+    SESSION_TOKENS['withdraw-faculty-token'] = FACULTY_USER;
+    setTokens('withdraw-faculty-token', VALID_REFRESH_TOKEN);
+    setMockFaculty([
+      { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Smith', departmentId: 'd1', employeeCode: 'E001', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
+    ]);
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    expect(await screen.findByText(/waiting for admin approval/i)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: /withdraw request/i }));
+    const dialog = await screen.findByRole('dialog', { name: /withdraw the suspension request/i });
+    await userEvent.click(within(dialog).getByRole('button', { name: /withdraw request/i }));
+
+    await waitFor(() => expect(SUSPENSION_REQUESTS[0].status).toBe('WITHDRAWN'));
+    await waitFor(() => expect(screen.queryByText(/waiting for admin approval/i)).not.toBeInTheDocument());
+    expect(EXAM_SESSIONS[0].status).toBe('ROOM_ALLOCATION');
+    expect(await screen.findByRole('button', { name: /request suspension/i })).toBeEnabled();
+  });
+
+  it('a co-instructor who did not file the pending request is not offered Withdraw', async () => {
+    seedSession(makeSession(), [makeRequest({ requestedByFacultyId: 'fac-other' })]);
+    SESSION_TOKENS['withdraw-faculty-token'] = FACULTY_USER;
+    setTokens('withdraw-faculty-token', VALID_REFRESH_TOKEN);
+    setMockFaculty([
+      { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Smith', departmentId: 'd1', employeeCode: 'E001', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
+    ]);
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    expect(await screen.findByText(/waiting for admin approval/i)).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('button', { name: /withdraw request/i })).not.toBeInTheDocument();
   });
 
   it('an ADMIN viewing the session sees the pending request with a link to review it, but cannot file one', async () => {

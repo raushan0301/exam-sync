@@ -352,6 +352,15 @@ describe('Exam session lifecycle (FACULTY-only start/complete — fixed from a s
     await waitFor(() => expect(screen.getAllByText('In Progress').length).toBeGreaterThan(0));
   });
 
+  it('keeps Start disabled until 30 minutes before the scheduled start, and says when it opens', async () => {
+    setUpBaseFixtures({ status: 'READY_FOR_FINALIZATION', sessionDate: '2099-01-10', startTime: '17:10:00' });
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="FACULTY" />);
+
+    await screen.findByText('Midterm Session');
+    expect(screen.getByRole('button', { name: /start exam session/i })).toBeDisabled();
+    expect(screen.getByTestId('start-opens-at')).toHaveTextContent('Can be started from 4:40 PM on 2099-01-10');
+  });
+
   it('completes the session from IN_PROGRESS', async () => {
     setUpBaseFixtures({ status: 'IN_PROGRESS' });
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="FACULTY" />);

@@ -11,7 +11,7 @@ export interface PaginatedResult<T> {
   next_cursor: string | null;
 }
 
-export type QuizStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED';
+export type QuizStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'SUSPENDED';
 
 /**
  * Matches ARCHITECTURE.md §AC's literal `quizzes` column list, verified
@@ -88,7 +88,7 @@ export interface QuizDetail extends Quiz {
   examSession: { id: string; status: ExamSessionStatus; rooms: QuizAllocatedRoom[] } | null;
 }
 
-export type QuizApprovalAction = 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RESUBMITTED';
+export type QuizApprovalAction = 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RESUBMITTED' | 'SUSPENDED';
 
 /**
  * Matches ARCHITECTURE.md §L's literal `quiz_approval_history` column
@@ -844,7 +844,7 @@ export interface Notification {
 // Verified against apps/api/src/modules/exam-session/exam-session-suspension.service.ts
 // (`SuspensionRequestView`). Approving a request cancels the session (History,
 // status CANCELLED); rejecting leaves it untouched.
-export type SuspensionRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type SuspensionRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
 
 export interface SuspensionRequest {
   id: string;

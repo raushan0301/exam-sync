@@ -400,11 +400,11 @@ export class RoomAllocationService {
     // ADMIN may also swap a room while reviewing (quiz.status SUBMITTED) —
     // the faculty-owned DRAFT/REJECTED case stays their own to edit.
     const validStatus = isAdmin
-      ? quiz.status === 'DRAFT' || quiz.status === 'REJECTED' || quiz.status === 'SUBMITTED'
-      : quiz.status === 'DRAFT' || quiz.status === 'REJECTED';
+      ? quiz.status === 'DRAFT' || quiz.status === 'REJECTED' || quiz.status === 'SUSPENDED' || quiz.status === 'SUBMITTED'
+      : quiz.status === 'DRAFT' || quiz.status === 'REJECTED' || quiz.status === 'SUSPENDED';
     if (!validStatus) {
       throw new ConflictException(
-        `A room request can only be submitted/changed while the quiz is DRAFT, REJECTED${isAdmin ? ', or SUBMITTED' : ''} (current status "${quiz.status}").`,
+        `A room request can only be submitted/changed while the quiz is DRAFT, REJECTED, SUSPENDED${isAdmin ? ', or SUBMITTED' : ''} (current status "${quiz.status}").`,
       );
     }
     if (dto.backup_room_id && dto.room_ids.includes(dto.backup_room_id)) {
@@ -691,34 +691,35 @@ export class RoomAllocationService {
           }
         }
 
-        for (const [roomId, allocatedCapacity] of perRoomTotals) {
-          const examSessionRoom = await tx.examSessionRoom.create({
-            data: {
-              examSessionId,
-              roomId,
-              allocatedCapacity,
-              sessionDate: session.sessionDate,
-              startTime: session.startTime,
-              endTime: session.endTime,
-            },
-          });
+        // Two INSERTs in all (rooms, then each room's per-quiz breakdown) rather than one round trip per room and per
+        // quiz — each round trip to the database is slow, and this runs inside the allocation transaction.
+        const createdRooms = await tx.examSessionRoom.createManyAndReturn({
+          data: [...perRoomTotals].map(([roomId, allocatedCapacity]) => ({
+            examSessionId,
+            roomId,
+            allocatedCapacity,
+            sessionDate: session.sessionDate,
+            startTime: session.startTime,
+            endTime: session.endTime,
+          })),
+          select: { id: true, roomId: true },
+        });
 
-          // Phase 13 needs this per-(room, quiz) breakdown — otherwise a
-          // session whose cohort was split across multiple rooms (EC-005)
-          // has no way to recover which students belong in which room;
-          // the aggregate `allocatedCapacity` above is ambiguous once more
-          // than one quiz/room is involved. Persists exactly what the
-          // packer above already computed, nothing new decided here.
-          for (const placement of placementsByRoom.get(roomId) ?? []) {
-            await tx.examSessionRoomQuiz.create({
-              data: {
-                examSessionRoomId: examSessionRoom.id,
-                quizId: placement.quizId,
-                studentCount: placement.count,
-              },
-            });
-          }
-        }
+        // Phase 13 needs this per-(room, quiz) breakdown — otherwise a
+        // session whose cohort was split across multiple rooms (EC-005)
+        // has no way to recover which students belong in which room;
+        // the aggregate `allocatedCapacity` above is ambiguous once more
+        // than one quiz/room is involved. Persists exactly what the
+        // packer above already computed, nothing new decided here.
+        await tx.examSessionRoomQuiz.createMany({
+          data: createdRooms.flatMap((room) =>
+            (placementsByRoom.get(room.roomId) ?? []).map((placement) => ({
+              examSessionRoomId: room.id,
+              quizId: placement.quizId,
+              studentCount: placement.count,
+            })),
+          ),
+        });
 
         // A room shared with another exam has one invigilator: whoever already watches it watches this exam too.
         await copySharedRoomInvigilators(tx, examSessionId, [...perRoomTotals.keys()], session);
@@ -808,16 +809,17 @@ export class RoomAllocationService {
         ...(owner ? [{ type: NotificationRecipientType.FACULTY, id: owner.userId }] : []),
         ...admins.map((a) => ({ type: NotificationRecipientType.ADMIN, id: a.id })),
       ];
-      for (const recipient of recipients) {
-        await this.notificationsOutbox.queue(tx, {
+      await this.notificationsOutbox.queueMany(
+        tx,
+        recipients.map((recipient) => ({
           recipientType: recipient.type,
           recipientId: recipient.id,
           eventType: NotificationEventType.BACKUP_ROOM_USED,
           entityId: `${session.id}:${swap.unavailableRoomId}`,
           entityVersion: swap.backupRoomId,
           payload,
-        });
-      }
+        })),
+      );
     }
   }
 

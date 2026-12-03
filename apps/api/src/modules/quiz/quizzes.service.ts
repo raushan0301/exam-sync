@@ -108,6 +108,10 @@ export interface QuizRoomHold {
  * meaningful; inventing it now would be scope creep beyond what Phase 7
  * asks for.
  */
+
+/** A quiz the faculty may still edit and (re)submit: never submitted, sent back by an admin, or released by a suspended session. */
+export const RESUBMITTABLE_QUIZ_STATUSES: QuizStatus[] = [QuizStatus.DRAFT, QuizStatus.REJECTED, QuizStatus.SUSPENDED];
+
 @Injectable()
 export class QuizzesService {
   constructor(
@@ -369,9 +373,9 @@ export class QuizzesService {
       throw new NotFoundException(); // IDOR-safe — mirrors every other resource-level check in this codebase.
     }
 
-    if (existing.status !== QuizStatus.DRAFT && existing.status !== QuizStatus.REJECTED) {
+    if (!RESUBMITTABLE_QUIZ_STATUSES.includes(existing.status)) {
       throw new ConflictException(
-        `Quiz is in status "${existing.status}" and can only be edited while DRAFT or REJECTED.`,
+        `Quiz is in status "${existing.status}" and can only be edited while DRAFT, REJECTED or SUSPENDED.`,
       );
     }
 
@@ -480,7 +484,7 @@ export class QuizzesService {
       throw new ForbiddenException('Only the quiz\'s creating faculty may submit it.');
     }
 
-    if (existing.status !== QuizStatus.DRAFT && existing.status !== QuizStatus.REJECTED) {
+    if (!RESUBMITTABLE_QUIZ_STATUSES.includes(existing.status)) {
       throw new ConflictException(
         `Quiz is in status "${existing.status}" and cannot be submitted from this state.`,
       );
@@ -517,7 +521,7 @@ export class QuizzesService {
       await this.approvalHistoryService.record(
         {
           quizId: updated.id,
-          action: existing.status === QuizStatus.REJECTED ? 'RESUBMITTED' : 'SUBMITTED',
+          action: existing.status === QuizStatus.DRAFT ? 'SUBMITTED' : 'RESUBMITTED',
           actorId: actor.id,
           previousStatus: existing.status,
           newStatus: QuizStatus.SUBMITTED,

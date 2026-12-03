@@ -536,6 +536,9 @@ enum QuizStatus {
   SUBMITTED
   APPROVED
   REJECTED
+  /// An admin approved suspending the session it was scheduled in. It can't be
+  /// scheduled again until the faculty edits/resubmits it and it is re-approved.
+  SUSPENDED
 }
 
 /// Matches ARCHITECTURE.md §AC's literal `quizzes(id, title, subject_id,
@@ -654,6 +657,7 @@ enum QuizApprovalAction {
   APPROVED
   REJECTED
   RESUBMITTED
+  SUSPENDED
 }
 
 /// Matches ARCHITECTURE.md §L's literal `quiz_approval_history(id, quiz_id,
@@ -782,6 +786,8 @@ enum SuspensionRequestStatus {
   PENDING
   APPROVED
   REJECTED
+  /// The requesting faculty took the request back before an admin reviewed it.
+  WITHDRAWN
 }
 
 /// A faculty member's request to suspend (= cancel) an exam session, pending
@@ -896,7 +902,9 @@ model QuizStudentAssignment {
 
   @@unique([quizId, studentId])
   @@index([studentId])
-  @@index([examSessionId])
+  /// Seating, room sizing and the roster look students up by session + status (+ quiz); the session-only prefix is
+  /// covered by this index too.
+  @@index([examSessionId, status, quizId])
   @@map("quiz_student_assignments")
 }
 
@@ -1214,6 +1222,8 @@ enum NotificationEventType {
   SUSPENSION_APPROVED
   /// Admin declined the suspension request — sent to the requesting faculty.
   SUSPENSION_REJECTED
+  /// The faculty withdrew their suspension request before review — fans out to every ADMIN.
+  SUSPENSION_WITHDRAWN
   /// A faculty member was assigned invigilator duty for a room in a session — sent to that faculty.
   INVIGILATOR_ASSIGNED
   /// An invigilator duty ended: the assignment was removed, or the session was cancelled — sent to that faculty.

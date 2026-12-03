@@ -17,6 +17,7 @@ const STATUS_OPTIONS: { value: '' | QuizStatus; label: string }[] = [
   { value: 'SUBMITTED', label: 'Submitted' },
   { value: 'APPROVED', label: 'Approved' },
   { value: 'REJECTED', label: 'Rejected' },
+  { value: 'SUSPENDED', label: 'Suspended' },
 ];
 
 /**
@@ -67,7 +68,7 @@ export default function FacultyQuizzesPage() {
   // there, which moves it back to the active list). A quiz with no exam
   // session yet (or one still in progress) stays in the active list.
   const isHistorical = (q: Quiz) =>
-    q.status === 'REJECTED' || q.examSession?.status === 'COMPLETED' || q.examSession?.status === 'CANCELLED';
+    q.status === 'REJECTED' || q.status === 'SUSPENDED' || q.examSession?.status === 'COMPLETED' || q.examSession?.status === 'CANCELLED';
   const activeQuizzes = items.filter((q) => !isHistorical(q));
   const historyQuizzes = items.filter(isHistorical);
 

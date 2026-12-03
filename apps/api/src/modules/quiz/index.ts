@@ -4,7 +4,7 @@ export * from './quiz.module';
 // faculty-assignment/index.ts, enrollment/index.ts. Phase 7 (Admin
 // Approval) and Phase 8 (Exam Sessions) will inject QuizzesService via
 // this barrel.
-export { QuizzesService } from './quizzes.service';
+export { QuizzesService, RESUBMITTABLE_QUIZ_STATUSES } from './quizzes.service';
 // Faculty-lifecycle-ownership change: ExamSessionOwnershipService (in the
 // exam-session module) reuses this directly rather than re-implementing
 // the owner-or-co-instructor rule.

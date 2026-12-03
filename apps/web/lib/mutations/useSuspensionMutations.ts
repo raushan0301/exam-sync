@@ -51,3 +51,16 @@ export function useRejectSuspension() {
     onSuccess: (request) => invalidate(request.examSessionId),
   });
 }
+
+/**
+ * POST /suspension-requests/{id}/withdraw — FACULTY, only the one who filed it,
+ * only while it is still PENDING. The session stays scheduled and a new request
+ * can be filed later.
+ */
+export function useWithdrawSuspension() {
+  const invalidate = useInvalidateSuspensionData();
+  return useMutation({
+    mutationFn: (id: string) => apiFetch<SuspensionRequest>(`/suspension-requests/${id}/withdraw`, { method: 'POST' }),
+    onSuccess: (request) => invalidate(request.examSessionId),
+  });
+}

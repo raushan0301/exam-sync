@@ -151,13 +151,20 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
     }
   }
 
-  const canFacultyEdit = role === 'FACULTY' && (quiz.status === 'DRAFT' || quiz.status === 'REJECTED');
+  const canFacultyEdit = role === 'FACULTY' && (quiz.status === 'DRAFT' || quiz.status === 'REJECTED' || quiz.status === 'SUSPENDED');
   const canAdminReview = role === 'ADMIN' && quiz.status === 'SUBMITTED';
   // This quiz asked another faculty to share a room and they haven't answered — the admin can't approve yet.
   const waitingShare = (quiz.roomShares ?? []).find((s) => s.direction === 'OUTGOING' && s.status === 'PENDING');
 
   return (
     <div className="flex flex-col gap-4">
+      {quiz.status === 'SUSPENDED' && (
+        <Alert color="warning" title="This quiz's exam session was suspended">
+          It can&apos;t be scheduled in a new exam session yet.
+          {role === 'FACULTY' ? ' Check the details (and the date) and submit it for approval again.' : ' The faculty must resubmit it for approval first.'}
+        </Alert>
+      )}
+
       {conflictAlert && (
         <Alert color={conflictAlert.color} title={conflictAlert.title} dismissible>
           {conflictAlert.message}
