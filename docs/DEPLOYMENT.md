@@ -95,13 +95,21 @@ placeholder compose here assumes redis is not publicly reachable.
   (applies pending migrations non-interactively, never generates new ones,
   never prompts) — as opposed to `prisma migrate dev`, which is
   interactive/dev-only and must never run against a production database.
-- **Applied automatically at container start.** The API image's start script
-  (`apps/api/docker-entrypoint.sh`) runs `prisma migrate deploy` before
-  `node dist/main.js`, so a Render deploy applies any new migrations by
-  itself (Render's free plan has no pre-deploy command). It only applies
+- **Applied automatically at start-up.** Both ways of running the API run
+  `prisma migrate deploy` before the server starts:
+  - **Render (native Node service, the live setup):** build command
+    `npm run build:api`, start command `npm run start:api`. The root
+    `start:api` script applies migrations, then `exec`s
+    `node apps/api/dist/main.js` (so SIGTERM reaches the API directly).
+    Render ignores the Dockerfile for this service. Render's free plan has
+    no pre-deploy command, which is why this happens at start-up.
+  - **Docker image:** `apps/api/docker-entrypoint.sh` does the same before
+    `node dist/main.js`.
+  Node is pinned to `20.x` (root `package.json` `engines`), the version
+  the test suites run on. It only applies
   migrations not yet recorded, takes a database lock (safe with two
   instances starting together), and if a migration fails the container
-  exits instead of serving on an old schema — check the deploy log for
+  exits instead of serving on an old schema (the deploy fails) — check the deploy log for
   "Applying database migrations...". Set `RUN_MIGRATIONS=false` to skip it
   where migrations run separately (the compose file's `migrate` job does).
   `DATABASE_URL` must allow migrations: Supabase's session pooler (port
