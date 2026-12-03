@@ -15,6 +15,7 @@ import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { RoomHoldsService, sameWindow } from '../../common/room-holds/room-holds.service';
+import { RoomSharesService } from '../../common/room-holds/room-shares.service';
 import {
   PaginatedResult,
   PaginationParams,
@@ -70,6 +71,7 @@ export class ExamSessionsService {
     private readonly quizOwnershipService: QuizOwnershipService,
     private readonly facultyService: FacultyService,
     private readonly roomHolds: RoomHoldsService,
+    private readonly roomShares: RoomSharesService,
   ) {}
 
   /**
@@ -568,6 +570,9 @@ export class ExamSessionsService {
         },
       });
 
+      // The session moved: anyone waiting for its faculty to agree to share a room at the old time is re-checked.
+      await this.roomShares.resyncRequestersOf(tx, attachedQuizIds);
+
       const recipientUserIds = await this.resolveAssignedStudentUserIds(id, tx);
       for (const recipientId of recipientUserIds) {
         await this.notificationsOutbox.queue(tx, {
@@ -721,6 +726,25 @@ export class ExamSessionsService {
         where: { examSessionId: id },
         include: { faculty: { select: { userId: true } }, room: { select: { building: true, roomNumber: true } } },
       });
+      // An invigilator watching a room this session shared with another exam keeps that other duty — say which exam remains.
+      const stillWatching = new Map<string, string[]>();
+      for (const duty of dutiesEnding) {
+        const others = await tx.examInvigilator.findMany({
+          where: {
+            facultyId: duty.facultyId,
+            roomId: duty.roomId,
+            examSessionId: { not: id },
+            examSession: {
+              status: { not: ExamSessionStatus.CANCELLED },
+              sessionDate: session.sessionDate,
+              startTime: { lt: session.endTime },
+              endTime: { gt: session.startTime },
+            },
+          },
+          select: { examSession: { select: { name: true } } },
+        });
+        if (others.length > 0) stillWatching.set(duty.id, others.map((o) => o.examSession.name));
+      }
       await tx.examInvigilator.deleteMany({ where: { examSessionId: id } });
       await tx.seatingPlan.updateMany({
         where: { examSessionId: id, status: { notIn: [SeatingPlanStatus.SUPERSEDED] } },
@@ -731,6 +755,9 @@ export class ExamSessionsService {
         where: { id },
         data: { status: ExamSessionStatus.CANCELLED, version: { increment: 1 } },
       });
+
+      // Anyone waiting for this session's faculty to agree to share a room no longer needs to.
+      await this.roomShares.resyncRequestersOf(tx, attachedQuizIds);
 
       const recipientUserIds = await this.resolveAssignedStudentUserIds(id, tx);
       for (const recipientId of recipientUserIds) {
@@ -757,6 +784,7 @@ export class ExamSessionsService {
             room_label: `${duty.room.building}-${duty.room.roomNumber}`,
             cause: 'SESSION_CANCELLED',
             reason,
+            ...(stillWatching.has(duty.id) ? { remaining_sessions: stillWatching.get(duty.id) } : {}),
           },
         });
       }

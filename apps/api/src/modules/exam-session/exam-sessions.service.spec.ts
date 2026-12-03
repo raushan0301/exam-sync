@@ -58,6 +58,7 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
   let quizOwnershipService: { isOwnerOrCoInstructor: jest.Mock };
   let facultyService: { findByUserId: jest.Mock };
   let roomHolds: { activeHoldsForQuiz: jest.Mock; releaseForQuizzes: jest.Mock; releaseForRequest: jest.Mock };
+  let roomShares: { resyncRequestersOf: jest.Mock };
   let service: ExamSessionsService;
 
   beforeEach(() => {
@@ -73,6 +74,7 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
     examSessionOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
     quizOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
     facultyService = { findByUserId: jest.fn().mockResolvedValue({ id: 'faculty-1' }) };
+    roomShares = { resyncRequestersOf: jest.fn() };
     roomHolds = { activeHoldsForQuiz: jest.fn().mockResolvedValue([]), releaseForQuizzes: jest.fn().mockResolvedValue([]), releaseForRequest: jest.fn() };
 
     service = new ExamSessionsService(
@@ -86,6 +88,7 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
       quizOwnershipService as unknown as QuizOwnershipService,
       facultyService as unknown as FacultyService,
       roomHolds as unknown as RoomHoldsService,
+      roomShares as any,
     );
   });
 
@@ -546,10 +549,12 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
     it('tells every invigilator their duty is cancelled with the session (read before the rows are deleted), in the SAME transaction', async () => {
       prisma.examSession.findUnique.mockResolvedValue(draftSession);
       prisma.__tx.examSession.update.mockResolvedValue({ ...draftSession, name: 'Finals', status: ExamSessionStatus.CANCELLED, version: 2 });
-      prisma.__tx.examInvigilator.findMany.mockResolvedValue([
-        { id: 'inv-1', faculty: { userId: 'user-fac-1' }, room: { building: 'B', roomNumber: '107' } },
-        { id: 'inv-2', faculty: { userId: 'user-fac-2' }, room: { building: 'B', roomNumber: '108' } },
-      ]);
+      prisma.__tx.examInvigilator.findMany
+        .mockResolvedValueOnce([
+          { id: 'inv-1', facultyId: 'fac-1', roomId: 'r-107', faculty: { userId: 'user-fac-1' }, room: { building: 'B', roomNumber: '107' } },
+          { id: 'inv-2', facultyId: 'fac-2', roomId: 'r-108', faculty: { userId: 'user-fac-2' }, room: { building: 'B', roomNumber: '108' } },
+        ])
+        .mockResolvedValue([]); // neither watches a shared room's other exam
 
       await service.cancelSession('s1', 'Venue unavailable', admin);
 
@@ -568,6 +573,21 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
         payload: { session_name: 'Finals', room_label: 'B-107', cause: 'SESSION_CANCELLED', reason: 'Venue unavailable' },
       });
       expect(invigilatorNotes[1][1].recipientId).toBe('user-fac-2');
+    });
+
+    it('in a shared room, tells the invigilator which exam they still watch instead of cancelling their whole duty', async () => {
+      prisma.examSession.findUnique.mockResolvedValue(draftSession);
+      prisma.__tx.examSession.update.mockResolvedValue({ ...draftSession, name: 'DBMS exam', status: ExamSessionStatus.CANCELLED, version: 2 });
+      prisma.__tx.examInvigilator.findMany
+        .mockResolvedValueOnce([{ id: 'inv-1', facultyId: 'fac-1', roomId: 'r-107', faculty: { userId: 'user-fac-1' }, room: { building: 'B', roomNumber: '107' } }])
+        .mockResolvedValueOnce([{ examSession: { name: 'OS exam' } }]);
+
+      await service.cancelSession('s1', 'Venue unavailable', admin);
+
+      const note = notificationsOutbox.queue.mock.calls.find((c: any[]) => c[1].eventType === 'INVIGILATOR_REMOVED');
+      expect(note[1].payload).toMatchObject({ cause: 'SESSION_CANCELLED', remaining_sessions: ['OS exam'] });
+      // Nobody keeps waiting for this session's faculty to agree to share a room.
+      expect(roomShares.resyncRequestersOf).toHaveBeenCalledWith(prisma.__tx, expect.any(Array));
     });
 
     it('releases the seats still held for the session\'s quizzes (not yet allocated), reason SESSION_CANCELLED, without a second notification', async () => {

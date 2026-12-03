@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, HttpException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import {
   Incident,
   IncidentAction,
@@ -24,6 +24,7 @@ import { FacultyService } from '../faculty';
 import { StudentsService } from '../students';
 import { RoomsService } from '../rooms';
 import { QuizzesService } from '../quiz';
+import { BulkCreateIncidentsDto } from './dto/bulk-create-incidents.dto';
 import { CreateIncidentDto } from './dto/create-incident.dto';
 import { UpdateIncidentStatusDto } from './dto/update-incident-status.dto';
 
@@ -141,6 +142,57 @@ export class IncidentsService {
       throw new ForbiddenException('Only an assigned Faculty/Invigilator may file an incident (BR-037).');
     }
 
+    await this.validateForCreate(dto, actingFaculty.id);
+    return this.prisma.$transaction((tx) => this.writeIncident(tx, dto, actingFaculty.id, actor));
+  }
+
+  /**
+   * `POST /incidents/bulk` (FACULTY) — one report filed for several students at once (e.g. a group caught sharing
+   * answers). ALL OR NOTHING: every student is checked first, then every incident is written in one transaction, so a
+   * failure never leaves some students reported and others not (pressing Submit again can't create duplicates).
+   */
+  async createMany(dto: BulkCreateIncidentsDto, actor: AuthenticatedUser): Promise<Incident[]> {
+    await this.examSessionsService.findById(dto.exam_session_id);
+    const actingFaculty = await this.facultyService.findByUserId(actor.id);
+    if (!actingFaculty) {
+      throw new ForbiddenException('Only an assigned Faculty/Invigilator may file an incident (BR-037).');
+    }
+    const studentIds = dto.students.map((s) => s.student_id);
+    if (new Set(studentIds).size !== studentIds.length) {
+      throw new UnprocessableEntityException('The same student is listed twice.');
+    }
+
+    const items: CreateIncidentDto[] = dto.students.map((s) => ({
+      exam_session_id: dto.exam_session_id,
+      incident_type: dto.incident_type,
+      severity: dto.severity,
+      description: dto.description,
+      evidence_metadata: dto.evidence_metadata,
+      student_id: s.student_id,
+      quiz_id: s.quiz_id,
+      seat_id: s.seat_id,
+      room_id: s.room_id,
+    }));
+    for (const item of items) {
+      try {
+        await this.validateForCreate(item, actingFaculty.id);
+      } catch (err) {
+        throw await this.forStudent(err, item.student_id!);
+      }
+    }
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const created: Incident[] = [];
+        for (const item of items) created.push(await this.writeIncident(tx, item, actingFaculty.id, actor));
+        return created;
+      },
+      { maxWait: 10_000, timeout: 30_000 },
+    );
+  }
+
+  /** The checks a new incident must pass before anything is written: linked rows exist, the seat is in the room, and the reporter invigilates that session/room (BR-037). */
+  private async validateForCreate(dto: CreateIncidentDto, facultyId: string): Promise<void> {
     if (dto.quiz_id) {
       await this.quizzesService.findById(dto.quiz_id);
     }
@@ -162,61 +214,76 @@ export class IncidentsService {
     }
 
     const effectiveRoomId = dto.room_id ?? seat?.roomId;
-    await this.requireInvigilatorOfRecord(dto.exam_session_id, effectiveRoomId, actingFaculty.id);
+    await this.requireInvigilatorOfRecord(dto.exam_session_id, effectiveRoomId, facultyId);
 
-    const created = await this.prisma.$transaction(async (tx) => {
-      const incident = await tx.incident.create({
-        data: {
-          examSessionId: dto.exam_session_id,
-          quizId: dto.quiz_id ?? null,
-          studentId: dto.student_id ?? null,
-          roomId: dto.room_id ?? null,
-          seatId: dto.seat_id ?? null,
-          reportedByFacultyId: actingFaculty.id,
-          incidentType: dto.incident_type,
-          severity: dto.severity,
-          description: dto.description,
-          evidenceMetadata: (dto.evidence_metadata as Prisma.InputJsonValue) ?? Prisma.JsonNull,
-        },
-      });
+  }
 
-      await tx.incidentHistory.create({
-        data: {
-          incidentId: incident.id,
-          actorId: actor.id,
-          action: IncidentAction.CREATE,
-          oldStatus: null,
-          newStatus: IncidentStatus.OPEN,
-          notes: null,
-        },
-      });
-
-      // BR-038: every newly-reported incident notifies admins immediately,
-      // in the SAME transaction as the write (BR-042 outbox discipline) —
-      // CRITICAL severity gets a distinct title (still queued into the same
-      // critical lane INCIDENT_STATUS_UPDATED already routes to,
-      // `common/queue/queue.constants.ts`), so admins are never left waiting
-      // on the triage board to happen to refetch.
-      await this.notifyAdmins(tx, incident, {
-        title: dto.severity === IncidentSeverity.CRITICAL ? 'Critical incident reported' : ACTION_TITLE[IncidentAction.CREATE],
-        action: IncidentAction.CREATE,
-      });
-
-      await this.auditHook.record(
-        {
-          actor,
-          action: 'CREATE',
-          entityType: 'Incident',
-          entityId: incident.id,
-          newValue: incident,
-        },
-        tx,
-      );
-
-      return incident;
+  /** Writes one incident with its history row, admin notification (BR-038) and audit entry, inside the caller's transaction. */
+  private async writeIncident(
+    tx: Prisma.TransactionClient,
+    dto: CreateIncidentDto,
+    facultyId: string,
+    actor: AuthenticatedUser,
+  ): Promise<Incident> {
+    const incident = await tx.incident.create({
+      data: {
+        examSessionId: dto.exam_session_id,
+        quizId: dto.quiz_id ?? null,
+        studentId: dto.student_id ?? null,
+        roomId: dto.room_id ?? null,
+        seatId: dto.seat_id ?? null,
+        reportedByFacultyId: facultyId,
+        incidentType: dto.incident_type,
+        severity: dto.severity,
+        description: dto.description,
+        evidenceMetadata: (dto.evidence_metadata as Prisma.InputJsonValue) ?? Prisma.JsonNull,
+      },
     });
 
-    return created;
+    await tx.incidentHistory.create({
+      data: {
+        incidentId: incident.id,
+        actorId: actor.id,
+        action: IncidentAction.CREATE,
+        oldStatus: null,
+        newStatus: IncidentStatus.OPEN,
+        notes: null,
+      },
+    });
+
+    // BR-038: every newly-reported incident notifies admins immediately,
+    // in the SAME transaction as the write (BR-042 outbox discipline) —
+    // CRITICAL severity gets a distinct title (still queued into the same
+    // critical lane INCIDENT_STATUS_UPDATED already routes to,
+    // `common/queue/queue.constants.ts`), so admins are never left waiting
+    // on the triage board to happen to refetch.
+    await this.notifyAdmins(tx, incident, {
+      title: dto.severity === IncidentSeverity.CRITICAL ? 'Critical incident reported' : ACTION_TITLE[IncidentAction.CREATE],
+      action: IncidentAction.CREATE,
+    });
+
+    await this.auditHook.record(
+      {
+        actor,
+        action: 'CREATE',
+        entityType: 'Incident',
+        entityId: incident.id,
+        newValue: incident,
+      },
+      tx,
+    );
+
+    return incident;
+  }
+
+  /** Puts the student's roll number in front of an error's message, keeping its HTTP status. */
+  private async forStudent(err: unknown, studentId: string): Promise<unknown> {
+    if (!(err instanceof HttpException)) return err;
+    const student = await this.prisma.student.findUnique({ where: { id: studentId }, select: { rollNumber: true } }).catch(() => null);
+    const response = err.getResponse();
+    const body = typeof response === 'string' ? { message: response } : (response as Record<string, unknown>);
+    const message = Array.isArray(body.message) ? body.message.join(' ') : String(body.message ?? err.message);
+    return new HttpException({ ...body, message: `Student ${student?.rollNumber ?? studentId}: ${message} Nothing was reported.` }, err.getStatus());
   }
 
   /**

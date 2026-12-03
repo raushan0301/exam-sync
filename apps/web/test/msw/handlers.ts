@@ -107,6 +107,8 @@ export interface MockQuiz {
   emptyColumnsPlanned?: boolean | null;
   roomAllocationStrategy?: string | null;
   roomAdjustmentNote?: string | null;
+  /** Room-share requests this quiz is part of (GET /quizzes/{id} only). */
+  roomShares?: unknown[];
   version?: number;
   createdAt: string;
   updatedAt: string;
@@ -1264,6 +1266,9 @@ export const handlers = [
     const items = INCIDENT_HISTORY.filter((h) => h.incidentId === params.id);
     return HttpResponse.json(items);
   }),
+
+  // GET /room-shares — the faculty's share requests (tests override with server.use).
+  http.get(`${API_BASE_URL}/room-shares`, () => HttpResponse.json([])),
 
   // GET /me/nav-counts — sidebar badge numbers; POST /me/nav-seen clears a "new" badge.
   http.get(`${API_BASE_URL}/me/nav-counts`, ({ request }) => {

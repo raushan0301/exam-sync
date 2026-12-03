@@ -22,6 +22,7 @@ function buildPrismaMock() {
     incidentHistory: { findMany: jest.fn() },
     roomSeat: { findUnique: jest.fn() },
     examInvigilator: { findFirst: jest.fn() },
+    student: { findUnique: jest.fn().mockResolvedValue({ rollNumber: 'R-102' }) },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
   } as any;
@@ -77,6 +78,53 @@ describe('IncidentsService', () => {
       roomsService as unknown as RoomsService,
       quizzesService as unknown as QuizzesService,
     );
+  });
+
+  describe('createMany — one report for several students, all or nothing', () => {
+    const dto = {
+      exam_session_id: 's1',
+      incident_type: IncidentType.CHEATING_SUSPICION,
+      severity: IncidentSeverity.HIGH,
+      description: 'Passing notes',
+      students: [
+        { student_id: 'stu-1', seat_id: 'seat-1', quiz_id: 'q1' },
+        { student_id: 'stu-2', seat_id: 'seat-2', quiz_id: 'q1' },
+      ],
+    };
+
+    beforeEach(() => {
+      examSessionsService.findById.mockResolvedValue({ id: 's1' });
+      facultyService.findByUserId.mockResolvedValue({ id: 'fac-1' });
+      prisma.roomSeat.findUnique.mockResolvedValue({ id: 'seat', roomId: 'room-1' });
+      prisma.examInvigilator.findFirst.mockResolvedValue({ facultyId: 'fac-1' });
+      prisma.__tx.incident.create.mockImplementation(({ data }: any) => Promise.resolve({ ...baseIncident, id: `inc-${data.studentId}`, ...data }));
+    });
+
+    it('writes one incident per student in ONE transaction', async () => {
+      const created = await service.createMany(dto, facultyActor);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(created.map((i) => i.id)).toEqual(['inc-stu-1', 'inc-stu-2']);
+      expect(prisma.__tx.incident.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ studentId: 'stu-2', seatId: 'seat-2', quizId: 'q1', description: 'Passing notes' }) }),
+      );
+      expect(prisma.__tx.incidentHistory.create).toHaveBeenCalledTimes(2);
+    });
+
+    it('checks every student before writing anything, naming the one that fails', async () => {
+      studentsService.findById.mockResolvedValueOnce({ id: 'stu-1' }).mockRejectedValueOnce(new NotFoundException('Student not found.'));
+
+      const err = await service.createMany(dto, facultyActor).catch((e) => e);
+
+      expect(err.getStatus()).toBe(404);
+      expect(err.getResponse().message).toBe('Student R-102: Student not found. Nothing was reported.');
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.__tx.incident.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses the same student twice', async () => {
+      await expect(service.createMany({ ...dto, students: [dto.students[0], dto.students[0]] }, facultyActor)).rejects.toThrow(/listed twice/);
+    });
   });
 
   describe('create — BR-037 (invigilator-of-record), FR-039, EC-029 (not session-status-gated)', () => {

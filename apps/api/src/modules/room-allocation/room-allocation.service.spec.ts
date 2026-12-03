@@ -17,7 +17,11 @@ function buildPrismaMock() {
     examSessionRoomQuiz: { create: jest.fn() },
     examSession: { update: jest.fn() },
     roomSeat: { groupBy: jest.fn() },
-    quiz: { findMany: jest.fn().mockResolvedValue([]) },
+    quiz: {
+      findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn().mockImplementation((args: any) => Promise.resolve({ id: args.where.id, status: 'DRAFT', ...args.data })),
+    },
+    examInvigilator: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn() },
     room: { findMany: jest.fn().mockResolvedValue([]) },
     user: { findMany: jest.fn().mockResolvedValue([]) },
     faculty: { findMany: jest.fn().mockResolvedValue([]) },
@@ -61,8 +65,9 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
   let examSessionOwnershipService: { isOwnerOrCoInstructor: jest.Mock };
   let quizzesService: { findById: jest.Mock };
   let quizOwnershipService: { isOwnerOrCoInstructor: jest.Mock };
-  let roomHolds: { heldSeatsByRoom: jest.Mock; sharedHoldsByRoom: jest.Mock; consumeForQuizzes: jest.Mock; roomIssues: jest.Mock };
+  let roomHolds: { heldSeatsByRoom: jest.Mock; sharedHoldsByRoom: jest.Mock; consumeForQuizzes: jest.Mock; roomIssues: jest.Mock; usableSeatCounts: jest.Mock };
   let notificationsOutbox: { queue: jest.Mock };
+  let roomShares: { syncForQuiz: jest.Mock };
   let service: RoomAllocationService;
 
   beforeEach(() => {
@@ -77,11 +82,13 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
     examSessionOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
     quizzesService = { findById: jest.fn() };
     quizOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
+    roomShares = { syncForQuiz: jest.fn().mockResolvedValue([]) };
     roomHolds = {
       heldSeatsByRoom: jest.fn().mockResolvedValue(new Map()),
       sharedHoldsByRoom: jest.fn().mockResolvedValue(new Map()),
       consumeForQuizzes: jest.fn(),
       roomIssues: jest.fn().mockResolvedValue([]),
+      usableSeatCounts: jest.fn().mockResolvedValue(new Map()),
     };
     notificationsOutbox = { queue: jest.fn() };
 
@@ -96,6 +103,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       quizOwnershipService as unknown as QuizOwnershipService,
       roomHolds as unknown as RoomHoldsService,
       notificationsOutbox as unknown as NotificationsOutboxService,
+      roomShares as any,
     );
   });
 
@@ -318,6 +326,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
         ['room-1'],
         { date: draftLikeSession.sessionDate, start: draftLikeSession.startTime, end: draftLikeSession.endTime },
         ['quiz-a'], // this session's own quiz is excluded from "held by others"
+        's1', // and so is this session's own allocation
       );
     });
 
@@ -745,10 +754,20 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       await service.requestForQuiz('q1', { room_ids: ['room-2'] }, admin);
 
       expect(quizOwnershipService.isOwnerOrCoInstructor).not.toHaveBeenCalled();
-      expect(prisma.quiz.update).toHaveBeenCalledWith({
+      expect(prisma.__tx.quiz.update).toHaveBeenCalledWith({
         where: { id: 'q1' },
         data: { requestedRoomIds: ['room-2'], backupRoomId: null, backupRoomLocked: false, roomAllocationStrategy: null, roomAdjustmentNote: null },
       });
+    });
+
+    it('re-checks whose agreement is needed when an ADMIN swaps rooms on a SUBMITTED quiz (only then)', async () => {
+      quizzesService.findById.mockResolvedValue(submittedQuiz);
+      prisma.room.findMany.mockResolvedValue([{ id: 'room-2' }]);
+      prisma.__tx.quiz.update.mockImplementationOnce((args: any) => Promise.resolve({ id: 'q1', status: 'SUBMITTED', ...args.data }));
+
+      await service.requestForQuiz('q1', { room_ids: ['room-2'] }, admin);
+
+      expect(roomShares.syncForQuiz).toHaveBeenCalledWith(prisma.__tx, 'q1');
     });
 
     it("stores the ADMIN's note (e.g. explaining a backup-room removal) on the quiz, visible to the faculty", async () => {
@@ -757,7 +776,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
 
       await service.requestForQuiz('q1', { room_ids: ['room-2'], admin_note: 'Backup room removed — it was double-booked.' }, admin);
 
-      expect(prisma.quiz.update).toHaveBeenCalledWith({
+      expect(prisma.__tx.quiz.update).toHaveBeenCalledWith({
         where: { id: 'q1' },
         data: {
           requestedRoomIds: ['room-2'],
@@ -776,7 +795,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
 
       await service.requestForQuiz('q1', { room_ids: ['room-1'], admin_note: 'ignored' } as any, faculty);
 
-      expect(prisma.quiz.update).toHaveBeenCalledWith(
+      expect(prisma.__tx.quiz.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ roomAdjustmentNote: null }) }),
       );
     });
@@ -815,6 +834,29 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       expect(result.requestedRooms[0].available).toBe(true);
       expect(result.requestedRooms[0].sharedWith).toEqual([{ quizId: 'q2', quizTitle: 'Quiz C', seats: 3 }]);
       expect(roomHolds.sharedHoldsByRoom).toHaveBeenCalledWith(expect.anything(), ['room-1'], expect.anything(), ['q1']);
+    });
+
+    it('shows how many seats are still free in a requested room (it may have shrunk since it was requested)', async () => {
+      quizzesService.findById.mockResolvedValue({
+        id: 'q1',
+        requestedRoomIds: ['room-1'],
+        backupRoomId: null,
+        roomAllocationStrategy: 'FEWEST_ROOMS',
+        emptyColumnsPlanned: true,
+        preferredDate: new Date('2026-05-01T00:00:00Z'),
+        preferredTime: new Date('1970-01-01T10:00:00Z'),
+        durationMinutes: 60,
+      });
+      prisma.room.findMany.mockResolvedValue([{ id: 'room-1', building: 'B', floor: 1, roomNumber: '107', capacity: 42 }]);
+      roomsService.findAvailable.mockResolvedValue([]);
+      roomHolds.usableSeatCounts.mockResolvedValue(new Map([['room-1', 42]]));
+      roomHolds.heldSeatsByRoom.mockResolvedValue(new Map([['room-1', 39]]));
+
+      const [row] = (await service.getQuizRoomConflicts('q1', admin)).requestedRooms;
+
+      expect(row).toMatchObject({ fullSeats: 42, freeSeats: 3 });
+      expect(roomHolds.usableSeatCounts).toHaveBeenCalledWith(expect.anything(), ['room-1'], true);
+      expect(roomHolds.heldSeatsByRoom).toHaveBeenCalledWith(expect.anything(), ['room-1'], expect.anything(), ['q1'], expect.any(String));
     });
 
     it('ADMIN sees it unscoped', async () => {

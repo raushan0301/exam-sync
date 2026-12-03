@@ -11,6 +11,7 @@ function buildPrismaMock() {
     faculty: { findUnique: jest.fn() },
     facultySubjectBatchAssignment: { count: jest.fn().mockResolvedValue(0) },
     examInvigilator: { count: jest.fn().mockResolvedValue(0) },
+    roomShareRequest: { count: jest.fn().mockResolvedValue(0) },
     userNavSeen: {
       findMany: jest.fn().mockResolvedValue([]),
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -65,10 +66,13 @@ describe('NavCountsService', () => {
     prisma.facultySubjectBatchAssignment.count.mockResolvedValue(2);
     prisma.examInvigilator.count.mockResolvedValue(1);
     prisma.quiz.count.mockResolvedValue(3);
+    prisma.roomShareRequest.count.mockResolvedValue(1);
 
     const counts = await service.countsFor(user(['FACULTY']));
 
-    expect(counts).toMatchObject({ assignments: 2, 'invigilation-duties': 1, 'my-quizzes': 3, incidents: 0 });
+    expect(counts).toMatchObject({ assignments: 2, 'invigilation-duties': 1, 'my-quizzes': 3, incidents: 0, 'room-shares': 1 });
+    // Room shares waiting for THIS faculty's answer.
+    expect(prisma.roomShareRequest.count).toHaveBeenCalledWith({ where: { ownerFacultyId: 'f1', status: 'PENDING' } });
     expect(prisma.facultySubjectBatchAssignment.count).toHaveBeenCalledWith({
       where: { facultyId: 'f1', endedAt: null, createdAt: { gt: seen } },
     });

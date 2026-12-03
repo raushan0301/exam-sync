@@ -33,6 +33,28 @@ export function useCreateIncident() {
   });
 }
 
+export interface CreateIncidentsBulkInput {
+  exam_session_id: string;
+  incident_type: string;
+  severity: string;
+  description: string;
+  students: { student_id: string; seat_id: string; quiz_id: string; room_id?: string }[];
+}
+
+/**
+ * POST /incidents/bulk — FACULTY. The same report for several students, ALL OR NOTHING: if any student fails the
+ * checks nothing is saved, so pressing Submit again never creates duplicates.
+ */
+export function useCreateIncidentsBulk() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateIncidentsBulkInput) => apiFetch<Incident[]>('/incidents/bulk', { method: 'POST', body: input }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['incidents', 'list'] });
+    },
+  });
+}
+
 export interface UpdateIncidentStatusInput {
   action: IncidentAction;
   /** Required by the server (422) for RESOLVE/DISMISS; always optional for INVESTIGATE/ESCALATE. */

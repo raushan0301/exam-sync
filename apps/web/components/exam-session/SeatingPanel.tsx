@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, ConfirmationDialog, EmptyState, ErrorState, Select, SkeletonText, StatusBadge } from '@/components/ui';
 import { SeatMap } from '@/components/seating/SeatMap';
+import { PrintSeatingPlan } from '@/components/seating/PrintSeatingPlan';
 import { apiFetch } from '@/lib/api-client';
 import { hasStoredSession } from '@/lib/token-storage';
 import { queryKeys } from '@/lib/queries/queryKeys';
@@ -601,6 +602,15 @@ function RoomSeatingCard({
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-text">Seating</span>
               <div className="flex gap-1">
+                <PrintSeatingPlan
+                  session={session}
+                  room={room}
+                  seats={seatsQuery.data ?? []}
+                  assignments={plan.assignments}
+                  takenByOthers={plan.takenByOthers}
+                  statusLabel={plan.status === 'FINALIZED' ? 'Finalized' : 'Draft — not finalized yet'}
+                  disabled={seatsQuery.isLoading}
+                />
                 <Button variant={view === 'grid' ? 'primary' : 'secondary'} size="sm" onClick={() => setView('grid')}>
                   Grid
                 </Button>
@@ -615,7 +625,7 @@ function RoomSeatingCard({
             ) : view === 'grid' ? (
               <div className="flex flex-col gap-1">
                 <p className="text-xs text-text-muted">Room {room.roomNumber} · Building {room.building} — front of the room at the top</p>
-                <SeatMap seats={seatsQuery.data ?? []} assignments={plan.assignments} coloring="subject" />
+                <SeatMap seats={seatsQuery.data ?? []} assignments={plan.assignments} coloring="subject" takenByOthers={plan.takenByOthers} />
               </div>
             ) : (
               <SeatingListView assignments={plan.assignments} />

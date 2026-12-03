@@ -50,6 +50,16 @@ export function specificForbiddenMessage(err: unknown): string | null {
   return null;
 }
 
+/**
+ * For the all-or-nothing bulk endpoints (`POST /incidents/bulk`, `POST /exam-sessions/{id}/invigilators/bulk`): their
+ * errors name the student/room the caller sent and end with "Nothing was reported/assigned." — show that text whatever
+ * the status, so the person knows which one to fix. Anything else falls back to `mapError`.
+ */
+export function bulkErrorMessage(err: unknown): string {
+  if (err instanceof ApiError && /Nothing was (reported|assigned)\.$/.test(err.message)) return err.message;
+  return mapError(err).description;
+}
+
 export function mapError(err: unknown): MappedError {
   if (err instanceof NetworkError) {
     return {

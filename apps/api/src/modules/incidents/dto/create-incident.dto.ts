@@ -1,7 +1,7 @@
 import { IsIn, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID } from 'class-validator';
 import { IncidentSeverity, IncidentType } from '@exam-sync/db';
 
-const VALID_TYPES: IncidentType[] = [
+export const VALID_TYPES: IncidentType[] = [
   IncidentType.CHEATING_SUSPICION,
   IncidentType.UNAUTHORIZED_MATERIAL,
   IncidentType.MISCONDUCT,
@@ -16,7 +16,7 @@ const VALID_TYPES: IncidentType[] = [
   IncidentType.OTHER,
 ];
 
-const VALID_SEVERITIES: IncidentSeverity[] = [
+export const VALID_SEVERITIES: IncidentSeverity[] = [
   IncidentSeverity.LOW,
   IncidentSeverity.MEDIUM,
   IncidentSeverity.HIGH,

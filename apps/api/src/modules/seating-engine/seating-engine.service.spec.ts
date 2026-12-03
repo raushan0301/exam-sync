@@ -18,6 +18,8 @@ function buildPrismaMock() {
   const tx = {
     seatingPlan: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
     seatingAssignment: { createMany: jest.fn(), findMany: jest.fn() },
+    $queryRaw: jest.fn(),
+    examSession: { findUnique: jest.fn().mockResolvedValue(null) }, // no session found -> no other exam shares the room
   };
   return {
     examSessionRoom: { findUnique: jest.fn(), findUniqueOrThrow: jest.fn(), findMany: jest.fn() },
@@ -30,7 +32,7 @@ function buildPrismaMock() {
     room: { findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'room-1', building: 'B', roomNumber: '201' }) },
     seatingPlan: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn() },
     seatingAssignment: { findMany: jest.fn() },
-    examSession: { updateMany: jest.fn() },
+    examSession: { updateMany: jest.fn(), findUnique: jest.fn().mockResolvedValue(null) },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
   } as any;
@@ -219,6 +221,56 @@ describe('SeatingEngineService — Phase 13 (generation/validation NestJS wiring
 
       await expect(service.regenerate('s1', { room_id: 'room-1', strategy: 'SEQUENTIAL' }, admin)).rejects.toThrow(/Seating is paused/);
       await expect(service.finalize('plan-1', admin)).rejects.toThrow(/Seating is paused/);
+    });
+  });
+
+  describe('generate — a room shared with another exam (first to generate takes its seats)', () => {
+    const otherSession = { sessionDate: new Date('2026-05-01'), startTime: new Date('1970-01-01T09:30:00Z'), endTime: new Date('1970-01-01T11:00:00Z') };
+
+    it('seats this exam only in the seats the other exam left free', async () => {
+      mockSimpleCohort();
+      prisma.roomSeat.findMany.mockResolvedValue([
+        { id: 'seat-1', rowIndex: 0, colIndex: 0, isActive: true, isAccessible: false },
+        { id: 'seat-2', rowIndex: 0, colIndex: 1, isActive: true, isAccessible: false },
+        { id: 'seat-3', rowIndex: 0, colIndex: 2, isActive: true, isAccessible: false },
+      ]);
+      prisma.examSession.findUnique.mockResolvedValue(otherSession);
+      prisma.seatingAssignment.findMany.mockResolvedValue([{ seatId: 'seat-1', quiz: { title: 'DBMS' }, seatingPlan: { examSessionId: 's-other' } }]);
+      examSessionsService.findById.mockResolvedValue(sessionInProgress);
+      prisma.__tx.seatingPlan.create.mockResolvedValue({ id: 'plan-1', status: SeatingPlanStatus.DRAFT });
+      prisma.__tx.seatingAssignment.findMany.mockResolvedValue([]);
+      prisma.__tx.seatingPlan.update.mockResolvedValue({ id: 'plan-1', status: SeatingPlanStatus.VALIDATED });
+      prisma.examSessionRoom.findMany.mockResolvedValue([{ roomId: 'room-1' }]);
+      prisma.seatingPlan.findMany.mockResolvedValue([]);
+
+      await service.generate('s1', { room_id: 'room-1', strategy: 'SEQUENTIAL' }, admin);
+
+      const seatIds = prisma.__tx.seatingAssignment.createMany.mock.calls[0][0].data.map((a: any) => a.seatId);
+      expect(seatIds).toHaveLength(2);
+      expect(seatIds).not.toContain('seat-1');
+      expect(prisma.__tx.$queryRaw).toHaveBeenCalled(); // the room is locked while seats are taken
+    });
+
+    it('409s asking for another room when the seats left are not enough', async () => {
+      mockSimpleCohort(); // 2 students, 2 seats
+      prisma.examSession.findUnique.mockResolvedValue(otherSession);
+      prisma.seatingAssignment.findMany.mockResolvedValue([{ seatId: 'seat-1', quiz: { title: 'DBMS' }, seatingPlan: { examSessionId: 's-other' } }]);
+      examSessionsService.findById.mockResolvedValue(sessionInProgress);
+
+      await expect(service.generate('s1', { room_id: 'room-1', strategy: 'SEQUENTIAL' }, admin)).rejects.toThrow(
+        /Only 1 free seats are left in this room — "DBMS" already uses 1 of them — but 2 students need seating\. Request another room\./,
+      );
+      expect(prisma.__tx.seatingPlan.create).not.toHaveBeenCalled();
+    });
+
+    it('409s (generate again) if the other exam took one of the chosen seats in the meantime', async () => {
+      mockSimpleCohort();
+      examSessionsService.findById.mockResolvedValue(sessionInProgress);
+      prisma.__tx.examSession.findUnique.mockResolvedValue(otherSession);
+      prisma.__tx.seatingAssignment.findMany.mockResolvedValue([{ seatId: 'seat-2', quiz: { title: 'DBMS' }, seatingPlan: { examSessionId: 's-other' } }]);
+
+      await expect(service.generate('s1', { room_id: 'room-1', strategy: 'SEQUENTIAL' }, admin)).rejects.toThrow(/just took some of these seats/);
+      expect(prisma.__tx.seatingPlan.create).not.toHaveBeenCalled();
     });
   });
 

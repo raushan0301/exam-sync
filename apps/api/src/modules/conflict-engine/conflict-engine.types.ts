@@ -35,6 +35,8 @@ export interface SessionAssemblyCheckInput {
 /** Input for `checkRoomAllocation` (Phase 12, BR-018/BR-022) — distinct shape from session assembly since candidates are rooms, not quizzes. */
 export interface RoomAllocationCheckInput {
   examSessionId: string;
+  /** The quizzes asking for the rooms (defaults to the session's attached quizzes) — decides whose agreement is needed. */
+  quizIds?: string[];
   roomIds: string[];
   sessionDate: Date;
   startTime: Date;

@@ -1,0 +1,124 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { groupDutiesByRoom } from '@/lib/group-duties';
+import { SeatMap } from '@/components/seating/SeatMap';
+import { PrintSeatingPlan, SeatingPrintSheet } from '@/components/seating/PrintSeatingPlan';
+import type { InvigilatorDuty, SeatingAssignment } from '@/lib/queries/types';
+
+const NOW = '2026-01-01T00:00:00.000Z';
+
+function duty(id: string, sessionId: string, start: string, end: string, overrides: Partial<InvigilatorDuty> = {}): InvigilatorDuty {
+  return {
+    id,
+    examSessionId: sessionId,
+    roomId: 'room-1',
+    facultyId: 'fac-1',
+    role: 'LEAD_INVIGILATOR',
+    assignedAt: NOW,
+    createdAt: NOW,
+    examSession: { name: sessionId, sessionDate: '2026-03-01', startTime: start, endTime: end, status: 'FINALIZED' },
+    room: { building: 'B', roomNumber: '107' },
+    ...overrides,
+  };
+}
+
+describe('groupDutiesByRoom', () => {
+  it('puts two sessions in the same room at overlapping times in one group', () => {
+    const groups = groupDutiesByRoom([duty('d1', 's1', '09:00:00', '11:00:00'), duty('d2', 's2', '10:00:00', '12:00:00')]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].duties.map((d) => d.id)).toEqual(['d1', 'd2']);
+  });
+
+  it('keeps back-to-back sessions, other rooms and other dates apart', () => {
+    const groups = groupDutiesByRoom([
+      duty('d1', 's1', '09:00:00', '11:00:00'),
+      duty('d2', 's2', '11:00:00', '12:00:00'),
+      duty('d3', 's3', '09:00:00', '11:00:00', { roomId: 'room-2' }),
+      duty('d4', 's4', '09:00:00', '11:00:00', {
+        examSession: { name: 's4', sessionDate: '2026-03-02', startTime: '09:00:00', endTime: '11:00:00', status: 'FINALIZED' },
+      }),
+    ]);
+    expect(groups).toHaveLength(4);
+  });
+});
+
+const seats = [
+  { id: 'seat-1', rowIndex: 0, colIndex: 0, seatLabel: 'A1', isActive: true, isAccessible: false },
+  { id: 'seat-2', rowIndex: 0, colIndex: 1, seatLabel: 'A2', isActive: true, isAccessible: false },
+  { id: 'seat-3', rowIndex: 0, colIndex: 2, seatLabel: 'A3', isActive: true, isAccessible: false },
+];
+
+function assignment(seatId: string, roll: string, name: string): SeatingAssignment {
+  return {
+    id: `as-${seatId}`,
+    seatingPlanId: 'plan-1',
+    studentId: `stu-${roll}`,
+    quizId: 'quiz-b',
+    seatId,
+    createdAt: NOW,
+    seat: { id: seatId, roomId: 'room-1', seatLabel: seatId === 'seat-1' ? 'A1' : 'A3', rowIndex: 0, colIndex: 0, isAccessible: false, isActive: true, createdAt: NOW, updatedAt: NOW },
+    student: { id: `stu-${roll}`, name, rollNumber: roll } as SeatingAssignment['student'],
+    quiz: { id: 'quiz-b', title: 'Operating Systems' },
+  };
+}
+
+describe('SeatMap — seats used by another exam sharing the room', () => {
+  it('greys them out with the other quiz name', () => {
+    render(
+      <SeatMap
+        seats={seats}
+        assignments={[assignment('seat-1', 'R1', 'Asha')]}
+        takenByOthers={[{ seatId: 'seat-2', quizTitle: 'DBMS' }]}
+      />,
+    );
+    const taken = screen.getByTestId('seat-taken-by-other');
+    expect(taken).toHaveAttribute('aria-label', 'Seat A2, used by another exam: DBMS');
+    expect(screen.getByTestId('taken-by-others-legend')).toHaveTextContent('DBMS');
+  });
+});
+
+describe('Seating plan print', () => {
+  const session = { name: 'Mid-sem', sessionDate: '2026-03-01', startTime: '09:00:00', endTime: '11:00:00' };
+  const room = { building: 'B', roomNumber: '107', floor: 1 };
+
+  it('prints the header, the grid with roll numbers, and a roll-ordered list', () => {
+    render(
+      <SeatingPrintSheet
+        session={session}
+        room={room}
+        seats={seats}
+        assignments={[assignment('seat-3', 'R2', 'Bina'), assignment('seat-1', 'R1', 'Asha')]}
+        takenByOthers={[{ seatId: 'seat-2', quizTitle: 'DBMS' }]}
+        statusLabel="Finalized"
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Seating Plan — Room B-107' })).toBeInTheDocument();
+    expect(screen.getByText(/Mid-sem · 2026-03-01/)).toHaveTextContent('Finalized');
+    expect(screen.getByText(/Room shared with: DBMS/)).toBeInTheDocument();
+    expect(screen.getByText('Other exam')).toBeInTheDocument();
+    const rows = screen.getAllByRole('table')[1].querySelectorAll('tbody tr');
+    expect(within(rows[0] as HTMLElement).getByText('R1')).toBeInTheDocument();
+    expect(within(rows[0] as HTMLElement).getByText('A1')).toBeInTheDocument();
+    expect(within(rows[1] as HTMLElement).getByText('Bina')).toBeInTheDocument();
+  });
+
+  it('opens the browser print dialog', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<PrintSeatingPlan session={session} room={room} seats={seats} assignments={[assignment('seat-1', 'R1', 'Asha')]} />);
+
+    await user.click(screen.getByRole('button', { name: 'Print' }));
+    expect(screen.getByTestId('seating-print-sheet')).toBeInTheDocument();
+    vi.advanceTimersByTime(100);
+    expect(print).toHaveBeenCalled();
+    print.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it('is disabled when nobody is seated yet', () => {
+    render(<PrintSeatingPlan session={session} room={room} seats={seats} assignments={[]} />);
+    expect(screen.getByRole('button', { name: 'Print' })).toBeDisabled();
+  });
+});

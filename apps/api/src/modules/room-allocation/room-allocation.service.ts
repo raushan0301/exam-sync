@@ -12,6 +12,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { RoomHoldsService, SharedHold } from '../../common/room-holds/room-holds.service';
+import { RoomSharesService } from '../../common/room-holds/room-shares.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { ConflictEngineService, ConflictDetail } from '../conflict-engine';
@@ -37,6 +38,10 @@ export interface RoomAvailabilityRow {
   reason?: string;
   /** Other approved quizzes already holding seats in this room at this time — the room is shared, not full. */
   sharedWith?: SharedHold[];
+  /** Usable seats with nobody else in the room (every second column only, when empty columns are planned). */
+  fullSeats?: number;
+  /** Seats still free for this request: `fullSeats` minus seats other exams use at an overlapping time. */
+  freeSeats?: number;
   /** Only populated when `available` is false — same-or-greater-capacity ACTIVE rooms with no conflict, for the admin to swap in. */
   alternatives?: { roomId: string; building: string; floor: number; roomNumber: string; capacity: number }[];
 }
@@ -102,6 +107,7 @@ export class RoomAllocationService {
     private readonly quizOwnershipService: QuizOwnershipService,
     private readonly roomHolds: RoomHoldsService,
     private readonly notificationsOutbox: NotificationsOutboxService,
+    private readonly roomShares: RoomSharesService,
   ) {}
 
   /**
@@ -200,6 +206,7 @@ export class RoomAllocationService {
       session.sessionDate,
       session.startTime,
       session.endTime,
+      session.emptyColumnsPlanned === true,
     );
   }
 
@@ -273,6 +280,7 @@ export class RoomAllocationService {
       sessionDate,
       startTime,
       endTime,
+      quiz.emptyColumnsPlanned === true,
     );
     return { ...roomPreview, studentConflicts };
   }
@@ -287,6 +295,7 @@ export class RoomAllocationService {
     sessionDate: Date,
     startTime: Date,
     endTime: Date,
+    emptyColumns = false,
   ): Promise<RoomAvailabilityPreview> {
     const allIds = backupRoomId ? [...requestedRoomIds, backupRoomId] : requestedRoomIds;
     const rooms = await this.prisma.room.findMany({ where: { id: { in: allIds } } });
@@ -294,6 +303,7 @@ export class RoomAllocationService {
 
     const conflictResult = await this.conflictEngine.checkRoomAllocation({
       examSessionId: excludeExamSessionId,
+      quizIds: ownQuizIds,
       roomIds: allIds,
       sessionDate,
       startTime,
@@ -308,6 +318,7 @@ export class RoomAllocationService {
     });
     const altConflicts = await this.conflictEngine.checkRoomAllocation({
       examSessionId: excludeExamSessionId,
+      quizIds: ownQuizIds,
       roomIds: availableAlternativesPool.map((r) => r.id),
       sessionDate,
       startTime,
@@ -325,6 +336,11 @@ export class RoomAllocationService {
       ownQuizIds,
     );
 
+    // "N of M seats free": the room may have shrunk since it was requested because other exams now use some of its seats.
+    const window = { date: sessionDate, start: startTime, end: endTime };
+    const usable = await this.roomHolds.usableSeatCounts(this.prisma, allIds, emptyColumns);
+    const heldByOthers = await this.roomHolds.heldSeatsByRoom(this.prisma, allIds, window, ownQuizIds, excludeExamSessionId);
+
     const toRow = (roomId: string): RoomAvailabilityRow => {
       const room = roomsById.get(roomId);
       if (!room) {
@@ -340,6 +356,8 @@ export class RoomAllocationService {
         available: !conflictMessage,
         reason: conflictMessage,
         ...(shared.has(roomId) ? { sharedWith: shared.get(roomId) } : {}),
+        fullSeats: usable.get(roomId) ?? 0,
+        freeSeats: Math.max(0, (usable.get(roomId) ?? 0) - (heldByOthers.get(roomId) ?? 0)),
       };
       if (conflictMessage) {
         row.alternatives = trulyAvailable
@@ -392,7 +410,8 @@ export class RoomAllocationService {
       throw new NotFoundException('One or more requested rooms do not exist.');
     }
 
-    return this.prisma.quiz.update({
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.quiz.update({
       where: { id: quizId },
       data: {
         requestedRoomIds: dto.room_ids,
@@ -405,6 +424,11 @@ export class RoomAllocationService {
         // about the OLD request — only an ADMIN's own edit sets a note.
         roomAdjustmentNote: isAdmin ? (dto.admin_note ?? null) : null,
       },
+      });
+      // An admin swapping rooms while reviewing changes whose agreement is needed: rooms no longer requested drop
+      // their share requests, a newly chosen shared room asks its faculty.
+      if (updated.status === 'SUBMITTED') await this.roomShares.syncForQuiz(tx, updated.id);
+      return updated;
     });
   }
 
@@ -616,6 +640,7 @@ export class RoomAllocationService {
           candidateRoomIds,
           { date: session.sessionDate, start: session.startTime, end: session.endTime },
           sessionQuizIds,
+          examSessionId,
         );
         const activeSeatCounts = new Map(
           [...(await this.getActiveSeatCounts(tx, candidateRoomIds)).entries()].map(([roomId, seats]) => [
@@ -688,6 +713,9 @@ export class RoomAllocationService {
           }
         }
 
+        // A room shared with another exam has one invigilator: whoever already watches it watches this exam too.
+        await this.copySharedRoomInvigilators(tx, examSessionId, [...perRoomTotals.keys()], session);
+
         // The real booking now exists, so the seats held for these quizzes have done their job.
         await this.roomHolds.consumeForQuizzes(tx, sessionQuizIds);
 
@@ -728,6 +756,34 @@ export class RoomAllocationService {
       .catch((err) => this.mapExclusionViolation(err));
 
     return updatedSession;
+  }
+
+  /** Invigilators of other sessions sharing these rooms at an overlapping time are added to this session's rooms too. */
+  private async copySharedRoomInvigilators(
+    tx: Prisma.TransactionClient,
+    examSessionId: string,
+    roomIds: string[],
+    session: Pick<ExamSession, 'sessionDate' | 'startTime' | 'endTime'>,
+  ): Promise<void> {
+    if (roomIds.length === 0) return;
+    const partners = await tx.examInvigilator.findMany({
+      where: {
+        roomId: { in: roomIds },
+        examSessionId: { not: examSessionId },
+        examSession: {
+          status: { not: ExamSessionStatus.CANCELLED },
+          sessionDate: session.sessionDate,
+          startTime: { lt: session.endTime },
+          endTime: { gt: session.startTime },
+        },
+      },
+      select: { roomId: true, facultyId: true, role: true },
+    });
+    if (partners.length === 0) return;
+    await tx.examInvigilator.createMany({
+      data: partners.map((p) => ({ examSessionId, roomId: p.roomId, facultyId: p.facultyId, role: p.role })),
+      skipDuplicates: true,
+    });
   }
 
   /** A session sent back to the Rooms step by a "more rooms" request is decided under Room Requests, never through the first-allocation actions. */

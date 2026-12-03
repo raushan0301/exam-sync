@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Card, Button, Alert, SkeletonText, ErrorState } from '@/components/ui';
-import { RoomPicker } from '@/components/rooms/RoomPicker';
+import { RoomPicker, unavailableRoomIds } from '@/components/rooms/RoomPicker';
 import { EmptyColumnsQuestion, RoomSuggestionCards, roomStrategyLabel } from '@/components/rooms/RoomSuggestionCards';
 import type { EmptyColumnsAnswer, LocationChoice } from '@/components/rooms/RoomSuggestionCards';
 import { useRoomSuggestions } from '@/lib/queries/useRoomSuggestions';
@@ -215,6 +215,8 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
 
   const data = suggestionsQuery.data;
   if (!data) return null;
+  // A room in the request that can't be used at all any more — saving is blocked until it is removed.
+  const deadRooms = unavailableRoomIds(data.allRooms, roomIds);
 
   return (
     <div className="flex flex-col gap-4">
@@ -246,6 +248,7 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
 
       <RoomPicker
         allRooms={data.allRooms}
+        savedRooms={data.savedRooms}
         totalStudents={data.totalStudents}
         roomIds={roomIds}
         onChangeRoomIds={setRoomIds}
@@ -259,8 +262,15 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
         </Alert>
       )}
 
+      {deadRooms.length > 0 && (
+        <Alert color="warning" title="Remove the unavailable room first">
+          {deadRooms.length === 1 ? 'One room' : `${deadRooms.length} rooms`} in this request can no longer be used at this time (see the list above). Untick{' '}
+          {deadRooms.length === 1 ? 'it' : 'them'} to save the request.
+        </Alert>
+      )}
+
       <div className="flex justify-end">
-        <Button onClick={onSubmitRequest} loading={requestMutation.isPending} disabled={roomIds.length === 0}>
+        <Button onClick={onSubmitRequest} loading={requestMutation.isPending} disabled={roomIds.length === 0 || deadRooms.length > 0}>
           Submit Room Request for Approval
         </Button>
       </div>

@@ -409,6 +409,8 @@ model Faculty {
   reportedIncidents  Incident[]
   suspensionRequests ExamSessionSuspensionRequest[]
   roomRequests       ExamSessionRoomRequest[]
+  roomSharesAsked    RoomShareRequest[]              @relation("RoomShareRequester")
+  roomSharesToAnswer RoomShareRequest[]              @relation("RoomShareOwner")
 
   @@index([departmentId])
   @@map("faculty")
@@ -614,6 +616,8 @@ model Quiz {
   examSessionRoomQuizzes ExamSessionRoomQuiz[]
   seatingAssignments     SeatingAssignment[]
   incidents              Incident[]
+  roomSharesAsked        RoomShareRequest[]      @relation("RoomShareRequesterQuiz")
+  roomSharesToAnswer     RoomShareRequest[]      @relation("RoomShareOwnerQuiz")
 
   @@index([subjectId])
   @@index([createdByFacultyId])
@@ -938,6 +942,7 @@ model Room {
   seatingPlans       SeatingPlan[]
   invigilators       ExamInvigilator[]
   incidents          Incident[]
+  shareRequests      RoomShareRequest[]
 
   @@unique([building, roomNumber])
   @@index([status])
@@ -1022,7 +1027,9 @@ model ExamSessionRoom {
   roomId            String   @map("room_id") @db.Uuid
   allocatedCapacity Int      @map("allocated_capacity")
   /// Denormalized copy of the owning session's own fields, snapshotted at
-  /// allocation time — required for the EXCLUDE constraint (see above).
+  /// allocation time — used for overlap checks. Two sessions may now share a
+  /// room at overlapping times (seat-counted, with the first faculty's
+  /// agreement — see RoomShareRequest); the old EXCLUDE constraint is gone.
   /// Never independently updated; a session reschedule after rooms are
   /// allocated is not a documented Phase 12 flow (no re-allocation/update
   /// endpoint exists), so no staleness-reconciliation logic is needed here.
@@ -1031,8 +1038,8 @@ model ExamSessionRoom {
   endTime           DateTime @map("end_time") @db.Time
   createdAt         DateTime @default(now()) @map("created_at")
 
-  examSession   ExamSession           @relation(fields: [examSessionId], references: [id])
-  room          Room                  @relation(fields: [roomId], references: [id])
+  examSession   ExamSession              @relation(fields: [examSessionId], references: [id])
+  room          Room                     @relation(fields: [roomId], references: [id])
   quizBreakdown ExamSessionRoomQuiz[]
   students      ExamSessionRoomStudent[]
 
@@ -1214,6 +1221,14 @@ enum NotificationEventType {
   /// `INCIDENT_STATUS_UPDATED` in Phase 15 ahead of Phase 18's real
   /// caller) — Phase 19 is this value's first and only caller.
   REPORT_READY
+  /// Another faculty member asks to share a room your quiz already uses at an overlapping time — sent to the first quiz's faculty.
+  ROOM_SHARE_REQUESTED
+  /// The first faculty agreed to share the room — sent to the asking faculty.
+  ROOM_SHARE_ACCEPTED
+  /// The first faculty declined; the asking quiz goes back to choosing rooms — sent to the asking faculty.
+  ROOM_SHARE_DECLINED
+  /// An agreed share ended because the asking quiz no longer overlaps (time or rooms changed) — sent to the first faculty, for information.
+  ROOM_SHARE_CLOSED
 }
 
 /// PUSH is pre-sized (ARCHITECTURE.md §AB's `channel` column lists
@@ -1850,4 +1865,49 @@ model UserNavSeen {
 
   @@id([userId, key])
   @@map("user_nav_seen")
+}
+
+enum RoomShareStatus {
+  /// Waiting for the first quiz's faculty to answer; the asking quiz cannot be approved meanwhile.
+  PENDING
+  ACCEPTED
+  DECLINED
+  /// No longer needed: the asking quiz changed rooms/time, was rejected, or the first quiz left the room.
+  CANCELLED
+}
+
+/// Two different exams may share one room at overlapping times when the seats add up. The faculty of the quiz that was
+/// in the room first must agree: the second quiz's faculty asks (one row per room and first quiz), and the second quiz
+/// cannot be approved while any of its rows is PENDING. A declined request sends the second quiz back to choosing rooms.
+model RoomShareRequest {
+  id                 String          @id @default(uuid()) @db.Uuid
+  roomId             String          @map("room_id") @db.Uuid
+  /// The quiz asking to join the room (the second one).
+  requesterQuizId    String          @map("requester_quiz_id") @db.Uuid
+  requesterFacultyId String          @map("requester_faculty_id") @db.Uuid
+  /// The quiz already using the room (the first one) — its faculty answers.
+  ownerQuizId        String          @map("owner_quiz_id") @db.Uuid
+  ownerFacultyId     String          @map("owner_faculty_id") @db.Uuid
+  status             RoomShareStatus @default(PENDING)
+  /// Seats the asking quiz needs in this room, and its exam window, as asked (a change means asking again).
+  seatsRequested     Int             @map("seats_requested")
+  shareDate          DateTime        @map("share_date") @db.Date
+  startTime          DateTime        @map("start_time") @db.Time
+  endTime            DateTime        @map("end_time") @db.Time
+  declineReason      String?         @map("decline_reason")
+  decidedAt          DateTime?       @map("decided_at")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
+
+  room             Room         @relation(fields: [roomId], references: [id])
+  requesterQuiz    Quiz         @relation("RoomShareRequesterQuiz", fields: [requesterQuizId], references: [id])
+  requesterFaculty Faculty      @relation("RoomShareRequester", fields: [requesterFacultyId], references: [id])
+  ownerQuiz        Quiz         @relation("RoomShareOwnerQuiz", fields: [ownerQuizId], references: [id])
+  ownerFaculty     Faculty      @relation("RoomShareOwner", fields: [ownerFacultyId], references: [id])
+
+  @@index([ownerFacultyId, status])
+  @@index([requesterQuizId, status])
+  @@index([ownerQuizId, status])
+  @@index([roomId, status])
+  @@map("room_share_requests")
 }

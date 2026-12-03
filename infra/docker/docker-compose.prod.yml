@@ -78,6 +78,8 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
+      # Migrations run in the separate `migrate` job above, not at api start.
+      RUN_MIGRATIONS: 'false'
       PORT: '3000'
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
       REDIS_URL: redis://redis:6379

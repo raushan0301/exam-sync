@@ -15,6 +15,10 @@ import { NotificationEventTypeName, RenderedMessage } from './types';
  * preferences/opt-out: no such mechanism is documented anywhere, so none
  * is implemented; every notification FR-041 requires is always sent.
  */
+function q(value: string): string {
+  return value ? `"${value}"` : 'the quiz';
+}
+
 export function renderMessage(
   eventType: NotificationEventTypeName,
   payload: Record<string, unknown>,
@@ -103,7 +107,9 @@ export function renderMessage(
       return payload.cause === 'SESSION_CANCELLED'
         ? {
             title: 'Invigilator duty cancelled',
-            body: `"${str(payload.session_name)}" was cancelled, so your invigilator duty${room ? ` in room ${room}` : ''} is cancelled.${
+            body: Array.isArray(payload.remaining_sessions) && payload.remaining_sessions.length > 0
+              ? `"${str(payload.session_name)}" was cancelled. Room ${room} now has only "${(payload.remaining_sessions as unknown[]).map(String).join('", "')}" — you still invigilate it.${reason ? ` Reason: ${reason}` : ''}`
+              : `"${str(payload.session_name)}" was cancelled, so your invigilator duty${room ? ` in room ${room}` : ''} is cancelled.${
               reason ? ` Reason: ${reason}` : ''
             }`,
           }
@@ -111,6 +117,35 @@ export function renderMessage(
             title: 'Invigilator duty removed',
             body: `You are no longer assigned to invigilate "${str(payload.session_name)}"${room ? ` in room ${room}` : ''}.`,
           };
+    }
+    case 'ROOM_SHARE_REQUESTED': {
+      const room = str(payload.room_label);
+      return {
+        title: 'Request to share a room',
+        body: `${str(payload.requester_name) || 'Another faculty member'} asks to share ${room ? `room ${room}` : 'a room'} with ${q(str(payload.owner_quiz_title))}: ${q(str(payload.requester_quiz_title))} needs ${str(payload.seats)} seats on ${str(payload.share_date)}, ${str(payload.start_time)}–${str(payload.end_time)}. Accept or decline under Room Share Requests.`,
+      };
+    }
+    case 'ROOM_SHARE_ACCEPTED': {
+      const room = str(payload.room_label);
+      return {
+        title: 'Room share agreed',
+        body: `${str(payload.owner_name) || 'The other faculty member'} agreed to share ${room ? `room ${room}` : 'the room'} with ${q(str(payload.requester_quiz_title))}. It now goes to the admin for approval as usual.`,
+      };
+    }
+    case 'ROOM_SHARE_DECLINED': {
+      const room = str(payload.room_label);
+      const reason = str(payload.reason);
+      return {
+        title: 'Room share declined',
+        body: `${str(payload.owner_name) || 'The other faculty member'} declined to share ${room ? `room ${room}` : 'the room'} with ${q(str(payload.requester_quiz_title))}.${reason ? ` Reason: ${reason}` : ''} Choose another room and submit the quiz again.`,
+      };
+    }
+    case 'ROOM_SHARE_CLOSED': {
+      const room = str(payload.room_label);
+      return {
+        title: 'Room no longer shared',
+        body: `${q(str(payload.requester_quiz_title))} no longer needs ${room ? `room ${room}` : 'the room'} at the time of ${q(str(payload.owner_quiz_title))}, so your agreement to share it has ended. Nothing for you to do.`,
+      };
     }
     case 'ROOM_HOLD_RELEASED': {
       const quiz = str(payload.quiz_title);

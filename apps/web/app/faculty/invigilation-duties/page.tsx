@@ -2,12 +2,13 @@
 
 import { ClipboardList } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { Card, EmptyState, SkeletonText, Button, StatusBadge } from '@/components/ui';
+import { Badge, Card, EmptyState, SkeletonText, Button, StatusBadge } from '@/components/ui';
 import { DataTable, type DataTableColumn } from '@/components/data-table/DataTable';
 import { useCursorPager } from '@/components/data-table/useCursorPager';
 import { useMyFaculty } from '@/lib/queries/useFaculty';
 import { useInvigilationDuties } from '@/lib/queries/useInvigilationDuties';
 import { formatTime } from '@/lib/format-time';
+import { groupDutiesByRoom, type DutyGroup } from '@/lib/group-duties';
 import type { InvigilatorDuty, InvigilatorRole } from '@/lib/queries/types';
 
 const ROLE_LABELS: Record<InvigilatorRole, string> = {
@@ -51,6 +52,50 @@ export default function FacultyInvigilationDutiesPage() {
     { key: 'assignedAt', header: 'Assigned', render: (d) => `${d.assignedAt.slice(0, 10)} ${formatTime(d.assignedAt)}` },
   ];
 
+  const groupColumns: DataTableColumn<DutyGroup>[] = [
+    {
+      key: 'session',
+      header: 'Exam Session',
+      render: (g) => (
+        <div className="flex flex-col gap-1" data-testid="duty-group">
+          {g.duties.length > 1 && (
+            <span>
+              <Badge color="info">Shared room · {g.duties.length} exams</Badge>
+            </span>
+          )}
+          {g.duties.map((d) => (
+            <div key={d.id} className="flex flex-col">
+              <span className="text-text">{d.examSession.name}</span>
+              {(d.quizzes ?? []).length > 0 && (
+                <span className="text-xs text-text-muted">
+                  {(d.quizzes ?? []).map((q) => `${q.title} (${q.students} students)`).join(' · ')}
+                </span>
+              )}
+              {g.duties.length > 1 && (
+                <span className="text-xs text-text-muted">
+                  {formatTime(d.examSession.startTime)} – {formatTime(d.examSession.endTime)}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      ),
+    },
+    { key: 'date', header: 'Date', render: (g) => g.duties[0].examSession.sessionDate.slice(0, 10) },
+    {
+      key: 'time',
+      header: 'Time',
+      render: (g) => {
+        const start = g.duties.map((d) => d.examSession.startTime).sort()[0];
+        const end = g.duties.map((d) => d.examSession.endTime).sort().slice(-1)[0];
+        return `${formatTime(start)} – ${formatTime(end)}`;
+      },
+    },
+    { key: 'room', header: 'Room', render: (g) => `${g.duties[0].room.building} · ${g.duties[0].room.roomNumber}` },
+    { key: 'role', header: 'Role', render: (g) => ROLE_LABELS[g.duties[0].role] },
+    { key: 'assignedAt', header: 'Assigned', render: (g) => `${g.duties[0].assignedAt.slice(0, 10)} ${formatTime(g.duties[0].assignedAt)}` },
+  ];
+
   const items = dutiesQuery.data?.items ?? [];
   // Once a session is COMPLETED (attendance locked, BR-035) or CANCELLED
   // (never happened at all), there's nothing left to do for it — keeping
@@ -62,6 +107,7 @@ export default function FacultyInvigilationDutiesPage() {
   const isHistorical = (d: InvigilatorDuty) => d.examSession.status === 'COMPLETED' || d.examSession.status === 'CANCELLED';
   const activeDuties = items.filter((d) => !isHistorical(d));
   const historyDuties = items.filter(isHistorical);
+  const activeGroups = groupDutiesByRoom(activeDuties);
 
   const historyColumns: DataTableColumn<InvigilatorDuty>[] = [
     ...columns,
@@ -85,19 +131,23 @@ export default function FacultyInvigilationDutiesPage() {
       ) : (
         <>
           <DataTable
-            columns={columns}
-            data={activeDuties}
-            getRowKey={(d) => d.id}
+            columns={groupColumns}
+            data={activeGroups}
+            getRowKey={(g) => g.key}
             isLoading={dutiesQuery.isLoading}
             isError={dutiesQuery.isError}
             onRetry={() => dutiesQuery.refetch()}
             errorTitle="Couldn't load your invigilation duties"
             emptyTitle="No invigilation duties yet"
             emptyDescription="Rooms you've been assigned to invigilate will appear here."
-            renderActions={(d) => (
-              <Button size="sm" onClick={() => router.push(`/faculty/exam-sessions/${d.examSessionId}/attendance`)}>
-                Mark Attendance
-              </Button>
+            renderActions={(g) => (
+              <div className="flex flex-col items-end gap-1">
+                {g.duties.map((d) => (
+                  <Button key={d.id} size="sm" onClick={() => router.push(`/faculty/exam-sessions/${d.examSessionId}/attendance`)}>
+                    {g.duties.length > 1 ? `Mark Attendance — ${d.quizzes?.[0]?.title ?? d.examSession.name}` : 'Mark Attendance'}
+                  </Button>
+                ))}
+              </div>
             )}
           />
 

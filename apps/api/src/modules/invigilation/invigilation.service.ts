@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, HttpException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import {
   ExamInvigilator,
   ExamSessionStatus,
@@ -37,6 +37,8 @@ export interface ListDutiesParams {
 export interface InvigilatorDuty extends ExamInvigilator {
   examSession: { name: string; sessionDate: Date; startTime: Date; endTime: Date; status: ExamSessionStatus };
   room: { building: string; roomNumber: string };
+  /** The quizzes this session's students sit in this room, with how many students each — one card can list both exams of a shared room. */
+  quizzes: { quizId: string; title: string; students: number }[];
 }
 
 /**
@@ -110,104 +112,212 @@ export class InvigilationService {
     }
 
     const assignedFaculty = await this.facultyService.findById(dto.faculty_id);
+    await this.requireAllocatedRoom(examSessionId, dto.room_id);
 
+    const created = await this.prisma
+      .$transaction((tx) => this.assignInTx(tx, examSessionId, session, dto, assignedFaculty.userId, actor))
+      .catch((err) => this.mapUniqueViolation(err));
+
+    await this.advanceAfterAssign(examSessionId, session, [dto.room_id]);
+    return created;
+  }
+
+  /**
+   * `POST /exam-sessions/{id}/invigilators/bulk` (FACULTY, ownership-gated) — assigns invigilators to several rooms at
+   * once, ALL OR NOTHING: every assignment is checked and written in one transaction, so a failure (overlap, duplicate,
+   * a room not in the session) leaves nothing half-assigned and the whole request can simply be sent again.
+   */
+  async assignMany(
+    examSessionId: string,
+    assignments: CreateInvigilatorDto[],
+    actor: AuthenticatedUser,
+  ): Promise<ExamInvigilator[]> {
+    const session = await this.examSessionsService.findById(examSessionId);
+    if (!(await this.examSessionOwnershipService.isOwnerOrCoInstructor(examSessionId, actor))) {
+      throw new NotFoundException();
+    }
+    if (session.status === ExamSessionStatus.CANCELLED) {
+      throw new ConflictException('This exam session is CANCELLED and cannot receive new invigilator assignments.');
+    }
+    const pairs = new Set(assignments.map((a) => `${a.room_id}|${a.faculty_id}`));
+    if (pairs.size !== assignments.length) {
+      throw new UnprocessableEntityException('The same faculty is listed twice for the same room.');
+    }
+
+    // Check everything that can be checked up front, naming the room that is wrong.
+    const userIdByFaculty = new Map<string, string>();
+    for (const a of assignments) {
+      const label = await this.roomLabel(this.prisma, a.room_id);
+      try {
+        if (!userIdByFaculty.has(a.faculty_id)) userIdByFaculty.set(a.faculty_id, (await this.facultyService.findById(a.faculty_id)).userId);
+        await this.requireAllocatedRoom(examSessionId, a.room_id);
+      } catch (err) {
+        throw this.forRoom(err, label);
+      }
+    }
+
+    // Faculty rows are locked in id order so two bulk requests can't deadlock each other.
+    const ordered = [...assignments].sort((x, y) => x.faculty_id.localeCompare(y.faculty_id) || x.room_id.localeCompare(y.room_id));
+    const created = await this.prisma.$transaction(
+      async (tx) => {
+        const rows: ExamInvigilator[] = [];
+        for (const a of ordered) {
+          try {
+            rows.push(await this.assignInTx(tx, examSessionId, session, a, userIdByFaculty.get(a.faculty_id)!, actor));
+          } catch (err) {
+            throw this.forRoom(this.uniqueViolationAsConflict(err), await this.roomLabel(tx, a.room_id));
+          }
+        }
+        return rows;
+      },
+      { maxWait: 10_000, timeout: 30_000 },
+    );
+
+    await this.advanceAfterAssign(examSessionId, session, assignments.map((a) => a.room_id));
+    return created;
+  }
+
+  private async requireAllocatedRoom(examSessionId: string, roomId: string): Promise<void> {
     const allocatedRoom = await this.prisma.examSessionRoom.findUnique({
-      where: { roomId_examSessionId: { roomId: dto.room_id, examSessionId } },
+      where: { roomId_examSessionId: { roomId, examSessionId } },
     });
     if (!allocatedRoom) {
       throw new NotFoundException('This room is not allocated to this exam session.');
     }
+  }
 
-    const created = await this.prisma
-      .$transaction(async (tx) => {
-        const lockedFaculty = await tx.$queryRaw<{ id: string }[]>(
-          Prisma.sql`SELECT id FROM faculty WHERE id = ${dto.faculty_id}::uuid FOR UPDATE`,
-        );
-        if (lockedFaculty.length === 0) {
-          throw new NotFoundException();
-        }
+  /** One assignment inside a caller's transaction: lock, duplicate + overlap checks, write, mirror to a shared room's partner session, audit, notify. */
+  private async assignInTx(
+    tx: Prisma.TransactionClient,
+    examSessionId: string,
+    session: { name: string; sessionDate: Date; startTime: Date; endTime: Date },
+    dto: CreateInvigilatorDto,
+    facultyUserId: string,
+    actor: AuthenticatedUser,
+  ): Promise<ExamInvigilator> {
+    const lockedFaculty = await tx.$queryRaw<{ id: string }[]>(
+      Prisma.sql`SELECT id FROM faculty WHERE id = ${dto.faculty_id}::uuid FOR UPDATE`,
+    );
+    if (lockedFaculty.length === 0) {
+      throw new NotFoundException();
+    }
 
-        const existing = await tx.examInvigilator.findUnique({
-          where: {
-            examSessionId_roomId_facultyId: {
-              examSessionId,
-              roomId: dto.room_id,
-              facultyId: dto.faculty_id,
-            },
-          },
-        });
-        if (existing) {
-          throw new ConflictException('This faculty is already assigned as an invigilator for this room and session.');
-        }
+    const existing = await tx.examInvigilator.findUnique({
+      where: {
+        examSessionId_roomId_facultyId: {
+          examSessionId,
+          roomId: dto.room_id,
+          facultyId: dto.faculty_id,
+        },
+      },
+    });
+    if (existing) {
+      throw new ConflictException('This faculty is already assigned as an invigilator for this room and session.');
+    }
 
-        const conflictResult = await this.conflictEngine.checkInvigilatorAssignment(
-          {
-            facultyId: dto.faculty_id,
-            examSessionId,
-            roomId: dto.room_id,
-            sessionDate: session.sessionDate,
-            startTime: session.startTime,
-            endTime: session.endTime,
-          },
-          tx,
-        );
-        if (conflictResult.hard.length > 0) {
-          throw new ConflictException({
-            message: 'This faculty is already invigilating an overlapping session (BR-031).',
-            details: conflictResult.hard,
-          });
-        }
+    const conflictResult = await this.conflictEngine.checkInvigilatorAssignment(
+      {
+        facultyId: dto.faculty_id,
+        examSessionId,
+        roomId: dto.room_id,
+        sessionDate: session.sessionDate,
+        startTime: session.startTime,
+        endTime: session.endTime,
+      },
+      tx,
+    );
+    if (conflictResult.hard.length > 0) {
+      throw new ConflictException({
+        message: 'This faculty is already invigilating an overlapping session (BR-031).',
+        details: conflictResult.hard,
+      });
+    }
 
-        const invigilator = await tx.examInvigilator.create({
-          data: {
-            examSessionId,
-            roomId: dto.room_id,
-            facultyId: dto.faculty_id,
-            role: dto.role,
-          },
-        });
+    const invigilator = await tx.examInvigilator.create({
+      data: {
+        examSessionId,
+        roomId: dto.room_id,
+        facultyId: dto.faculty_id,
+        role: dto.role,
+      },
+    });
 
-        await this.auditHook.record(
-          {
-            actor,
-            action: 'CREATE',
-            entityType: 'ExamInvigilator',
-            entityId: invigilator.id,
-            newValue: invigilator,
-          },
-          tx,
-        );
+    // A room shared with another exam at an overlapping time has ONE invigilator: assigning here assigns them there
+    // too (whichever faculty assigns first sets it).
+    const partners = await this.sharedRoomPartners(tx, examSessionId, dto.room_id, session);
+    if (partners.length > 0) {
+      await tx.examInvigilator.createMany({
+        data: partners.map((partnerSessionId) => ({ examSessionId: partnerSessionId, roomId: dto.room_id, facultyId: dto.faculty_id, role: dto.role })),
+        skipDuplicates: true,
+      });
+    }
 
-        // Tell the faculty member (BR-042: same transaction as the assignment, via the outbox).
-        await this.notificationsOutbox.queue(tx, {
-          recipientType: NotificationRecipientType.FACULTY,
-          recipientId: assignedFaculty.userId,
-          eventType: NotificationEventType.INVIGILATOR_ASSIGNED,
-          entityId: invigilator.id,
-          entityVersion: 'ASSIGNED',
-          payload: {
-            exam_session_id: examSessionId,
-            session_name: session.name,
-            session_date: session.sessionDate.toISOString().slice(0, 10),
-            start_time: session.startTime.toISOString().slice(11, 16),
-            end_time: session.endTime.toISOString().slice(11, 16),
-            room_label: await this.roomLabel(tx, dto.room_id),
-            role: dto.role,
-          },
-        });
+    await this.auditHook.record(
+      {
+        actor,
+        action: 'CREATE',
+        entityType: 'ExamInvigilator',
+        entityId: invigilator.id,
+        newValue: invigilator,
+      },
+      tx,
+    );
 
-        return invigilator;
-      })
-      .catch((err) => this.mapUniqueViolation(err));
+    // Tell the faculty member (BR-042: same transaction as the assignment, via the outbox).
+    await this.notificationsOutbox.queue(tx, {
+      recipientType: NotificationRecipientType.FACULTY,
+      recipientId: facultyUserId,
+      eventType: NotificationEventType.INVIGILATOR_ASSIGNED,
+      entityId: invigilator.id,
+      entityVersion: 'ASSIGNED',
+      payload: {
+        exam_session_id: examSessionId,
+        session_name: session.name,
+        session_date: session.sessionDate.toISOString().slice(0, 10),
+        start_time: session.startTime.toISOString().slice(11, 16),
+        end_time: session.endTime.toISOString().slice(11, 16),
+        room_label: await this.roomLabel(tx, dto.room_id),
+        role: dto.role,
+      },
+    });
 
-    // Outside the transaction, same pattern SeatingEngineService uses
-    // after validating/finalizing a plan — this assignment may be the
-    // LAST piece (every room already had a validated/finalized seating
-    // plan, just not an invigilator yet) that makes the session ready to
-    // finalize; a no-op read-only check otherwise.
+    return invigilator;
+  }
+
+  /**
+   * Outside the transaction, same pattern SeatingEngineService uses after validating/finalizing a plan — an assignment
+   * may be the LAST piece that makes this session (or a shared room's partner session) ready to finalize; a no-op
+   * read-only check otherwise.
+   */
+  private async advanceAfterAssign(
+    examSessionId: string,
+    session: { sessionDate: Date; startTime: Date; endTime: Date },
+    roomIds: string[],
+  ): Promise<void> {
+    const partnerIds = new Set<string>();
+    for (const roomId of new Set(roomIds)) {
+      for (const id of await this.sharedRoomPartners(this.prisma, examSessionId, roomId, session)) partnerIds.add(id);
+    }
+    for (const partnerSessionId of partnerIds) {
+      await this.examSessionsService.maybeAdvanceToReadyForFinalization(partnerSessionId);
+    }
     await this.examSessionsService.maybeAdvanceToReadyForFinalization(examSessionId);
+  }
 
-    return created;
+  /** Puts the room's name in front of an error's message, keeping its HTTP status and any details. */
+  private forRoom(err: unknown, label: string): unknown {
+    if (!(err instanceof HttpException)) return err;
+    const response = err.getResponse();
+    const body = typeof response === 'string' ? { message: response } : (response as Record<string, unknown>);
+    const message = Array.isArray(body.message) ? body.message.join(' ') : String(body.message ?? err.message);
+    return new HttpException({ ...body, message: `Room ${label || '?'}: ${message} Nothing was assigned.` }, err.getStatus());
+  }
+
+  private uniqueViolationAsConflict(err: unknown): unknown {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      return new ConflictException('This faculty is already assigned as an invigilator for this room and session.');
+    }
+    return err;
   }
 
   /**
@@ -237,6 +347,13 @@ export class InvigilationService {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.examInvigilator.delete({ where: { id: invigilatorId } });
+      // The shared room's other exam loses the same invigilator (it is one duty).
+      const partners = await this.sharedRoomPartners(tx, examSessionId, invigilator.roomId, session);
+      if (partners.length > 0) {
+        await tx.examInvigilator.deleteMany({
+          where: { examSessionId: { in: partners }, roomId: invigilator.roomId, facultyId: invigilator.facultyId },
+        });
+      }
       // AuditAction has no DELETE member (this codebase's audit log is
       // otherwise append-only over soft-deletes/status changes) — UPDATE
       // with a null newValue is the closest honest mapping for this one
@@ -268,8 +385,29 @@ export class InvigilationService {
     });
   }
 
+  /** Other (not cancelled) sessions using this room at an overlapping time — the exams sharing it. */
+  private async sharedRoomPartners(
+    client: PrismaService | Prisma.TransactionClient,
+    examSessionId: string,
+    roomId: string,
+    session: { sessionDate: Date; startTime: Date; endTime: Date },
+  ): Promise<string[]> {
+    const rows = await client.examSessionRoom.findMany({
+      where: {
+        roomId,
+        examSessionId: { not: examSessionId },
+        sessionDate: session.sessionDate,
+        startTime: { lt: session.endTime },
+        endTime: { gt: session.startTime },
+        examSession: { status: { not: ExamSessionStatus.CANCELLED } },
+      },
+      select: { examSessionId: true },
+    });
+    return rows.map((r) => r.examSessionId);
+  }
+
   /** "B-107" — the same building-roomNumber label other notifications use. */
-  private async roomLabel(tx: Prisma.TransactionClient, roomId: string): Promise<string> {
+  private async roomLabel(tx: PrismaService | Prisma.TransactionClient, roomId: string): Promise<string> {
     const room = await tx.room.findUnique({ where: { id: roomId }, select: { building: true, roomNumber: true } });
     return room ? `${room.building}-${room.roomNumber}` : '';
   }
@@ -334,7 +472,17 @@ export class InvigilationService {
       },
       ...cursorFindManyArgs(params.cursor, limit),
     });
-    return toPaginatedResult(rows as InvigilatorDuty[], limit);
+    const breakdown = await this.prisma.examSessionRoomQuiz.findMany({
+      where: { OR: rows.map((r) => ({ examSessionRoom: { examSessionId: r.examSessionId, roomId: r.roomId } })) },
+      select: { studentCount: true, quiz: { select: { id: true, title: true } }, examSessionRoom: { select: { examSessionId: true, roomId: true } } },
+    });
+    const duties: InvigilatorDuty[] = rows.map((r) => ({
+      ...r,
+      quizzes: breakdown
+        .filter((b) => b.examSessionRoom.examSessionId === r.examSessionId && b.examSessionRoom.roomId === r.roomId)
+        .map((b) => ({ quizId: b.quiz.id, title: b.quiz.title, students: b.studentCount })),
+    }));
+    return toPaginatedResult(duties, limit);
   }
 
   /** Maps a concurrent unique-constraint race on `(exam_session_id, room_id, faculty_id)` to a clean 409 — the app-level `existing` check above is the primary UX path; this is the ADR-003-style backstop for the tiny window between that read and the insert. */

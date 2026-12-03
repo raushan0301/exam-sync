@@ -15,3 +15,19 @@
     @apply border-border;
   }
 }
+
+/* Seating-plan print sheet (components/seating/PrintSeatingPlan.tsx): hidden on screen; when printing, only it shows. */
+.seating-print-root {
+  display: none;
+}
+@media print {
+  body.printing-seating > *:not(.seating-print-root) {
+    display: none !important;
+  }
+  body.printing-seating > .seating-print-root {
+    display: block;
+  }
+  @page {
+    margin: 12mm;
+  }
+}

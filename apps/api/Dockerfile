@@ -32,6 +32,10 @@ COPY apps/api/package.json apps/api/package.json
 # listed in the root workspaces glob, so npm needs their manifests present
 # for `npm ci` to resolve the workspace graph.
 COPY workers workers
+# The root package.json's `postinstall` runs `prisma generate` for @exam-sync/db, so the schema must be in place
+# before `npm ci` (without it the install fails: "Could not find Prisma Schema"). Only the schema file is copied, so
+# the install layer is still cached until the schema itself changes.
+COPY packages/db/prisma/schema.prisma packages/db/prisma/schema.prisma
 RUN npm ci
 
 # ---- Stage 2: build (compile TS -> dist for db, domain-logic, api) ----
@@ -81,8 +85,14 @@ COPY packages/db/prisma packages/db/prisma
 # real version-mismatch error at generate time). Read the ACTUAL installed
 # @prisma/client version instead of hardcoding a version that will drift
 # from the lockfile again the next time it's bumped.
+#
+# The same step also installs that same-version Prisma CLI on its own (in /opt/prisma-cli, outside the workspace
+# tree) so the runtime stage can run `prisma migrate deploy` at container start without downloading anything. Its
+# postinstall fetches the schema engine for this Alpine/OpenSSL 3 base (openssl is installed above, so detection
+# picks the right binary).
 RUN PRISMA_VERSION="$(node -p "require('@prisma/client/package.json').version")" && \
-    npx --package="prisma@${PRISMA_VERSION}" prisma generate --schema packages/db/prisma/schema.prisma
+    npx --package="prisma@${PRISMA_VERSION}" prisma generate --schema packages/db/prisma/schema.prisma && \
+    npm install --prefix /opt/prisma-cli --no-audit --no-fund --omit=dev "prisma@${PRISMA_VERSION}"
 
 # ---- Stage 4: runtime ----
 FROM node:20-alpine AS runtime
@@ -121,10 +131,20 @@ COPY --from=build /repo/packages/domain-logic/dist /repo/packages/domain-logic/d
 COPY --from=build /repo/packages/domain-logic/package.json /repo/packages/domain-logic/package.json
 COPY --from=build /repo/apps/api/dist /repo/apps/api/dist
 COPY --from=build /repo/apps/api/package.json /repo/apps/api/package.json
+# Migrations run at container start (see docker-entrypoint.sh): the Prisma CLI plus the schema and migration files.
+# Only the prisma folder's schema/migrations are copied, not the seed/reset scripts.
+COPY --from=prod-deps /opt/prisma-cli /opt/prisma-cli
+COPY --from=build /repo/packages/db/prisma/schema.prisma /repo/packages/db/prisma/schema.prisma
+COPY --from=build /repo/packages/db/prisma/migrations /repo/packages/db/prisma/migrations
+COPY apps/api/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 755 /usr/local/bin/docker-entrypoint.sh
+# No update checks / telemetry calls from the Prisma CLI at every boot.
+ENV CHECKPOINT_DISABLE=1 PRISMA_HIDE_UPDATE_MESSAGE=1
 
 USER examsync
 WORKDIR /repo/apps/api
 EXPOSE 3000
 
 ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["node", "dist/main.js"]
+# Applies pending migrations (unless RUN_MIGRATIONS=false), then execs `node dist/main.js` so tini still signals Node directly.
+CMD ["/usr/local/bin/docker-entrypoint.sh"]

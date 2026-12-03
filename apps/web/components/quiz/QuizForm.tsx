@@ -29,7 +29,7 @@ export const quizFormSchema = z.object({
   duration_minutes: z.union([z.coerce.number().int().min(1), z.literal('')]).optional(),
   student_count: z.coerce.number().int('Number of students must be a whole number.').min(1, 'Number of students is required.'),
   instructions: z.string().optional(),
-  quiz_type: z.string().optional(),
+  quiz_type: z.string().trim().min(1, 'Exam type is required.'),
   preferred_date: z.string().min(1, 'Preferred date is required.'),
   preferred_time: z
     .string()
@@ -399,7 +399,7 @@ export function QuizForm({ form, onSubmit, submitLabel, submitting, rootError, a
           </FormField>
         </div>
 
-        <FormField<QuizFormValues> name="quiz_type" label="Exam Type">
+        <FormField<QuizFormValues> name="quiz_type" label="Exam Type" required>
           {(field) => <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} placeholder="QUIZ, MIDTERM, FINAL…" />}
         </FormField>
 

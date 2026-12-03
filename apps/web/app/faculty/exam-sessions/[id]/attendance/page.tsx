@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { Card, Alert, SkeletonText, ErrorState, EmptyState, StatusBadge } from '@/components/ui';
 import { SeatMap } from '@/components/seating/SeatMap';
+import { PrintSeatingPlan } from '@/components/seating/PrintSeatingPlan';
 import { AttendanceQuickMarkPanel } from '@/components/exam-session/AttendanceQuickMarkPanel';
 import { useExamSession } from '@/lib/queries/useExamSession';
 import { useMyFaculty } from '@/lib/queries/useFaculty';
@@ -100,13 +101,21 @@ export default function FacultyAttendanceMarkingPage() {
           description="You are not assigned as an invigilator for any room in this exam session."
         />
       ) : (
-        visibleRooms.map((room) => <RoomAttendanceCard key={room.id} examSessionId={session.id} room={room} />)
+        visibleRooms.map((room) => <RoomAttendanceCard key={room.id} examSessionId={session.id} session={session} room={room} />)
       )}
     </div>
   );
 }
 
-function RoomAttendanceCard({ examSessionId, room }: { examSessionId: string; room: ExamSessionRoom }) {
+function RoomAttendanceCard({
+  examSessionId,
+  session,
+  room,
+}: {
+  examSessionId: string;
+  session: { name: string; sessionDate: string; startTime: string; endTime: string };
+  room: ExamSessionRoom;
+}) {
   const [planId, setPlanId] = useState<string | undefined>(undefined);
   const [probeError, setProbeError] = useState<string | null>(null);
   // Only used for a LOCKED record (BR-035 needs a reason before it can
@@ -178,9 +187,22 @@ function RoomAttendanceCard({ examSessionId, room }: { examSessionId: string; ro
   return (
     <Card
       header={
-        <h3 className="text-sm font-semibold text-text">
-          {room.building} · Floor {room.floor} · Room {room.roomNumber}
-        </h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-text">
+            {room.building} · Floor {room.floor} · Room {room.roomNumber}
+          </h3>
+          {planQuery.data && (
+            <PrintSeatingPlan
+              session={session}
+              room={room}
+              seats={seatsQuery.data ?? []}
+              assignments={assignments}
+              takenByOthers={planQuery.data.takenByOthers}
+              statusLabel={planQuery.data.status === 'FINALIZED' ? 'Finalized' : 'Draft — not finalized yet'}
+              disabled={seatsQuery.isLoading}
+            />
+          )}
+        </div>
       }
       padding="dense"
     >
@@ -223,6 +245,7 @@ function RoomAttendanceCard({ examSessionId, room }: { examSessionId: string; ro
                 seats={seatsQuery.data ?? []}
                 assignments={assignments}
                 coloring="attendance"
+                takenByOthers={planQuery.data.takenByOthers}
                 attendanceBySeatId={attendanceBySeatId}
                 attendanceOverrideBySeatId={optimisticStatusBySeatId}
                 onAttendanceSeatClick={(assignment, attendance) => {

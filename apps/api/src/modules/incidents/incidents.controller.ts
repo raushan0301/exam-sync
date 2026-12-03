@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { IncidentSeverity, IncidentStatus } from '@exam-sync/db';
 import { IncidentsService } from './incidents.service';
+import { BulkCreateIncidentsDto } from './dto/bulk-create-incidents.dto';
 import { CreateIncidentDto } from './dto/create-incident.dto';
 import { UpdateIncidentStatusDto } from './dto/update-incident-status.dto';
 import { Roles } from '../../common/auth/roles.decorator';
@@ -11,6 +12,13 @@ import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
 @Controller('incidents')
 export class IncidentsController {
   constructor(private readonly incidentsService: IncidentsService) {}
+
+  /** The same report for several students at once — all or nothing. */
+  @Roles(ROLE.FACULTY)
+  @Post('bulk')
+  createMany(@Body() dto: BulkCreateIncidentsDto, @CurrentUser() actor: AuthenticatedUser) {
+    return this.incidentsService.createMany(dto, actor);
+  }
 
   @Roles(ROLE.FACULTY)
   @Post()

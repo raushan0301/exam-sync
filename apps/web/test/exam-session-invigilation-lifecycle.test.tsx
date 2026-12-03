@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { server } from './msw/server';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
 import {
@@ -17,6 +19,7 @@ import {
   setMockSeatingPlans,
   setMockSeatingAssignments,
   setMockAttendance,
+  API_BASE_URL,
   VALID_ACCESS_TOKEN,
   VALID_REFRESH_TOKEN,
   ADMIN_USER,
@@ -147,6 +150,52 @@ function setUpBaseFixtures(sessionOverrides: Partial<MockExamSession> = {}) {
   setMockAttendance([]);
 }
 
+describe('Bulk invigilator assignment — all rooms in one request, all or nothing', () => {
+  async function openBulkAndPick() {
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+    await screen.findByText('Midterm Session');
+    await userEvent.click(screen.getByRole('button', { name: /bulk assign/i }));
+    const dialog = await screen.findByRole('dialog', { name: /bulk assign invigilators/i });
+    await userEvent.selectOptions(within(dialog).getByLabelText('Faculty for Room 101'), 'fac-1');
+    return dialog;
+  }
+
+  it('sends every room in ONE request and closes on success', async () => {
+    setUpBaseFixtures();
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(`${API_BASE_URL}/exam-sessions/:id/invigilators/bulk`, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json([]);
+      }),
+    );
+
+    const dialog = await openBulkAndPick();
+    await userEvent.click(within(dialog).getByRole('button', { name: /assign all \(1\)/i }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /bulk assign invigilators/i })).not.toBeInTheDocument());
+    expect(bodies).toEqual([{ assignments: [{ room_id: 'room-1', faculty_id: 'fac-1', role: 'LEAD_INVIGILATOR' }] }]);
+  });
+
+  it('keeps the dialog open and names the room when the server refuses (nothing was assigned)', async () => {
+    setUpBaseFixtures();
+    server.use(
+      http.post(`${API_BASE_URL}/exam-sessions/:id/invigilators/bulk`, () =>
+        HttpResponse.json(
+          { message: 'Room Main Hall-101: This faculty is already invigilating an overlapping session (BR-031). Nothing was assigned.' },
+          { status: 409 },
+        ),
+      ),
+    );
+
+    const dialog = await openBulkAndPick();
+    await userEvent.click(within(dialog).getByRole('button', { name: /assign all \(1\)/i }));
+
+    expect(await within(dialog).findByText(/Room Main Hall-101: .* Nothing was assigned\./)).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: /bulk assign invigilators/i })).toBeInTheDocument();
+  });
+});
+
 describe('Invigilator assignment', () => {
   it('assigns an invigilator successfully', async () => {
     setUpBaseFixtures();
@@ -156,8 +205,10 @@ describe('Invigilator assignment', () => {
     await userEvent.click(screen.getByRole('button', { name: /assign invigilator/i }));
 
     const dialog = await screen.findByRole('dialog', { name: /assign invigilator/i });
+    // The faculty search box sits above the Faculty dropdown.
+    expect(within(dialog).getByLabelText(/^search faculty$/i)).toBeInTheDocument();
     await userEvent.selectOptions(within(dialog).getByLabelText(/room/i), 'room-1');
-    await userEvent.selectOptions(within(dialog).getByLabelText(/faculty/i), 'fac-1');
+    await userEvent.selectOptions(within(dialog).getByLabelText(/^faculty$/i), 'fac-1');
     await userEvent.selectOptions(within(dialog).getByLabelText(/role/i), 'LEAD_INVIGILATOR');
     await userEvent.click(within(dialog).getByRole('button', { name: /^assign$/i }));
 
@@ -172,7 +223,7 @@ describe('Invigilator assignment', () => {
     await userEvent.click(screen.getByRole('button', { name: /assign invigilator/i }));
     const dialog = await screen.findByRole('dialog', { name: /assign invigilator/i });
     await userEvent.selectOptions(within(dialog).getByLabelText(/room/i), 'room-1');
-    await userEvent.selectOptions(within(dialog).getByLabelText(/faculty/i), 'fac-1');
+    await userEvent.selectOptions(within(dialog).getByLabelText(/^faculty$/i), 'fac-1');
     await userEvent.click(within(dialog).getByRole('button', { name: /^assign$/i }));
     const invigilatorRow = (await screen.findByText(/dr\. smith/i)).closest('li')!;
 
@@ -193,7 +244,7 @@ describe('Invigilator assignment', () => {
     await userEvent.click(screen.getByRole('button', { name: /assign invigilator/i }));
     const dialog = await screen.findByRole('dialog', { name: /assign invigilator/i });
     await userEvent.selectOptions(within(dialog).getByLabelText(/room/i), 'room-1');
-    await userEvent.selectOptions(within(dialog).getByLabelText(/faculty/i), 'fac-1');
+    await userEvent.selectOptions(within(dialog).getByLabelText(/^faculty$/i), 'fac-1');
     await userEvent.click(within(dialog).getByRole('button', { name: /^assign$/i }));
 
     expect(await screen.findByText(/already invigilating an overlapping session/i)).toBeInTheDocument();

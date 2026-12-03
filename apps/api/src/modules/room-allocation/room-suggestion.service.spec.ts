@@ -40,6 +40,13 @@ describe('RoomSuggestionService — building/floor rule, retired Sequential, emp
     prisma = {
       roomHold: { findMany: jest.fn().mockResolvedValue([]) },
       examSessionQuiz: { findMany: jest.fn().mockResolvedValue([]) },
+      examSessionRoom: { findMany: jest.fn().mockResolvedValue([]) },
+      // Quizzes waiting for approval (none) and the faculty of this quiz.
+      quiz: { findMany: jest.fn().mockImplementation(({ where }: any) => Promise.resolve(where.status ? [] : [{ createdByFacultyId: 'fac-me' }])) },
+      faculty: { findMany: jest.fn().mockResolvedValue([{ id: 'fac-c', name: 'Dr C' }]) },
+      room: { findMany: jest.fn().mockResolvedValue([]) },
+      roomShareRequest: { findMany: jest.fn().mockResolvedValue([]) },
+      roomAvailability: { findMany: jest.fn().mockResolvedValue([]) },
       roomSeat: {
         groupBy: jest.fn().mockImplementation(({ where }: any) => {
           const ids: string[] = where.roomId.in;
@@ -104,8 +111,8 @@ describe('RoomSuggestionService — building/floor rule, retired Sequential, emp
 
   it('does not suggest seats other quizzes already hold (and ignores this quiz\'s own holds)', async () => {
     prisma.roomHold.findMany.mockResolvedValue([
-      { roomId: 'r1', quizId: 'qc', seatsHeld: 20, quiz: { title: 'Quiz C' } },
-      { roomId: 'r2', quizId: 'qc', seatsHeld: 25, quiz: { title: 'Quiz C' } },
+      { roomId: 'r1', quizId: 'qc', seatsHeld: 20, quiz: { title: 'Quiz C', createdByFacultyId: 'fac-c' } },
+      { roomId: 'r2', quizId: 'qc', seatsHeld: 25, quiz: { title: 'Quiz C', createdByFacultyId: 'fac-c' } },
     ]); // r2 fully held by others
     const result = await service.suggestForQuiz('q1', faculty);
 
@@ -117,13 +124,90 @@ describe('RoomSuggestionService — building/floor rule, retired Sequential, emp
   });
 
   it('says which other quiz a suggested room is shared with, in every list it appears in', async () => {
-    prisma.roomHold.findMany.mockResolvedValue([{ roomId: 'r1', quizId: 'qc', seatsHeld: 20, quiz: { title: 'Quiz C' } }]);
+    prisma.roomHold.findMany.mockResolvedValue([{ roomId: 'r1', quizId: 'qc', seatsHeld: 20, quiz: { title: 'Quiz C', createdByFacultyId: 'fac-c' } }]);
     const result = await service.suggestForQuiz('q1', faculty);
 
-    const shared = [{ quizId: 'qc', quizTitle: 'Quiz C', seats: 20 }];
+    // Before submitting, a room another faculty uses is still offered — submitting will ask Dr C to agree.
+    const shared = [{ quizId: 'qc', quizTitle: 'Quiz C', seats: 20, ownerName: 'Dr C', stage: 'APPROVED', needsAgreement: true, agreement: null }];
     expect(result.allRooms.find((r) => r.roomId === 'r1')?.sharedWith).toEqual(shared);
     const suggested = result.strategies.flatMap((s) => s.rooms).find((r) => r.roomId === 'r1');
     expect(suggested?.sharedWith).toEqual(shared);
     expect(result.allRooms.find((r) => r.roomId === 'r3')?.sharedWith).toBeUndefined();
+  });
+
+  it('also counts a quiz still waiting for approval that asked for the same room, and never offers a room two exams already share', async () => {
+    prisma.quiz.findMany.mockImplementation(({ where }: any) =>
+      Promise.resolve(
+        where.status
+          ? [{ id: 'qp', title: 'Pending quiz', createdByFacultyId: 'fac-c', studentCount: 10, preferredDate: quiz.preferredDate, preferredTime: quiz.preferredTime, durationMinutes: 60, requestedRoomIds: ['r1'] }]
+          : [{ createdByFacultyId: 'fac-me' }],
+      ),
+    );
+    prisma.room.findMany.mockResolvedValue([{ id: 'r1', capacity: 25 }]);
+    prisma.roomHold.findMany.mockResolvedValue([
+      { roomId: 'r3', quizId: 'qa', seatsHeld: 5, quiz: { title: 'A', createdByFacultyId: 'fac-c' } },
+      { roomId: 'r3', quizId: 'qb', seatsHeld: 5, quiz: { title: 'B', createdByFacultyId: 'fac-c' } },
+    ]);
+
+    const result = await service.suggestForQuiz('q1', faculty);
+
+    const r1 = result.allRooms.find((r) => r.roomId === 'r1');
+    expect(r1?.capacity).toBe(15); // 25 - the pending quiz's 10
+    expect(r1?.sharedWith).toEqual([expect.objectContaining({ quizTitle: 'Pending quiz', stage: 'REQUESTED', needsAgreement: true })]);
+    expect(result.allRooms.find((r) => r.roomId === 'r3')).toBeUndefined(); // already shared by two exams
+  });
+
+  describe('saved rooms — say what happened to each room already in the request', () => {
+    const roomRows = (overrides: Record<string, Partial<{ status: string }>> = {}) =>
+      rooms.map((r) => ({ ...r, status: 'ACTIVE', capacity: 25, ...(overrides[r.id] ?? {}) }));
+
+    it('is empty when nothing is saved yet', async () => {
+      expect((await service.suggestForQuiz('q1', faculty)).savedRooms).toEqual([]);
+    });
+
+    it('names a room still free (OK), one partly used by another exam (SHARED), and one fully used (FULL)', async () => {
+      quizzesService.findById.mockResolvedValue({ ...quiz, requestedRoomIds: ['r3', 'r1', 'r2'] });
+      prisma.room.findMany.mockResolvedValue(roomRows());
+      prisma.roomHold.findMany.mockResolvedValue([
+        { roomId: 'r1', quizId: 'qc', seatsHeld: 20, quiz: { title: 'Quiz C', createdByFacultyId: 'fac-c' } },
+        { roomId: 'r2', quizId: 'qc', seatsHeld: 25, quiz: { title: 'Quiz C', createdByFacultyId: 'fac-c' } },
+      ]);
+
+      const { savedRooms } = await service.suggestForQuiz('q1', faculty);
+
+      expect(savedRooms.map((r) => [r.roomId, r.state, r.fullSeats, r.freeSeats])).toEqual([
+        ['r3', 'OK', 25, 25],
+        ['r1', 'SHARED', 25, 5],
+        ['r2', 'FULL', 25, 0],
+      ]);
+      expect(savedRooms[1].heldBy).toEqual([{ quizTitle: 'Quiz C', seats: 20 }]);
+    });
+
+    it('gives the block reason for a blocked room and flags a room taken out of use', async () => {
+      quizzesService.findById.mockResolvedValue({ ...quiz, requestedRoomIds: ['r1', 'r4'] });
+      prisma.room.findMany.mockResolvedValue(roomRows({ r4: { status: 'MAINTENANCE' } }));
+      prisma.roomAvailability.findMany.mockResolvedValue([{ roomId: 'r1', reason: 'Projector repair' }]);
+      roomsService.findAvailable.mockResolvedValue(rooms.filter((r) => r.id !== 'r1' && r.id !== 'r4'));
+
+      const { savedRooms } = await service.suggestForQuiz('q1', faculty);
+
+      expect(savedRooms).toEqual([
+        expect.objectContaining({ roomId: 'r1', state: 'BLOCKED', reason: 'Projector repair', freeSeats: 0 }),
+        expect.objectContaining({ roomId: 'r4', state: 'INACTIVE', freeSeats: 0 }),
+      ]);
+    });
+
+    it('explains a room that two exams already share', async () => {
+      quizzesService.findById.mockResolvedValue({ ...quiz, requestedRoomIds: ['r3'] });
+      prisma.room.findMany.mockResolvedValue(roomRows());
+      prisma.roomHold.findMany.mockResolvedValue([
+        { roomId: 'r3', quizId: 'qa', seatsHeld: 5, quiz: { title: 'A', createdByFacultyId: 'fac-c' } },
+        { roomId: 'r3', quizId: 'qb', seatsHeld: 5, quiz: { title: 'B', createdByFacultyId: 'fac-c' } },
+      ]);
+
+      const [r3] = (await service.suggestForQuiz('q1', faculty)).savedRooms;
+      expect(r3).toMatchObject({ state: 'NOT_SHARABLE', freeSeats: 0 });
+      expect(r3.reason).toMatch(/at most 2/);
+    });
   });
 });

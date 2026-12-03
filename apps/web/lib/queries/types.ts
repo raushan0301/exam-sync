@@ -55,6 +55,8 @@ export interface Quiz {
    * `null`/absent means not yet scheduled (or its attachment was detached).
    */
   examSession?: { id: string; status: ExamSessionStatus } | null;
+  /** List rows only: rooms this SUBMITTED quiz asked to share where the other faculty hasn't answered yet. */
+  waitingForShare?: { ownerName: string; room: string }[];
 }
 
 /** A room actually booked for the exam session a quiz was attached to (exam_session_rooms) — the FINAL allocation, distinct from `Quiz.requestedRoomIds`'s preliminary recommendation. */
@@ -81,6 +83,8 @@ export interface QuizRoomHold {
 export interface QuizDetail extends Quiz {
   /** Active holds only — empty once the rooms are allocated, released, or the window has passed. */
   roomHolds?: QuizRoomHold[];
+  /** Requests to share a room with another faculty's quiz — asked by this quiz (OUTGOING) or of it (INCOMING). */
+  roomShares?: RoomShare[];
   examSession: { id: string; status: ExamSessionStatus; rooms: QuizAllocatedRoom[] } | null;
 }
 
@@ -378,6 +382,35 @@ export interface SharedHold {
   quizId: string;
   quizTitle: string;
   seats: number;
+  /** The other quiz's faculty member. */
+  ownerName?: string;
+  /** REQUESTED: still waiting for approval; APPROVED: seats held; ALLOCATED: rooms given to its exam session. */
+  stage?: 'REQUESTED' | 'APPROVED' | 'ALLOCATED';
+  /** That faculty still has to agree before this quiz can share the room (asked when the quiz is submitted). */
+  needsAgreement?: boolean;
+  agreement?: RoomShareStatus | null;
+}
+
+export type RoomShareStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'CANCELLED';
+
+/** `GET /room-shares` row (and `QuizDetail.roomShares`): a request to share a room with another faculty's exam. */
+export interface RoomShare {
+  id: string;
+  status: RoomShareStatus;
+  /** INCOMING: another faculty asks to join a room your quiz uses. OUTGOING: your quiz asked to join theirs. */
+  direction: 'INCOMING' | 'OUTGOING';
+  room: { id: string; building: string; roomNumber: string; capacity: number };
+  requesterQuiz: { id: string; title: string };
+  requesterName: string;
+  ownerQuiz: { id: string; title: string };
+  ownerName: string;
+  seatsRequested: number;
+  shareDate: string;
+  startTime: string;
+  endTime: string;
+  declineReason: string | null;
+  decidedAt: string | null;
+  createdAt: string;
 }
 
 /** GET /exam-sessions/{id}/rooms/suggest — RoomSuggestionService's per-strategy room preview. */
@@ -440,6 +473,24 @@ export interface RoomSuggestionResponse {
   strategies: RoomSuggestionResult[];
   /** Every available room for this date/time, not just the ones a strategy picked — for a manual "pick any room" dropdown. */
   allRooms: AvailableRoomOption[];
+  /** What happened to each room saved in the current request (still free, partly used by other exams, full, blocked…). */
+  savedRooms?: SavedRoomStatus[];
+}
+
+export type SavedRoomState = 'OK' | 'SHARED' | 'FULL' | 'BLOCKED' | 'INACTIVE' | 'NOT_SHARABLE';
+
+export interface SavedRoomStatus {
+  roomId: string;
+  building: string;
+  floor: number;
+  roomNumber: string;
+  state: SavedRoomState;
+  /** Usable seats with nobody else in the room. */
+  fullSeats: number;
+  /** Seats still free for this request. */
+  freeSeats: number;
+  heldBy: { quizTitle: string; seats: number }[];
+  reason?: string;
 }
 
 /** GET /exam-sessions/{id}/rooms/preview — live availability for the admin review screen. */
@@ -453,6 +504,10 @@ export interface RoomAvailabilityRow {
   reason?: string;
   /** Other approved quizzes already holding seats in this room at this time. */
   sharedWith?: SharedHold[];
+  /** Usable seats with nobody else in the room. */
+  fullSeats?: number;
+  /** Seats still free for this request (other exams may have taken some since it was requested). */
+  freeSeats?: number;
   alternatives?: { roomId: string; building: string; floor: number; roomNumber: string; capacity: number }[];
 }
 
@@ -675,6 +730,8 @@ export interface SeatingPlan {
   generatedAt: string;
   finalizedAt: string | null;
   assignments: SeatingAssignment[];
+  /** In a room shared with another exam: the seats that exam already uses (shown greyed out with its name). */
+  takenByOthers?: { seatId: string; quizTitle: string; examSessionId: string }[];
 }
 
 // -- Invigilation + Attendance (Milestone 9) -----------------------------
@@ -706,6 +763,8 @@ export interface Invigilator {
 export interface InvigilatorDuty extends Invigilator {
   examSession: { name: string; sessionDate: string; startTime: string; endTime: string; status: ExamSessionStatus };
   room: { building: string; roomNumber: string };
+  /** Quizzes sat in this room for this session, with student counts — a shared room's two exams share one card. */
+  quizzes?: { quizId: string; title: string; students: number }[];
 }
 
 export type AttendanceStatus = 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED' | 'MEDICAL' | 'OTHER';

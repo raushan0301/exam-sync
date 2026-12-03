@@ -179,7 +179,10 @@ export function describeNotification(eventType: string, payload: Record<string, 
       return p.cause === 'SESSION_CANCELLED'
         ? {
             title: 'Invigilator duty cancelled',
-            body: `${quoted(str(p.session_name))} was cancelled, so your invigilator duty${room ? ` in room ${room}` : ''} is cancelled.${reason ? ` Reason: ${reason}` : ''}`,
+            body:
+              Array.isArray(p.remaining_sessions) && p.remaining_sessions.length > 0
+                ? `${quoted(str(p.session_name))} was cancelled. Room ${room} now has only ${(p.remaining_sessions as unknown[]).map((n) => quoted(String(n))).join(', ')} — you still invigilate it.${reason ? ` Reason: ${reason}` : ''}`
+                : `${quoted(str(p.session_name))} was cancelled, so your invigilator duty${room ? ` in room ${room}` : ''} is cancelled.${reason ? ` Reason: ${reason}` : ''}`,
           }
         : {
             title: 'Invigilator duty removed',
@@ -194,6 +197,35 @@ export function describeNotification(eventType: string, payload: Record<string, 
       return {
         title: str(p.title) || 'Incident update',
         body: tidy || (status ? `An incident is now ${humanizeEnum(status).toLowerCase()}.` : 'An incident was updated.'),
+      };
+    }
+    case 'ROOM_SHARE_REQUESTED': {
+      const room = str(p.room_label);
+      return {
+        title: 'Request to share a room',
+        body: `${str(p.requester_name) || 'Another faculty member'} asks to share ${room ? `room ${room}` : 'a room'} with ${quoted(str(p.owner_quiz_title))}: ${quoted(str(p.requester_quiz_title))} needs ${str(p.seats)} seats on ${str(p.share_date)}, ${str(p.start_time)}–${str(p.end_time)}. Accept or decline under Room Share Requests.`,
+      };
+    }
+    case 'ROOM_SHARE_ACCEPTED': {
+      const room = str(p.room_label);
+      return {
+        title: 'Room share agreed',
+        body: `${str(p.owner_name) || 'The other faculty member'} agreed to share ${room ? `room ${room}` : 'the room'} with ${quoted(str(p.requester_quiz_title))}. It now goes to the admin for approval as usual.`,
+      };
+    }
+    case 'ROOM_SHARE_DECLINED': {
+      const room = str(p.room_label);
+      const reason = str(p.reason);
+      return {
+        title: 'Room share declined',
+        body: `${str(p.owner_name) || 'The other faculty member'} declined to share ${room ? `room ${room}` : 'the room'} with ${quoted(str(p.requester_quiz_title))}.${reason ? ` Reason: ${reason}` : ''} Choose another room and submit the quiz again.`,
+      };
+    }
+    case 'ROOM_SHARE_CLOSED': {
+      const room = str(p.room_label);
+      return {
+        title: 'Room no longer shared',
+        body: `${quoted(str(p.requester_quiz_title))} no longer needs ${room ? `room ${room}` : 'the room'} at the time of ${quoted(str(p.owner_quiz_title))}, so your agreement to share it has ended. Nothing for you to do.`,
       };
     }
     case 'REPORT_READY': {

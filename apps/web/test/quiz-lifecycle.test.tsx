@@ -130,11 +130,38 @@ describe('Create quiz', () => {
     await user.clear(semesterInput);
     await user.type(semesterInput, '1');
     await user.type(screen.getByLabelText(/Number of Students/i), '60');
+    await user.type(screen.getByLabelText(/Exam Type/i), 'QUIZ');
     await user.type(screen.getByLabelText(/Preferred Date/i), '2026-05-01');
     await setTimeField('Preferred Time', '10', '00', 'AM');
     await user.click(screen.getByRole('button', { name: 'Create Quiz' }));
 
     await waitFor(() => expect(push).toHaveBeenCalled());
+  });
+
+  it('requires Exam Type, since a quiz cannot be submitted without it', async () => {
+    push.mockClear();
+    await loginAs('faculty@exam-sync.test');
+    seedSubjectAndBatch();
+    setMockQuizzes([]);
+    const user = userEvent.setup();
+
+    renderWithProviders(<NewQuizPage />);
+
+    await user.type(screen.getByLabelText(/Title/i), 'New Quiz');
+    await user.selectOptions(screen.getByLabelText(/Subject/i), SUBJECT_ID);
+    await user.click(screen.getByLabelText('A/A1 (2026)'));
+    await user.type(screen.getByLabelText(/Academic Year/i), '2025-2026');
+    const semesterInput = screen.getByLabelText(/Semester/i);
+    await user.clear(semesterInput);
+    await user.type(semesterInput, '1');
+    await user.type(screen.getByLabelText(/Number of Students/i), '60');
+    await user.type(screen.getByLabelText(/Exam Type/i), '   ');
+    await user.type(screen.getByLabelText(/Preferred Date/i), '2026-05-01');
+    await setTimeField('Preferred Time', '10', '00', 'AM');
+    await user.click(screen.getByRole('button', { name: 'Create Quiz' }));
+
+    expect(await screen.findByText('Exam type is required.')).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('auto-fills Number of Students from real enrollment once subject/batch/year/semester are picked, and stops once the faculty edits it themselves', async () => {

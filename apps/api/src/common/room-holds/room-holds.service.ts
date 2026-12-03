@@ -1,11 +1,14 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import {
+  ExamSessionStatus,
   NotificationEventType,
   NotificationRecipientType,
   Prisma,
+  QuizStatus,
   RoomHold,
   RoomHoldKind,
   RoomHoldStatus,
+  RoomShareStatus,
   RoomStatus,
 } from '@exam-sync/db';
 import { keepAlternateColumns } from '@exam-sync/domain-logic';
@@ -39,7 +42,29 @@ export interface SharedHold {
   quizId: string;
   quizTitle: string;
   seats: number;
+  /** The other quiz's faculty member. */
+  ownerName?: string;
+  /** How far the other quiz has got: only requested (waiting for approval), approved (seats held), or allocated to a session. */
+  stage?: OccupantStage;
+  /** True when that quiz's faculty still has to agree before this quiz can share the room. */
+  needsAgreement?: boolean;
+  /** The latest share request between the two quizzes for this room, if any. */
+  agreement?: RoomShareStatus | null;
 }
+
+export type OccupantStage = 'REQUESTED' | 'APPROVED' | 'ALLOCATED';
+
+/** Another exam using a room at an overlapping time: one quiz (requested/approved) or one exam session (allocated). */
+export interface RoomOccupant {
+  key: string;
+  stage: OccupantStage;
+  examSessionId?: string;
+  seats: number;
+  quizzes: { quizId: string; title: string; facultyId: string; facultyName: string; seats: number }[];
+}
+
+/** At most this many different exams may use one room at the same time. */
+export const MAX_EXAMS_PER_ROOM = 2;
 
 export interface RoomIssue {
   roomId: string;
@@ -104,32 +129,262 @@ export class RoomHoldsService {
     return { status: RoomHoldStatus.ACTIVE, OR: [{ holdDate: { gt: today } }, { holdDate: today, endTime: { gt: timeNow } }] };
   }
 
-  /** Seats already held in each room for an overlapping window, by quizzes other than `excludeQuizIds`. */
+  /**
+   * Seats other exams use in each room for an overlapping window: approved quizzes' held seats plus seats already
+   * allocated to other exam sessions. `excludeQuizIds` are the caller's own quizzes (their holds, and any session they are
+   * attached to, are not "others").
+   */
   async heldSeatsByRoom(
     client: Client,
     roomIds: string[],
     window: HoldWindow,
     excludeQuizIds: string[] = [],
+    excludeSessionId?: string,
   ): Promise<Map<string, number>> {
     const held = new Map<string, number>(roomIds.map((id) => [id, 0]));
-    if (roomIds.length === 0) return held;
-    const rows = await client.roomHold.findMany({
+    const occupants = await this.occupantsByRoom(client, roomIds, window, excludeQuizIds, { excludeSessionId });
+    for (const [roomId, list] of occupants) held.set(roomId, list.reduce((sum, o) => sum + o.seats, 0));
+    return held;
+  }
+
+  /**
+   * Every other exam using each room at an overlapping time. Approved quizzes come from their seat holds, allocated ones
+   * from `exam_session_rooms` (sessions not cancelled), and — when `includeRequested` — quizzes still waiting for approval
+   * that asked for the room (their seats are an estimate: the student count split over the requested rooms by size).
+   */
+  async occupantsByRoom(
+    client: Client,
+    roomIds: string[],
+    window: HoldWindow,
+    ownQuizIds: string[] = [],
+    options: { excludeSessionId?: string; includeRequested?: boolean } = {},
+  ): Promise<Map<string, RoomOccupant[]>> {
+    const result = new Map<string, RoomOccupant[]>();
+    if (roomIds.length === 0) return result;
+    const own = new Set(ownQuizIds);
+    const push = (roomId: string, occupant: RoomOccupant) => {
+      const list = result.get(roomId) ?? [];
+      list.push(occupant);
+      result.set(roomId, list);
+    };
+    const facultyNames = new Map<string, string>();
+    const nameOf = async (facultyIds: string[]) => {
+      const missing = facultyIds.filter((id) => !facultyNames.has(id));
+      if (missing.length > 0) {
+        const rows = await client.faculty.findMany({ where: { id: { in: missing } }, select: { id: true, name: true } });
+        for (const row of rows) facultyNames.set(row.id, row.name);
+      }
+    };
+
+    // Approved quizzes: their ACTIVE seat holds.
+    const holds = await client.roomHold.findMany({
       where: {
         AND: [
           this.stillRunning(),
-          {
-            roomId: { in: roomIds },
-            holdDate: window.date,
-            startTime: { lt: window.end },
-            endTime: { gt: window.start },
-            quizId: { notIn: excludeQuizIds },
-          },
+          { roomId: { in: roomIds }, holdDate: window.date, startTime: { lt: window.end }, endTime: { gt: window.start }, quizId: { notIn: [...own] } },
         ],
       },
-      select: { roomId: true, seatsHeld: true },
+      select: { roomId: true, quizId: true, seatsHeld: true, quiz: { select: { title: true, createdByFacultyId: true } } },
+      orderBy: { createdAt: 'asc' },
     });
-    for (const row of rows) held.set(row.roomId, (held.get(row.roomId) ?? 0) + row.seatsHeld);
-    return held;
+    await nameOf(holds.map((h) => h.quiz.createdByFacultyId));
+    const holdOccupants = new Map<string, RoomOccupant>();
+    for (const hold of holds) {
+      const key = `${hold.roomId}|quiz:${hold.quizId}`;
+      const existing = holdOccupants.get(key);
+      if (existing) {
+        existing.seats += hold.seatsHeld;
+        existing.quizzes[0].seats += hold.seatsHeld;
+        continue;
+      }
+      const occupant: RoomOccupant = {
+        key: `quiz:${hold.quizId}`,
+        stage: 'APPROVED',
+        seats: hold.seatsHeld,
+        quizzes: [{ quizId: hold.quizId, title: hold.quiz.title, facultyId: hold.quiz.createdByFacultyId, facultyName: facultyNames.get(hold.quiz.createdByFacultyId) ?? '', seats: hold.seatsHeld }],
+      };
+      holdOccupants.set(key, occupant);
+      push(hold.roomId, occupant);
+    }
+
+    // Allocated exam sessions.
+    const allocations = await client.examSessionRoom.findMany({
+      where: {
+        roomId: { in: roomIds },
+        sessionDate: window.date,
+        startTime: { lt: window.end },
+        endTime: { gt: window.start },
+        examSession: { status: { not: ExamSessionStatus.CANCELLED } },
+        ...(options.excludeSessionId ? { examSessionId: { not: options.excludeSessionId } } : {}),
+      },
+      select: {
+        roomId: true,
+        examSessionId: true,
+        allocatedCapacity: true,
+        quizBreakdown: { select: { quizId: true, studentCount: true, quiz: { select: { title: true, createdByFacultyId: true } } } },
+        examSession: { select: { quizzes: { where: { isActiveAttachment: true }, select: { quizId: true } } } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    await nameOf(allocations.flatMap((a) => a.quizBreakdown.map((q) => q.quiz.createdByFacultyId)));
+    for (const allocation of allocations) {
+      const sessionQuizIds = [...allocation.examSession.quizzes.map((q) => q.quizId), ...allocation.quizBreakdown.map((q) => q.quizId)];
+      if (sessionQuizIds.some((id) => own.has(id))) continue; // the caller's own session
+      push(allocation.roomId, {
+        key: `session:${allocation.examSessionId}`,
+        stage: 'ALLOCATED',
+        examSessionId: allocation.examSessionId,
+        seats: allocation.allocatedCapacity,
+        quizzes: allocation.quizBreakdown.map((q) => ({
+          quizId: q.quizId,
+          title: q.quiz.title,
+          facultyId: q.quiz.createdByFacultyId,
+          facultyName: facultyNames.get(q.quiz.createdByFacultyId) ?? '',
+          seats: q.studentCount,
+        })),
+      });
+    }
+
+    if (options.includeRequested) {
+      const requested = await client.quiz.findMany({
+        where: { status: QuizStatus.SUBMITTED, preferredDate: window.date, requestedRoomIds: { hasSome: roomIds }, id: { notIn: [...own] } },
+        select: { id: true, title: true, createdByFacultyId: true, studentCount: true, preferredDate: true, preferredTime: true, durationMinutes: true, requestedRoomIds: true },
+        orderBy: { updatedAt: 'asc' },
+      });
+      const overlapping = requested.filter((q) => {
+        const w = quizWindow(q);
+        return !!w && w.start.getTime() < window.end.getTime() && w.end.getTime() > window.start.getTime();
+      });
+      if (overlapping.length > 0) {
+        await nameOf(overlapping.map((q) => q.createdByFacultyId));
+        const sizes = new Map(
+          (await client.room.findMany({ where: { id: { in: [...new Set(overlapping.flatMap((q) => q.requestedRoomIds))] } }, select: { id: true, capacity: true } })).map((r) => [r.id, r.capacity]),
+        );
+        for (const quiz of overlapping) {
+          const shares = apportion(quiz.studentCount ?? 0, quiz.requestedRoomIds.map((id) => sizes.get(id) ?? 0));
+          quiz.requestedRoomIds.forEach((roomId, i) => {
+            if (!roomIds.includes(roomId)) return;
+            if ((result.get(roomId) ?? []).some((o) => o.quizzes.some((q) => q.quizId === quiz.id))) return;
+            push(roomId, {
+              key: `quiz:${quiz.id}`,
+              stage: 'REQUESTED',
+              seats: shares[i],
+              quizzes: [{ quizId: quiz.id, title: quiz.title, facultyId: quiz.createdByFacultyId, facultyName: facultyNames.get(quiz.createdByFacultyId) ?? '', seats: shares[i] }],
+            });
+          });
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Who else uses each room at an overlapping time (one entry per quiz), so the screens can say the room is shared —
+   * and, from the point of view of `ownQuizIds`, whether that quiz's faculty still has to agree.
+   */
+  async sharedHoldsByRoom(
+    client: Client,
+    roomIds: string[],
+    window: HoldWindow,
+    excludeQuizIds: string[] = [],
+    options: { includeRequested?: boolean; excludeSessionId?: string } = { includeRequested: true },
+  ): Promise<Map<string, SharedHold[]>> {
+    const shared = new Map<string, SharedHold[]>();
+    const occupants = await this.occupantsByRoom(client, roomIds, window, excludeQuizIds, options);
+    if (occupants.size === 0) return shared;
+    const ownFaculty = await this.facultyIdsOf(client, excludeQuizIds);
+    const agreements = await this.latestShares(client, [...occupants.keys()], excludeQuizIds);
+    for (const [roomId, list] of occupants) {
+      const accepted = list.some((o) => this.agreed(o, roomId, ownFaculty, agreements));
+      shared.set(
+        roomId,
+        list.flatMap((o) =>
+          o.quizzes.map((q) => {
+            const agreement = agreements.get(`${roomId}|${q.quizId}`) ?? null;
+            return {
+              quizId: q.quizId,
+              quizTitle: q.title,
+              seats: q.seats,
+              ownerName: q.facultyName,
+              stage: o.stage,
+              needsAgreement: excludeQuizIds.length > 0 && !ownFaculty.has(q.facultyId) && !accepted,
+              agreement,
+            };
+          }),
+        ),
+      );
+    }
+    return shared;
+  }
+
+  /** Faculty who created the given quizzes. */
+  async facultyIdsOf(client: Client, quizIds: string[]): Promise<Set<string>> {
+    if (quizIds.length === 0) return new Set();
+    const rows = await client.quiz.findMany({ where: { id: { in: quizIds } }, select: { createdByFacultyId: true } });
+    return new Set(rows.map((r) => r.createdByFacultyId));
+  }
+
+  /** Latest share request status between `ownQuizIds` and any other quiz, per `roomId|otherQuizId` (either direction). */
+  private async latestShares(client: Client, roomIds: string[], ownQuizIds: string[]): Promise<Map<string, RoomShareStatus>> {
+    const map = new Map<string, RoomShareStatus>();
+    if (ownQuizIds.length === 0 || roomIds.length === 0) return map;
+    const rows = await client.roomShareRequest.findMany({
+      where: { roomId: { in: roomIds }, OR: [{ requesterQuizId: { in: ownQuizIds } }, { ownerQuizId: { in: ownQuizIds } }] },
+      select: { roomId: true, requesterQuizId: true, ownerQuizId: true, status: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const own = new Set(ownQuizIds);
+    for (const row of rows) {
+      const other = own.has(row.requesterQuizId) ? row.ownerQuizId : row.requesterQuizId;
+      const key = `${row.roomId}|${other}`;
+      // An ACCEPTED agreement stays the answer unless a later request replaced it.
+      map.set(key, row.status);
+    }
+    return map;
+  }
+
+  /** True when sharing with `occupant` needs no (more) agreement: same faculty, or an accepted share either way. */
+  private agreed(occupant: RoomOccupant, roomId: string, ownFaculty: Set<string>, agreements: Map<string, RoomShareStatus>): boolean {
+    return occupant.quizzes.every((q) => ownFaculty.has(q.facultyId)) || occupant.quizzes.some((q) => agreements.get(`${roomId}|${q.quizId}`) === RoomShareStatus.ACCEPTED);
+  }
+
+  /**
+   * Rooms that `ownQuizIds` may not join at this time: another exam (approved or allocated) is there without its
+   * faculty's agreement, or two other exams already share it. Requested-only quizzes never block.
+   */
+  async shareIssues(client: Client, roomIds: string[], window: HoldWindow, ownQuizIds: string[], excludeSessionId?: string): Promise<RoomIssue[]> {
+    if (roomIds.length === 0) return [];
+    const occupants = await this.occupantsByRoom(client, roomIds, window, ownQuizIds, { excludeSessionId });
+    if (occupants.size === 0) return [];
+    const ownFaculty = await this.facultyIdsOf(client, ownQuizIds);
+    const agreements = await this.latestShares(client, [...occupants.keys()], ownQuizIds);
+    const rooms = await client.room.findMany({ where: { id: { in: [...occupants.keys()] } }, select: { id: true, building: true, roomNumber: true } });
+    const label = (id: string) => {
+      const r = rooms.find((room) => room.id === id);
+      return r ? `${r.building} · Room ${r.roomNumber}` : id;
+    };
+    const issues: RoomIssue[] = [];
+    for (const [roomId, list] of occupants) {
+      if (list.length >= MAX_EXAMS_PER_ROOM) {
+        issues.push({ roomId, message: `Room "${label(roomId)}" is already shared by ${list.length} exams at this time.` });
+        continue;
+      }
+      for (const occupant of list) {
+        if (this.agreed(occupant, roomId, ownFaculty, agreements)) continue;
+        const first = occupant.quizzes[0];
+        issues.push({
+          roomId,
+          message: `Room "${label(roomId)}" is used by "${first?.title ?? 'another exam'}"${first?.facultyName ? ` (${first.facultyName})` : ''} at this time — ${first?.facultyName || 'its faculty'} has to agree to share it.`,
+        });
+      }
+    }
+    return issues;
+  }
+
+  /** Quiz ids actively attached to a session. */
+  async sessionQuizIds(client: Client, examSessionId: string): Promise<string[]> {
+    const rows = await client.examSessionQuiz.findMany({ where: { examSessionId, isActiveAttachment: true }, select: { quizId: true } });
+    return rows.map((r) => r.quizId);
   }
 
   /** Running holds on one day for the timeline: per room and time window, the seats held and by which quizzes. */
@@ -155,43 +410,11 @@ export class RoomHoldsService {
     return [...merged.values()];
   }
 
-  /** Who else holds seats in each room for an overlapping window (one entry per quiz), so the screens can say the room is shared. */
-  async sharedHoldsByRoom(
-    client: Client,
-    roomIds: string[],
-    window: HoldWindow,
-    excludeQuizIds: string[] = [],
-  ): Promise<Map<string, SharedHold[]>> {
-    const shared = new Map<string, SharedHold[]>();
-    if (roomIds.length === 0) return shared;
-    const rows = await client.roomHold.findMany({
-      where: {
-        AND: [
-          this.stillRunning(),
-          {
-            roomId: { in: roomIds },
-            holdDate: window.date,
-            startTime: { lt: window.end },
-            endTime: { gt: window.start },
-            quizId: { notIn: excludeQuizIds },
-          },
-        ],
-      },
-      select: { roomId: true, quizId: true, seatsHeld: true, quiz: { select: { title: true } } },
-      orderBy: { createdAt: 'asc' },
-    });
-    for (const row of rows) {
-      const list = shared.get(row.roomId) ?? [];
-      const existing = list.find((h) => h.quizId === row.quizId);
-      if (existing) existing.seats += row.seatsHeld;
-      else list.push({ quizId: row.quizId, quizTitle: row.quiz.title, seats: row.seatsHeld });
-      shared.set(row.roomId, list);
-    }
-    return shared;
-  }
-
-  /** Problems that make a room unusable in the window (not active, blocked, or already allocated to another session). */
-  async roomIssues(client: Client, roomIds: string[], window: HoldWindow, excludeSessionId?: string): Promise<RoomIssue[]> {
+  /**
+   * Problems that make a room unusable in the window for `ownQuizIds` (or the quizzes of `excludeSessionId`): not active,
+   * blocked, or used by another exam without its faculty's agreement (or already shared by two exams).
+   */
+  async roomIssues(client: Client, roomIds: string[], window: HoldWindow, excludeSessionId?: string, ownQuizIds: string[] = []): Promise<RoomIssue[]> {
     if (roomIds.length === 0) return [];
     const issues: RoomIssue[] = [];
     const rooms = await client.room.findMany({
@@ -209,21 +432,8 @@ export class RoomHoldsService {
         unusable.add(room.id);
       }
     }
-    const allocated = await client.examSessionRoom.findMany({
-      where: {
-        roomId: { in: roomIds.filter((id) => !unusable.has(id)) },
-        sessionDate: window.date,
-        startTime: { lt: window.end },
-        endTime: { gt: window.start },
-        ...(excludeSessionId ? { examSessionId: { not: excludeSessionId } } : {}),
-      },
-      select: { roomId: true },
-    });
-    const byId = new Map(rooms.map((r) => [r.id, r]));
-    for (const row of allocated) {
-      const room = byId.get(row.roomId);
-      issues.push({ roomId: row.roomId, message: `Room "${room ? label(room) : row.roomId}" is already allocated to another exam session at this time.` });
-    }
+    const own = [...new Set([...ownQuizIds, ...(excludeSessionId ? await this.sessionQuizIds(client, excludeSessionId) : [])])];
+    issues.push(...(await this.shareIssues(client, roomIds.filter((id) => !unusable.has(id)), window, own, excludeSessionId)));
     return issues;
   }
 
@@ -244,7 +454,7 @@ export class RoomHoldsService {
 
     await tx.$queryRaw(Prisma.sql`SELECT id FROM rooms WHERE id = ANY(${allIds}::uuid[]) FOR UPDATE`);
 
-    const issues = await this.roomIssues(tx, allIds, window);
+    const issues = await this.roomIssues(tx, allIds, window, undefined, [quiz.id]);
     if (issues.length > 0) {
       throw new ConflictException({
         message: 'Some of the requested rooms cannot be held for this quiz — swap them before approving.',
@@ -354,11 +564,11 @@ export class RoomHoldsService {
   ): Promise<string[]> {
     if (params.roomIds.length === 0) return [];
     await tx.$queryRaw(Prisma.sql`SELECT id FROM rooms WHERE id = ANY(${params.roomIds}::uuid[]) FOR UPDATE`);
-    const issues = await this.roomIssues(tx, params.roomIds, params.window, params.sessionId);
+    const issues = await this.roomIssues(tx, params.roomIds, params.window, params.sessionId, params.sessionQuizIds);
     const bad = new Set(issues.map((i) => i.roomId));
     const lockable = params.roomIds.filter((id) => !bad.has(id));
     const usable = await this.usableSeatCounts(tx, lockable, params.emptyColumns);
-    const held = await this.heldSeatsByRoom(tx, lockable, params.window, params.sessionQuizIds);
+    const held = await this.heldSeatsByRoom(tx, lockable, params.window, params.sessionQuizIds, params.sessionId);
     const locked: string[] = [];
     for (const roomId of lockable) {
       const free = (usable.get(roomId) ?? 0) - (held.get(roomId) ?? 0);

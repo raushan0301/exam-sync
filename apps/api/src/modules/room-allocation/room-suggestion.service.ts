@@ -1,11 +1,11 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { ExamSessionStatus, QuizStatus, QuizStudentAssignmentStatus } from '@exam-sync/db';
+import { ExamSessionStatus, QuizStatus, QuizStudentAssignmentStatus, RoomStatus } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { ConflictEngineService } from '../conflict-engine';
 import { RoomsService } from '../rooms';
-import { RoomHoldsService, SharedHold } from '../../common/room-holds/room-holds.service';
+import { MAX_EXAMS_PER_ROOM, RoomHoldsService, SharedHold } from '../../common/room-holds/room-holds.service';
 import { fewestRoomsPlan, PoolRoom, RoomPlan, spreadEvenly, togetherPlan } from './room-suggestion-planner';
 import { QuizzesService, QuizOwnershipService } from '../quiz';
 
@@ -22,7 +22,7 @@ export interface SuggestedRoom {
   roomNumber: string;
   capacity: number;
   allocated: number;
-  /** Other approved quizzes already holding seats here at that time; `capacity` already leaves them out. */
+  /** Other exams using this room at that time (approved, allocated or waiting for approval); `capacity` already leaves their seats out. */
   sharedWith?: SharedHold[];
 }
 
@@ -64,6 +64,31 @@ export interface AvailableRoomOption {
   sharedWith?: SharedHold[];
 }
 
+/**
+ * Why a room saved in the request is (or is not) still usable for this time:
+ * OK — free as before; SHARED — still usable but other exams now use some seats;
+ * FULL — other exams use every seat; BLOCKED — an availability block (reason given);
+ * INACTIVE — the room was taken out of use; NOT_SHARABLE — another exam uses it and
+ * sharing is not possible (two exams already, or no agreement at this stage).
+ */
+export type SavedRoomState = 'OK' | 'SHARED' | 'FULL' | 'BLOCKED' | 'INACTIVE' | 'NOT_SHARABLE';
+
+export interface SavedRoomStatus {
+  roomId: string;
+  building: string;
+  floor: number;
+  roomNumber: string;
+  state: SavedRoomState;
+  /** Usable seats with nobody else in the room (every second column only, when empty columns are planned). */
+  fullSeats: number;
+  /** Seats still free for this request (0 unless OK/SHARED). */
+  freeSeats: number;
+  /** Other exams using seats in this room at an overlapping time. */
+  heldBy: { quizTitle: string; seats: number }[];
+  /** BLOCKED: the block's reason; NOT_SHARABLE: why. */
+  reason?: string;
+}
+
 export interface RoomSuggestionResponse {
   totalStudents: number;
   /** True when room sizes count only the usable seats (every second column left empty). */
@@ -74,6 +99,8 @@ export interface RoomSuggestionResponse {
   strategies: RoomSuggestionResult[];
   /** EVERY available room for this date/time (not just the ones a strategy happened to pick) — building/room-number order, for a manual "pick any room" dropdown. */
   allRooms: AvailableRoomOption[];
+  /** Status of each room saved in the current request, in saved order (empty when nothing is saved). */
+  savedRooms: SavedRoomStatus[];
 }
 
 /**
@@ -125,7 +152,7 @@ export class RoomSuggestionService {
     const attachedQuizIds = (
       await this.prisma.examSessionQuiz.findMany({ where: { examSessionId, isActiveAttachment: true }, select: { quizId: true } })
     ).map((a) => a.quizId);
-    return this.buildResponse(totalStudents, session.sessionDate, session.startTime, session.endTime, examSessionId, emptyColumns, attachedQuizIds);
+    return this.buildResponse(totalStudents, session.sessionDate, session.startTime, session.endTime, examSessionId, emptyColumns, attachedQuizIds, false, session.requestedRoomIds ?? []);
   }
 
   /**
@@ -155,7 +182,7 @@ export class RoomSuggestionService {
       throw new ConflictException('Set preferred_date and preferred_time on the quiz before requesting room suggestions.');
     }
 
-    return this.buildResponse(quiz.studentCount, quiz.preferredDate, quiz.preferredTime, addMinutes(quiz.preferredTime, quiz.durationMinutes ?? 120), NIL_EXAM_SESSION_ID, emptyColumns, [quiz.id]);
+    return this.buildResponse(quiz.studentCount, quiz.preferredDate, quiz.preferredTime, addMinutes(quiz.preferredTime, quiz.durationMinutes ?? 120), NIL_EXAM_SESSION_ID, emptyColumns, [quiz.id], true, quiz.requestedRoomIds ?? []);
   }
 
   /**
@@ -170,6 +197,8 @@ export class RoomSuggestionService {
     excludeExamSessionId: string,
     emptyColumns: boolean,
     ownQuizIds: string[],
+    /** Quiz stage: rooms other faculty use are offered (their agreement is asked on submit). */
+    allowAsking = false,
   ): Promise<PoolRoom[]> {
     const candidates = await this.roomsService.findAvailable({
       date: sessionDate.toISOString().slice(0, 10),
@@ -177,27 +206,23 @@ export class RoomSuggestionService {
       end_time: endTime.toISOString().slice(11, 16),
     });
 
-    // findAvailable only checks room.status + room_availability blocks (it does NOT check exam_session_rooms bookings).
-    // Re-check every candidate against real bookings via the same Conflict Engine `allocate` itself uses, so a room already
-    // allocated to another overlapping session is never "suggested".
-    const conflictResult = await this.conflictEngine.checkRoomAllocation({
-      examSessionId: excludeExamSessionId,
-      roomIds: candidates.map((r) => r.id),
-      sessionDate,
-      startTime,
-      endTime,
+    const window = { date: sessionDate, start: startTime, end: endTime };
+    const ids = candidates.map((r) => r.id);
+    // Other exams in these rooms at an overlapping time (approved, allocated, or still waiting for approval). A room may
+    // be shared by at most two exams. Before the quiz is submitted (`allowAsking`) a room another faculty uses is still
+    // offered — submitting asks that faculty to agree; at the session stage there is no asking, so it must be agreed already.
+    const occupants = await this.roomHolds.occupantsByRoom(this.prisma, ids, window, ownQuizIds, {
+      excludeSessionId: excludeExamSessionId,
+      includeRequested: allowAsking,
     });
-    const conflictingRoomIds = new Set(conflictResult.hard.map((d) => d.roomId).filter(Boolean));
-    const available = candidates.filter((r) => !conflictingRoomIds.has(r.id));
+    const blocked = allowAsking
+      ? new Set([...occupants].filter(([, list]) => list.length >= MAX_EXAMS_PER_ROOM).map(([id]) => id))
+      : new Set((await this.roomHolds.shareIssues(this.prisma, ids, window, ownQuizIds, excludeExamSessionId)).map((i) => i.roomId));
+    const available = candidates.filter((r) => !blocked.has(r.id));
 
     const seatCounts = await this.roomHolds.usableSeatCounts(this.prisma, available.map((r) => r.id), emptyColumns);
-    // Seats other quizzes already hold (for an overlapping time) are not free to suggest.
-    const heldByOthers = await this.roomHolds.heldSeatsByRoom(
-      this.prisma,
-      available.map((r) => r.id),
-      { date: sessionDate, start: startTime, end: endTime },
-      ownQuizIds,
-    );
+    // Seats other exams already use (for an overlapping time) are not free to suggest.
+    const heldByOthers = new Map([...occupants].map(([id, list]) => [id, list.reduce((sum, o) => sum + o.seats, 0)]));
     return available
       .map((r) => ({
         roomId: r.id,
@@ -218,8 +243,10 @@ export class RoomSuggestionService {
     emptyColumns: boolean,
     /** Quizzes whose held seats still count as free here: the quiz being planned, or the quizzes attached to this session. */
     ownQuizIds: string[],
+    allowAsking = false,
+    savedRoomIds: string[] = [],
   ): Promise<RoomSuggestionResponse> {
-    const pool = await this.availablePool(sessionDate, startTime, endTime, excludeExamSessionId, emptyColumns, ownQuizIds);
+    const pool = await this.availablePool(sessionDate, startTime, endTime, excludeExamSessionId, emptyColumns, ownQuizIds, allowAsking);
 
     const totalAvailableCapacity = pool.reduce((sum, r) => sum + r.capacity, 0);
     const shortfall = totalAvailableCapacity < totalStudents;
@@ -234,6 +261,7 @@ export class RoomSuggestionService {
       pool.map((r) => r.roomId),
       { date: sessionDate, start: startTime, end: endTime },
       ownQuizIds,
+      { includeRequested: allowAsking, excludeSessionId: excludeExamSessionId },
     );
     const withShared = <T extends { roomId: string }>(room: T): T =>
       shared.has(room.roomId) ? { ...room, sharedWith: shared.get(room.roomId) } : room;
@@ -250,7 +278,64 @@ export class RoomSuggestionService {
       availableRoomCount: pool.length,
       strategies,
       allRooms: allRooms.map(withShared),
+      savedRooms: await this.savedRoomStatus(savedRoomIds, pool, { date: sessionDate, start: startTime, end: endTime }, emptyColumns, ownQuizIds, excludeExamSessionId, allowAsking),
     };
+  }
+
+  /**
+   * Explains each room saved in the request: still free, partly used by other exams (and by whom), full, blocked or out
+   * of use — so a room that vanished from the free list, or shrank, is named with its reason instead of disappearing.
+   */
+  private async savedRoomStatus(
+    savedRoomIds: string[],
+    pool: PoolRoom[],
+    window: { date: Date; start: Date; end: Date },
+    emptyColumns: boolean,
+    ownQuizIds: string[],
+    excludeExamSessionId: string,
+    allowAsking: boolean,
+  ): Promise<SavedRoomStatus[]> {
+    const ids = [...new Set(savedRoomIds)];
+    if (ids.length === 0) return [];
+    const rooms = await this.prisma.room.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, building: true, floor: true, roomNumber: true, status: true },
+    });
+    const blocks = await this.prisma.roomAvailability.findMany({
+      where: { roomId: { in: ids }, date: window.date, startTime: { lt: window.end }, endTime: { gt: window.start } },
+      select: { roomId: true, reason: true },
+    });
+    const occupants = await this.roomHolds.occupantsByRoom(this.prisma, ids, window, ownQuizIds, {
+      excludeSessionId: excludeExamSessionId,
+      includeRequested: allowAsking,
+    });
+    const usable = await this.roomHolds.usableSeatCounts(this.prisma, ids, emptyColumns);
+    const inPool = new Map(pool.map((r) => [r.roomId, r.capacity]));
+
+    return ids
+      .map((id): SavedRoomStatus | null => {
+        const room = rooms.find((r) => r.id === id);
+        if (!room) return null;
+        const fullSeats = usable.get(id) ?? 0;
+        const heldBy = (occupants.get(id) ?? []).flatMap((o) => o.quizzes.map((q) => ({ quizTitle: q.title, seats: q.seats })));
+        const heldSeats = heldBy.reduce((sum, h) => sum + h.seats, 0);
+        const base = { roomId: id, building: room.building, floor: room.floor, roomNumber: room.roomNumber, fullSeats, heldBy };
+        if (room.status !== RoomStatus.ACTIVE) return { ...base, state: 'INACTIVE', freeSeats: 0 };
+        const block = blocks.find((b) => b.roomId === id);
+        if (block) return { ...base, state: 'BLOCKED', freeSeats: 0, reason: block.reason };
+        const free = inPool.get(id);
+        if (free !== undefined) return { ...base, state: heldSeats > 0 ? 'SHARED' : 'OK', freeSeats: free };
+        if (fullSeats - heldSeats <= 0) return { ...base, state: 'FULL', freeSeats: 0 };
+        return {
+          ...base,
+          state: 'NOT_SHARABLE',
+          freeSeats: 0,
+          reason: allowAsking
+            ? `Already used by ${MAX_EXAMS_PER_ROOM} exams at this time — a room can hold at most ${MAX_EXAMS_PER_ROOM}.`
+            : 'Another exam uses it at this time and has not agreed to share.',
+        };
+      })
+      .filter((r): r is SavedRoomStatus => r !== null);
   }
 
   /** Common summary numbers for a plan, shared by the main result and its alternative. */

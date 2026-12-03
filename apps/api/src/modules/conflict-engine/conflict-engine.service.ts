@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ExamSessionStatus, Prisma, QuizStudentAssignmentStatus, RoomStatus } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
 import { QuizzesService } from '../quiz';
 import { EnrollmentsService } from '../enrollment';
 import {
@@ -72,6 +73,7 @@ export class ConflictEngineService {
     private readonly prisma: PrismaService,
     private readonly quizzesService: QuizzesService,
     private readonly enrollmentsService: EnrollmentsService,
+    private readonly roomHolds: RoomHoldsService,
   ) {}
 
   async checkSessionAssembly(
@@ -185,41 +187,21 @@ export class ConflictEngineService {
       }
     }
 
-    if (input.roomIds.length > 0) {
-      const overlaps = await client.examSessionRoom.findMany({
-        where: {
-          roomId: { in: input.roomIds },
-          examSessionId: { not: input.examSessionId },
-          sessionDate: input.sessionDate,
-          startTime: { lt: input.endTime },
-          endTime: { gt: input.startTime },
-          // Defense in depth, matching checkSessionAssembly/
-          // checkInvigilatorAssignment's own CANCELLED exclusion —
-          // `ExamSessionsService.cancel` now deletes a cancelled
-          // session's own `exam_session_rooms` rows outright (the
-          // unconditional BR-018 EXCLUDE constraint can't see session
-          // status, so a leftover row would block reallocation forever),
-          // but this still guards any row that predates that fix.
-          examSession: { status: { not: ExamSessionStatus.CANCELLED } },
-        },
-        // Same human-readable-message treatment as checkSessionAssembly
-        // above — a raw UUID pair tells nobody which room or session is
-        // actually in conflict.
-        select: {
-          roomId: true,
-          examSessionId: true,
-          room: { select: { building: true, roomNumber: true } },
-          examSession: { select: { name: true } },
-        },
-      });
-
-      for (const overlap of overlaps) {
-        hard.push({
-          type: 'ROOM_OVERLAP',
-          roomId: overlap.roomId,
-          conflictingExamSessionId: overlap.examSessionId,
-          message: `Room "${roomLabel(overlap.room)}" is already allocated to exam session "${overlap.examSession.name}", whose time window overlaps this session (BR-018).`,
-        });
+    // Another exam in the room at an overlapping time is fine when its faculty agreed to share and only two exams use
+    // it; otherwise it is a hard conflict (BR-018, relaxed for agreed sharing). Seats are counted by the caller.
+    const blocked = new Set(hard.map((d) => d.roomId));
+    const candidates = input.roomIds.filter((id) => !blocked.has(id));
+    if (candidates.length > 0) {
+      const ownQuizIds = input.quizIds ?? (await this.roomHolds.sessionQuizIds(client, input.examSessionId));
+      const issues = await this.roomHolds.shareIssues(
+        client,
+        candidates,
+        { date: input.sessionDate, start: input.startTime, end: input.endTime },
+        ownQuizIds,
+        input.examSessionId,
+      );
+      for (const issue of issues) {
+        hard.push({ type: 'ROOM_OVERLAP', roomId: issue.roomId, message: issue.message });
       }
     }
 
@@ -259,7 +241,8 @@ export class ConflictEngineService {
     const overlaps = await client.examInvigilator.findMany({
       where: {
         facultyId: input.facultyId,
-        NOT: { examSessionId: input.examSessionId, roomId: input.roomId },
+        // Watching the same room for two exams that share it is one duty, not a double booking.
+        NOT: { roomId: input.roomId },
         examSession: {
           status: { not: ExamSessionStatus.CANCELLED },
           sessionDate: input.sessionDate,

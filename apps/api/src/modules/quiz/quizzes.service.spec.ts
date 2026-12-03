@@ -29,6 +29,7 @@ function buildPrismaMock() {
     quizBatch: { findMany: jest.fn() },
     facultySubjectBatchAssignment: { findMany: jest.fn() },
     examSessionQuiz: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null) },
+    roomShareRequest: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
   } as any;
@@ -50,6 +51,7 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
   let notificationsOutbox: { queue: jest.Mock };
   let enrollmentsService: { findEligibleStudentIds: jest.Mock };
   let roomHolds: { placeForApprovedQuiz: jest.Mock; activeHoldsForQuiz: jest.Mock };
+  let roomShares: { syncForQuiz: jest.Mock; listForQuiz: jest.Mock; cancelPendingFor: jest.Mock; resyncRequestersOf: jest.Mock };
   let service: QuizzesService;
 
   const createDto = {
@@ -76,6 +78,12 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
     notificationsOutbox = { queue: jest.fn() };
     enrollmentsService = { findEligibleStudentIds: jest.fn() };
     roomHolds = { placeForApprovedQuiz: jest.fn().mockResolvedValue([]), activeHoldsForQuiz: jest.fn().mockResolvedValue([]) };
+    roomShares = {
+      syncForQuiz: jest.fn().mockResolvedValue([]),
+      listForQuiz: jest.fn().mockResolvedValue([]),
+      cancelPendingFor: jest.fn(),
+      resyncRequestersOf: jest.fn(),
+    };
     prisma.quizBatch.findMany.mockResolvedValue([]); // default; overridden per-test where batch ids matter
     facultyService.findById.mockResolvedValue({ id: 'faculty-1', userId: 'user-faculty-1' });
 
@@ -92,6 +100,7 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       notificationsOutbox as unknown as NotificationsOutboxService,
       enrollmentsService as unknown as EnrollmentsService,
       roomHolds as unknown as RoomHoldsService,
+      roomShares as any,
     );
   });
 
@@ -203,7 +212,7 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       accessRepository.findScoped.mockResolvedValue({ id: 'q1' });
       prisma.examSessionQuiz.findFirst.mockResolvedValue(null);
 
-      await expect(service.findByIdScoped('q1', facultyActor)).resolves.toEqual({ id: 'q1', examSession: null, roomHolds: [] });
+      await expect(service.findByIdScoped('q1', facultyActor)).resolves.toEqual({ id: 'q1', examSession: null, roomHolds: [], roomShares: [] });
       expect(accessRepository.findScoped).toHaveBeenCalledWith('q1', facultyActor);
     });
 
@@ -290,6 +299,23 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       );
       expect(result.items.find((q) => q.id === 'q1')?.examSession).toEqual({ id: 'session-1', status: 'IN_PROGRESS' });
       expect(result.items.find((q) => q.id === 'q2')?.examSession).toBeNull();
+    });
+  });
+
+  describe('list — room-share waits', () => {
+    it('marks a submitted quiz that is still waiting for another faculty to agree to share a room', async () => {
+      prisma.quiz.findMany.mockResolvedValue([{ id: 'q1', status: QuizStatus.SUBMITTED }, { id: 'q2', status: QuizStatus.DRAFT }]);
+      prisma.roomShareRequest.findMany.mockResolvedValue([
+        { requesterQuizId: 'q1', ownerFaculty: { name: 'Dr. A' }, room: { building: 'B', roomNumber: '107' } },
+      ]);
+
+      const result = await service.list({}, adminActor);
+
+      expect(prisma.roomShareRequest.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { requesterQuizId: { in: ['q1'] }, status: 'PENDING' } }),
+      );
+      expect(result.items.find((q) => q.id === 'q1')?.waitingForShare).toEqual([{ ownerName: 'Dr. A', room: 'B-107' }]);
+      expect(result.items.find((q) => q.id === 'q2')?.waitingForShare).toEqual([]);
     });
   });
 
@@ -489,6 +515,8 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
         expect.anything(),
         expect.objectContaining({ recipientType: 'ADMIN', recipientId: 'admin-2', eventType: 'QUIZ_SUBMITTED', entityId: 'q1' }),
       );
+      // A requested room another faculty's exam uses asks that faculty to agree — in the same transaction.
+      expect(roomShares.syncForQuiz).toHaveBeenCalledWith(prisma.__tx, 'q1');
     });
 
     it('resubmission: a REJECTED quiz may be re-submitted, recording action RESUBMITTED (FR-021)', async () => {
@@ -546,6 +574,19 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
 
       await expect(service.approve('q1', 5, adminActor)).rejects.toThrow(ForbiddenException);
       expect(prisma.quiz.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses (409) while another faculty still has to agree to share a requested room, naming who and which room', async () => {
+      prisma.quiz.findUnique.mockResolvedValue(submittedQuiz);
+      facultyService.findByUserId.mockResolvedValue(null);
+      roomShares.syncForQuiz.mockResolvedValue([{ id: 'share-1' }]);
+      roomShares.listForQuiz.mockResolvedValue([
+        { direction: 'OUTGOING', status: 'PENDING', ownerName: 'Dr A', ownerQuiz: { title: 'DBMS' }, room: { id: 'r1', building: 'B', roomNumber: '107' } },
+      ]);
+
+      await expect(service.approve('q1', 5, adminActor)).rejects.toThrow(/Waiting for Dr A to agree to share B-107/);
+      expect(roomShares.syncForQuiz).toHaveBeenCalledWith(prisma.__tx, 'q1'); // re-checked right before approving
+      expect(prisma.__tx.quiz.update).not.toHaveBeenCalled();
     });
 
     it('approves, records an APPROVED history row, queues a notification, and audits it', async () => {
@@ -704,6 +745,9 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
         prisma.__tx,
         expect.objectContaining({ eventType: 'QUIZ_REJECTED', recipientId: 'user-faculty-1' }),
       );
+      // A rejected quiz no longer asks for a shared room, and nobody keeps waiting on it.
+      expect(roomShares.cancelPendingFor).toHaveBeenCalledWith(prisma.__tx, ['q1']);
+      expect(roomShares.resyncRequestersOf).toHaveBeenCalledWith(prisma.__tx, ['q1']);
     });
   });
 

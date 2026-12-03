@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import IORedis from 'ioredis';
 import {
@@ -7,6 +7,7 @@ import {
   NOTIFICATIONS_STANDARD_QUEUE,
   REPORTS_QUEUE,
 } from './queue.constants';
+import { closeRedis, SHUTDOWN_STEP_TIMEOUT_MS, settleWithin } from './shutdown';
 
 /**
  * `Queue` instances are plain objects from `useFactory` providers — Nest
@@ -22,6 +23,11 @@ import {
  * — BullMQ only auto-closes a connection it created itself. The
  * connection must be explicitly `.quit()`ed here, once, after both queues
  * have finished closing.
+ *
+ * When Redis is unreachable, BullMQ's `close()` and ioredis's `quit()`
+ * never settle (`maxRetriesPerRequest: null` queues commands forever), so
+ * the connection is dropped FIRST — that rejects everything still waiting
+ * — and each step is time-limited, so SIGTERM always completes.
  */
 @Injectable()
 export class QueueShutdownService implements OnModuleDestroy {
@@ -32,8 +38,16 @@ export class QueueShutdownService implements OnModuleDestroy {
     @Inject(NOTIFICATIONS_REDIS_CONNECTION) private readonly connection: IORedis,
   ) {}
 
+  private readonly logger = new Logger(QueueShutdownService.name);
+
   async onModuleDestroy(): Promise<void> {
-    await Promise.all([this.criticalQueue.close(), this.standardQueue.close(), this.reportsQueue.close()]);
-    await this.connection.quit();
+    if (this.connection.status !== 'ready') this.connection.disconnect();
+    await settleWithin(
+      Promise.all([this.criticalQueue.close(), this.standardQueue.close(), this.reportsQueue.close()]),
+      SHUTDOWN_STEP_TIMEOUT_MS,
+      'Closing BullMQ queues',
+      this.logger,
+    );
+    await closeRedis(this.connection, SHUTDOWN_STEP_TIMEOUT_MS, this.logger);
   }
 }

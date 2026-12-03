@@ -18,12 +18,15 @@ function p2002(): Prisma.PrismaClientKnownRequestError {
 function buildPrismaMock() {
   const tx = {
     $queryRaw: jest.fn(),
-    examInvigilator: { findUnique: jest.fn(), create: jest.fn(), delete: jest.fn() },
+    examInvigilator: { findUnique: jest.fn(), create: jest.fn(), delete: jest.fn(), createMany: jest.fn(), deleteMany: jest.fn() },
+    examSessionRoom: { findMany: jest.fn().mockResolvedValue([]) }, // no other exam shares the room
     room: { findUnique: jest.fn().mockResolvedValue({ building: 'B', roomNumber: '107' }) },
   };
   return {
-    examSessionRoom: { findUnique: jest.fn() },
+    examSessionRoom: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+    examSessionRoomQuiz: { findMany: jest.fn().mockResolvedValue([]) },
     examInvigilator: { findMany: jest.fn(), findUnique: jest.fn() },
+    room: { findUnique: jest.fn().mockResolvedValue({ building: 'B', roomNumber: '107' }) },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
   } as any;
@@ -79,6 +82,61 @@ describe('InvigilationService', () => {
     await expect(
       service.assign('s1', { room_id: 'room-1', faculty_id: 'fac-1', role: InvigilatorRole.LEAD_INVIGILATOR }, facultyActor),
     ).rejects.toThrow(NotFoundException);
+  });
+
+  describe('assignMany — several rooms at once, all or nothing', () => {
+    const a1 = { room_id: 'room-1', faculty_id: 'fac-1', role: InvigilatorRole.LEAD_INVIGILATOR };
+    const a2 = { room_id: 'room-2', faculty_id: 'fac-2', role: InvigilatorRole.LEAD_INVIGILATOR };
+
+    beforeEach(() => {
+      examSessionsService.findById.mockResolvedValue(activeSession);
+      facultyService.findById.mockImplementation((id: string) => Promise.resolve({ id, userId: `user-${id}` }));
+      prisma.examSessionRoom.findUnique.mockResolvedValue({ id: 'esr' });
+      prisma.__tx.$queryRaw.mockResolvedValue([{ id: 'locked' }]);
+      prisma.__tx.examInvigilator.findUnique.mockResolvedValue(null);
+      conflictEngine.checkInvigilatorAssignment.mockResolvedValue({ hard: [], warnings: [] });
+      prisma.__tx.examInvigilator.create.mockImplementation(({ data }: any) => Promise.resolve({ id: `inv-${data.roomId}`, ...data }));
+    });
+
+    it('assigns every room in ONE transaction and notifies each faculty', async () => {
+      const rows = await service.assignMany('s1', [a2, a1], facultyActor);
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(rows.map((r) => r.id)).toEqual(['inv-room-1', 'inv-room-2']); // faculty locked in id order
+      expect(notificationsOutbox.queue).toHaveBeenCalledTimes(2);
+      expect(examSessionsService.maybeAdvanceToReadyForFinalization).toHaveBeenCalledWith('s1');
+    });
+
+    it('fails as a whole when one room fails, naming that room, and does not advance the session', async () => {
+      conflictEngine.checkInvigilatorAssignment
+        .mockResolvedValueOnce({ hard: [], warnings: [] })
+        .mockResolvedValueOnce({ hard: [{ type: 'FACULTY_OVERLAP', message: 'overlap' }], warnings: [] });
+
+      const err = await service.assignMany('s1', [a1, a2], facultyActor).catch((e) => e);
+
+      expect(err.getStatus()).toBe(409);
+      expect(err.getResponse().message).toBe(
+        'Room B-107: This faculty is already invigilating an overlapping session (BR-031). Nothing was assigned.',
+      );
+      expect(err.getResponse().details).toEqual([{ type: 'FACULTY_OVERLAP', message: 'overlap' }]);
+      expect(examSessionsService.maybeAdvanceToReadyForFinalization).not.toHaveBeenCalled();
+    });
+
+    it('checks every room is in the session before writing anything', async () => {
+      prisma.examSessionRoom.findUnique.mockResolvedValueOnce({ id: 'esr' }).mockResolvedValueOnce(null);
+
+      const err = await service.assignMany('s1', [a1, a2], facultyActor).catch((e) => e);
+
+      expect(err.getStatus()).toBe(404);
+      expect(err.getResponse().message).toMatch(/^Room B-107: This room is not allocated/);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('refuses the same faculty twice for the same room, and a CANCELLED session', async () => {
+      await expect(service.assignMany('s1', [a1, a1], facultyActor)).rejects.toThrow(/listed twice/);
+      examSessionsService.findById.mockResolvedValue({ ...activeSession, status: ExamSessionStatus.CANCELLED });
+      await expect(service.assignMany('s1', [a1], facultyActor)).rejects.toThrow(ConflictException);
+    });
   });
 
   describe('assign — BR-030 (any subject), BR-020/BR-031 (overlap), FR-035', () => {
@@ -152,6 +210,29 @@ describe('InvigilationService', () => {
 
       await expect(service.assign('s1', dto, admin)).rejects.toThrow(ConflictException);
       expect(prisma.__tx.examInvigilator.create).not.toHaveBeenCalled();
+    });
+
+    it('in a room shared with another exam, the same invigilator is assigned to that exam too (one duty)', async () => {
+      examSessionsService.findById.mockResolvedValue(activeSession);
+      facultyService.findById.mockResolvedValue({ id: 'fac-1', userId: 'user-fac-1' });
+      prisma.examSessionRoom.findUnique.mockResolvedValue({ id: 'esr-1' });
+      prisma.__tx.$queryRaw.mockResolvedValue([{ id: 'fac-1' }]);
+      prisma.__tx.examInvigilator.findUnique.mockResolvedValue(null);
+      conflictEngine.checkInvigilatorAssignment.mockResolvedValue({ hard: [], warnings: [] });
+      prisma.__tx.examInvigilator.create.mockResolvedValue({ id: 'inv-1' });
+      prisma.__tx.examSessionRoom.findMany.mockResolvedValue([{ examSessionId: 's-os' }]);
+      prisma.examSessionRoom.findMany.mockResolvedValue([{ examSessionId: 's-os' }]);
+
+      await service.assign('s1', dto, admin);
+
+      expect(prisma.__tx.examInvigilator.createMany).toHaveBeenCalledWith({
+        data: [{ examSessionId: 's-os', roomId: 'room-1', facultyId: 'fac-1', role: dto.role }],
+        skipDuplicates: true,
+      });
+      // The shared room's other session may be ready to finalize now too.
+      expect(examSessionsService.maybeAdvanceToReadyForFinalization).toHaveBeenCalledWith('s-os');
+      // Only one notification — it is one duty.
+      expect(notificationsOutbox.queue.mock.calls.filter((c: any[]) => c[1].eventType === 'INVIGILATOR_ASSIGNED')).toHaveLength(1);
     });
 
     it('creates the invigilator assignment and audits it when everything checks out', async () => {
@@ -284,6 +365,19 @@ describe('InvigilationService', () => {
       await expect(service.listDuties('missing', admin, {})).rejects.toThrow(NotFoundException);
     });
 
+    it('lists the quizzes sat in each duty\'s room, so a shared room shows both exams', async () => {
+      facultyService.findByUserId.mockResolvedValue({ id: 'fac-1' });
+      prisma.examInvigilator.findMany.mockResolvedValue([{ id: 'inv-1', examSessionId: 's1', roomId: 'room-1' }]);
+      prisma.examSessionRoomQuiz.findMany.mockResolvedValue([
+        { studentCount: 30, quiz: { id: 'q-db', title: 'DBMS' }, examSessionRoom: { examSessionId: 's1', roomId: 'room-1' } },
+        { studentCount: 9, quiz: { id: 'q-x', title: 'Elsewhere' }, examSessionRoom: { examSessionId: 's1', roomId: 'room-2' } },
+      ]);
+
+      const result = await service.listDuties('fac-1', facultyActor, {});
+
+      expect(result.items[0].quizzes).toEqual([{ quizId: 'q-db', title: 'DBMS', students: 30 }]);
+    });
+
     it('a faculty can list their OWN duties', async () => {
       facultyService.findByUserId.mockResolvedValue({ id: 'fac-1' });
       prisma.examInvigilator.findMany.mockResolvedValue([{ id: 'inv-1' }]);
@@ -359,6 +453,16 @@ describe('InvigilationService', () => {
           payload: expect.objectContaining({ session_name: 'Finals', room_label: 'B-107', cause: 'REMOVED' }),
         }),
       );
+    });
+
+    it('in a shared room, removes the same invigilator from the other exam too', async () => {
+      examSessionsService.findById.mockResolvedValue(activeSession);
+      prisma.examInvigilator.findUnique.mockResolvedValue({ id: 'inv-1', examSessionId: 's1', roomId: 'room-1', facultyId: 'fac-1', role: InvigilatorRole.LEAD_INVIGILATOR, faculty: { userId: 'user-fac-1' } });
+      prisma.__tx.examSessionRoom.findMany.mockResolvedValue([{ examSessionId: 's-os' }]);
+
+      await service.remove('s1', 'inv-1', facultyActor);
+
+      expect(prisma.__tx.examInvigilator.deleteMany).toHaveBeenCalledWith({ where: { examSessionId: { in: ['s-os'] }, roomId: 'room-1', facultyId: 'fac-1' } });
     });
 
     it('404s when the invigilator row does not exist', async () => {

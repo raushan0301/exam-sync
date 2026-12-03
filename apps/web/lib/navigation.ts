@@ -81,6 +81,7 @@ export const FACULTY_NAV: NavEntry[] = [
   { label: 'Dashboard', href: '/faculty/dashboard' },
   { label: 'My Quizzes', href: '/faculty/quizzes', badgeKey: 'my-quizzes' },
   { label: 'My Assignments', href: '/faculty/assignments', badgeKey: 'assignments', seenKey: 'assignments' },
+  { label: 'Room Share Requests', href: '/faculty/room-shares', badgeKey: 'room-shares' },
   { label: 'Exam Sessions', href: '/faculty/exam-sessions' },
   { label: 'My Invigilation Duties', href: '/faculty/invigilation-duties', badgeKey: 'invigilation-duties', seenKey: 'invigilation-duties' },
   {

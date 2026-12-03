@@ -57,7 +57,7 @@ export class NavCountsService {
       const faculty = await this.prisma.faculty.findUnique({ where: { userId: actor.id }, select: { id: true } });
       if (faculty) {
         const seen = await this.seenAt(actor.id);
-        const [rejected, assignments, duties, incidents] = await Promise.all([
+        const [rejected, assignments, duties, incidents, roomShares] = await Promise.all([
           this.prisma.quiz.count({ where: { createdByFacultyId: faculty.id, status: QuizStatus.REJECTED } }),
           this.prisma.facultySubjectBatchAssignment.count({
             where: { facultyId: faculty.id, endedAt: null, createdAt: { gt: seen.assignments } },
@@ -72,11 +72,14 @@ export class NavCountsService {
           this.prisma.incident.count({
             where: { reportedByFacultyId: faculty.id, resolvedAt: { gt: seen.incidents } },
           }),
+          // Another faculty asks to share a room your quiz uses — waiting for your answer.
+          this.prisma.roomShareRequest.count({ where: { ownerFacultyId: faculty.id, status: 'PENDING' } }),
         ]);
         counts['my-quizzes'] = rejected;
         counts.assignments = assignments;
         counts['invigilation-duties'] = duties;
         counts.incidents = incidents;
+        counts['room-shares'] = roomShares;
       }
     }
     return counts;

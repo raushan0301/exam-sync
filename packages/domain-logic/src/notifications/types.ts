@@ -28,7 +28,11 @@ export type NotificationEventTypeName =
   | 'ROOM_REQUEST_APPROVED'
   | 'ROOM_REQUEST_REJECTED'
   | 'INCIDENT_STATUS_UPDATED'
-  | 'REPORT_READY';
+  | 'REPORT_READY'
+  | 'ROOM_SHARE_REQUESTED'
+  | 'ROOM_SHARE_ACCEPTED'
+  | 'ROOM_SHARE_DECLINED'
+  | 'ROOM_SHARE_CLOSED';
 
 export interface RenderedMessage {
   title: string;

@@ -1,4 +1,6 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
+import { PrismaInvalidIdFilter } from './common/filters/prisma-invalid-id.filter';
 import { AppConfigModule } from './common/config/config.module';
 import { RequestContextMiddleware } from './common/observability/request-context.middleware';
 import { PrismaModule } from './common/prisma/prisma.module';
@@ -70,6 +72,7 @@ import { AdministrationModule } from './modules/administration/administration.mo
     AuditModule,
     AdministrationModule,
   ],
+  providers: [{ provide: APP_FILTER, useClass: PrismaInvalidIdFilter }],
 })
 export class AppModule implements NestModule {
   // Phase 20 (ARCHITECTURE.md §AJ/§AP) — applied first, ahead of every

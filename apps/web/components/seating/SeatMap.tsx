@@ -52,7 +52,15 @@ export interface SeatMapProps {
    * logic built on top of it.
    */
   attendanceOverrideBySeatId?: Map<string, AttendanceStatus>;
+  /**
+   * Seats in this room used by ANOTHER exam session sharing the room at an
+   * overlapping time (`SeatingPlan.takenByOthers`). Drawn greyed out with
+   * that quiz's title; never clickable.
+   */
+  takenByOthers?: { seatId: string; quizTitle: string }[];
 }
+
+const TAKEN_BY_OTHERS_COLOR = '#d1d5db';
 
 const ATTENDANCE_COLORS: Record<AttendanceStatus, string> = {
   PRESENT: '#16a34a', // success
@@ -99,7 +107,10 @@ export function SeatMap({
   selectedSeatId,
   selectedSeatIds,
   onIncidentSeatClick,
+  takenByOthers,
 }: SeatMapProps) {
+  const takenBySeatId = useMemo(() => new Map((takenByOthers ?? []).map((t) => [t.seatId, t.quizTitle])), [takenByOthers]);
+  const takenTitles = useMemo(() => [...new Set((takenByOthers ?? []).map((t) => t.quizTitle))], [takenByOthers]);
   const [openSeatId, setOpenSeatId] = useState<string | null>(null);
   const selectedSeatSet = useMemo(() => {
     const set = new Set(selectedSeatIds ?? []);
@@ -203,6 +214,23 @@ export function SeatMap({
                   return <div key={seat.id} className="h-8 w-8 shrink-0" aria-hidden="true" />;
                 }
                 const assignment = assignmentBySeatId.get(seat.id);
+                const takenBy = assignment ? undefined : takenBySeatId.get(seat.id);
+                if (takenBy) {
+                  const size = isAttendanceMode || isIncidentMode ? 'h-11 w-11 text-xs' : 'h-8 w-8 text-[10px]';
+                  return (
+                    <div
+                      key={seat.id}
+                      role="img"
+                      data-testid="seat-taken-by-other"
+                      title={`Seat ${seat.seatLabel} — used by ${takenBy}`}
+                      aria-label={`Seat ${seat.seatLabel}, used by another exam: ${takenBy}`}
+                      className={`flex shrink-0 items-center justify-center rounded border border-dashed font-mono text-text-subtle ${size}`}
+                      style={{ backgroundColor: TAKEN_BY_OTHERS_COLOR, borderColor: '#9ca3af' }}
+                    >
+                      {seat.seatLabel}
+                    </div>
+                  );
+                }
                 const color = seatColor(assignment, seat.id);
                 // Attendance mode needs real touch targets (mobile, live exam
                 // room per FRONTEND_UX_ARCHITECTURE.md §12) — bump from the
@@ -284,6 +312,19 @@ export function SeatMap({
             </span>
           </div>
         )
+      )}
+
+      {takenTitles.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted" data-testid="taken-by-others-legend">
+          <span className="flex items-center gap-1.5">
+            <span
+              className="inline-block h-3 w-3 rounded-sm border border-dashed"
+              style={{ backgroundColor: TAKEN_BY_OTHERS_COLOR, borderColor: '#9ca3af' }}
+              aria-hidden="true"
+            />
+            Used by another exam sharing this room: {takenTitles.join(', ')}
+          </span>
+        </div>
       )}
 
       {!isAttendanceMode && openSeat && openAssignment && (

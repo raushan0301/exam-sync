@@ -19,6 +19,7 @@ import { QuizForm, editQuizFormSchema, defaultQuizFormValues, toQuizApiPayload, 
 import { QuizRoomRequestPanel } from './QuizRoomRequestPanel';
 import { QuizRoomConflictPanel } from './QuizRoomConflictPanel';
 import { QuizAllocatedRoomsPanel } from './QuizAllocatedRoomsPanel';
+import { QuizRoomSharesPanel } from './QuizRoomSharesPanel';
 
 export interface QuizDetailViewProps {
   quizId: string;
@@ -152,6 +153,8 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
 
   const canFacultyEdit = role === 'FACULTY' && (quiz.status === 'DRAFT' || quiz.status === 'REJECTED');
   const canAdminReview = role === 'ADMIN' && quiz.status === 'SUBMITTED';
+  // This quiz asked another faculty to share a room and they haven't answered — the admin can't approve yet.
+  const waitingShare = (quiz.roomShares ?? []).find((s) => s.direction === 'OUTGOING' && s.status === 'PENDING');
 
   return (
     <div className="flex flex-col gap-4">
@@ -184,7 +187,18 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
                   <Button variant="destructive" onClick={() => setRejectOpen(true)}>
                     Reject
                   </Button>
-                  <Button onClick={() => setApproveOpen(true)}>Approve</Button>
+                  {waitingShare && (
+                    <span className="self-center text-sm text-warning-text" data-testid="approve-waiting-share">
+                      Waiting for {waitingShare.ownerName}
+                    </span>
+                  )}
+                  <Button
+                    onClick={() => setApproveOpen(true)}
+                    disabled={!!waitingShare}
+                    title={waitingShare ? `${waitingShare.ownerName} must agree to share ${waitingShare.room.building}-${waitingShare.room.roomNumber} first` : undefined}
+                  >
+                    Approve
+                  </Button>
                 </>
               )}
               {!canFacultyEdit && !canAdminReview && (
@@ -259,6 +273,12 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
         <Alert color="info" title="Admin note on this room request">
           {quiz.roomAdjustmentNote}
         </Alert>
+      )}
+
+      {(quiz.roomShares ?? []).length > 0 && (
+        <Card header={<h2 className="text-sm font-semibold text-text">Shared Rooms</h2>} padding="dense">
+          <QuizRoomSharesPanel shares={quiz.roomShares ?? []} role={role} />
+        </Card>
       )}
 
       {canFacultyEdit && !editing && (

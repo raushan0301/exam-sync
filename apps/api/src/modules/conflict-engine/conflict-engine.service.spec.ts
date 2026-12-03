@@ -3,6 +3,13 @@ import { QuizzesService } from '../quiz';
 import { EnrollmentsService } from '../enrollment';
 import { ExamSessionStatus, QuizStudentAssignmentStatus, RoomStatus } from '@exam-sync/db';
 
+/** RoomHoldsService stand-in: no session quizzes, no sharing issues unless a test says so. */
+const roomHolds = { sessionQuizIds: jest.fn(), shareIssues: jest.fn() };
+beforeEach(() => {
+  roomHolds.sessionQuizIds.mockReset().mockResolvedValue([]);
+  roomHolds.shareIssues.mockReset().mockResolvedValue([]);
+});
+
 function buildClientMock() {
   return {
     quizStudentAssignment: { findMany: jest.fn() },
@@ -32,6 +39,7 @@ describe('ConflictEngineService — Phase 10 (real BR-019 student-overlap detect
       client, // used as the default `this.prisma` here — tests always pass `client` explicitly instead
       quizzesService as unknown as QuizzesService,
       enrollmentsService as unknown as EnrollmentsService,
+      roomHolds as any,
     );
   });
 
@@ -161,7 +169,7 @@ describe('ConflictEngineService.checkRoomAllocation — Phase 12 (BR-018 room do
 
   beforeEach(() => {
     client = buildClientMock();
-    service = new ConflictEngineService(client, {} as unknown as QuizzesService, {} as unknown as EnrollmentsService);
+    service = new ConflictEngineService(client, {} as unknown as QuizzesService, {} as unknown as EnrollmentsService, roomHolds as any);
   });
 
   const input = { examSessionId: 's1', roomIds: ['room-1'], sessionDate: SESSION_DATE, startTime: START_10, endTime: END_11 };
@@ -193,39 +201,28 @@ describe('ConflictEngineService.checkRoomAllocation — Phase 12 (BR-018 room do
     expect(result.hard).toEqual([expect.objectContaining({ type: 'ROOM_UNAVAILABLE', roomId: 'room-1' })]);
   });
 
-  it('reports ROOM_OVERLAP for a room already allocated to a DIFFERENT overlapping session', async () => {
+  it('reports ROOM_OVERLAP when another exam uses the room without agreeing to share (or two exams already share it)', async () => {
     client.room.findMany.mockResolvedValue([{ id: 'room-1', status: RoomStatus.ACTIVE, availabilityBlocks: [] }]);
-    client.examSessionRoom.findMany.mockResolvedValue([
-      {
-        roomId: 'room-1',
-        examSessionId: 'other-session',
-        room: { building: 'B', roomNumber: '101' },
-        examSession: { name: 'Other Exam' },
-      },
-    ]);
+    roomHolds.sessionQuizIds.mockResolvedValue(['quiz-1']);
+    roomHolds.shareIssues.mockResolvedValue([{ roomId: 'room-1', message: 'Room "B · Room 101" is used by "Other Exam" — Dr X has to agree to share it.' }]);
 
     const result = await service.checkRoomAllocation(input, client);
 
-    expect(result.hard).toEqual([
-      expect.objectContaining({ type: 'ROOM_OVERLAP', roomId: 'room-1', conflictingExamSessionId: 'other-session' }),
+    expect(result.hard).toEqual([expect.objectContaining({ type: 'ROOM_OVERLAP', roomId: 'room-1', message: expect.stringContaining('has to agree') })]);
+    // Checked for this session's own quizzes, in this session's window, leaving this session out.
+    expect(roomHolds.shareIssues).toHaveBeenCalledWith(client, ['room-1'], { date: SESSION_DATE, start: START_10, end: END_11 }, ['quiz-1'], 's1');
+  });
+
+  it('uses the quizzes the caller names (quiz stage, no session yet) and skips rooms already unavailable', async () => {
+    client.room.findMany.mockResolvedValue([
+      { id: 'room-1', status: RoomStatus.ACTIVE, availabilityBlocks: [] },
+      { id: 'room-2', status: RoomStatus.MAINTENANCE, availabilityBlocks: [] },
     ]);
-    // The overlap query excludes THIS session and matches on this session's own time window.
-    expect(client.examSessionRoom.findMany).toHaveBeenCalledWith({
-      where: {
-        roomId: { in: ['room-1'] },
-        examSessionId: { not: 's1' },
-        sessionDate: SESSION_DATE,
-        startTime: { lt: END_11 },
-        endTime: { gt: START_10 },
-        examSession: { status: { not: ExamSessionStatus.CANCELLED } },
-      },
-      select: {
-        roomId: true,
-        examSessionId: true,
-        room: { select: { building: true, roomNumber: true } },
-        examSession: { select: { name: true } },
-      },
-    });
+
+    await service.checkRoomAllocation({ ...input, quizIds: ['q-x'], roomIds: ['room-1', 'room-2'] }, client);
+
+    expect(roomHolds.sessionQuizIds).not.toHaveBeenCalled();
+    expect(roomHolds.shareIssues).toHaveBeenCalledWith(client, ['room-1'], expect.anything(), ['q-x'], 's1');
   });
 
   it('returns no conflicts for an ACTIVE, unblocked, unallocated room', async () => {
@@ -257,7 +254,7 @@ describe('ConflictEngineService.checkInvigilatorAssignment — Phase 16 (BR-020/
 
   beforeEach(() => {
     client = buildClientMock();
-    service = new ConflictEngineService(client, {} as unknown as QuizzesService, {} as unknown as EnrollmentsService);
+    service = new ConflictEngineService(client, {} as unknown as QuizzesService, {} as unknown as EnrollmentsService, roomHolds as any);
   });
 
   const input = {
@@ -301,6 +298,14 @@ describe('ConflictEngineService.checkInvigilatorAssignment — Phase 16 (BR-020/
     ]);
   });
 
+  it('does not count watching the SAME room for another exam that shares it as a double booking', async () => {
+    client.examInvigilator.findMany.mockResolvedValue([]);
+
+    await service.checkInvigilatorAssignment(input, client);
+
+    expect(client.examInvigilator.findMany.mock.calls[0][0].where.NOT).toEqual({ roomId: 'room-1' });
+  });
+
   it('reports FACULTY_OVERLAP for a DIFFERENT room within the SAME session (identical time window)', async () => {
     client.examInvigilator.findMany.mockResolvedValue([
       {
@@ -327,7 +332,7 @@ describe('ConflictEngineService.checkInvigilatorAssignment — Phase 16 (BR-020/
     expect(client.examInvigilator.findMany).toHaveBeenCalledWith({
       where: {
         facultyId: 'fac-1',
-        NOT: { examSessionId: 's1', roomId: 'room-1' },
+        NOT: { roomId: 'room-1' },
         examSession: {
           status: { not: ExamSessionStatus.CANCELLED },
           sessionDate: SESSION_DATE,

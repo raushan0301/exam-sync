@@ -8,7 +8,7 @@ import { queryKeys } from '@/lib/queries/queryKeys';
 import { useFaculty } from '@/lib/queries/useFaculty';
 import { useSessionInvigilators } from '@/lib/queries/useInvigilationDuties';
 import { useAssignInvigilator, useRemoveInvigilator } from '@/lib/mutations/useInvigilationMutations';
-import { mapError } from '@/lib/error-mapping';
+import { bulkErrorMessage, mapError } from '@/lib/error-mapping';
 import type { ExamSessionDetail, Invigilator, InvigilatorRole } from '@/lib/queries/types';
 
 const ROLE_OPTIONS: { value: InvigilatorRole; label: string }[] = [
@@ -108,30 +108,24 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
     if (bulkSelectedEntries.length === 0) return;
     setBulkPending(true);
     setBulkError(null);
-    const errors: string[] = [];
-
-    for (const [targetRoomId, entry] of bulkSelectedEntries) {
-      try {
-        await apiFetch<Invigilator>(`/exam-sessions/${session.id}/invigilators`, {
-          method: 'POST',
-          body: { room_id: targetRoomId, faculty_id: entry.facultyId, role: entry.role },
-        });
-      } catch (err) {
-        const roomLabel = roomById.get(targetRoomId)?.roomNumber ?? targetRoomId;
-        errors.push(`Room ${roomLabel}: ${mapError(err).description}`);
-      }
-    }
-
-    await queryClient.invalidateQueries({ queryKey: queryKeys.examSession(session.id) });
-    await queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'invigilators', session.id] });
-    setBulkPending(false);
-
-    if (errors.length > 0) {
-      setBulkError(errors.join(' '));
-    } else {
+    try {
+      // One request for every room: all assigned together or none (fix the named room and send again).
+      await apiFetch<Invigilator[]>(`/exam-sessions/${session.id}/invigilators/bulk`, {
+        method: 'POST',
+        body: {
+          assignments: bulkSelectedEntries.map(([targetRoomId, entry]) => ({ room_id: targetRoomId, faculty_id: entry.facultyId, role: entry.role })),
+        },
+      });
       setBulkOpen(false);
+    } catch (err) {
+      setBulkError(bulkErrorMessage(err));
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.examSession(session.id) });
+      await queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'invigilators', session.id] });
+      setBulkPending(false);
     }
   }
+
 
   return (
     <div className="flex flex-col gap-3">

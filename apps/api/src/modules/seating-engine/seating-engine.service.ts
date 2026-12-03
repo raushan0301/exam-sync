@@ -200,9 +200,19 @@ export class SeatingEngineService {
     actor: AuthenticatedUser,
     skipAlternateColumns = false,
   ): Promise<SeatingGenerationSummary> {
-    const { students, seats } = await this.resolveCohort(examSessionId, examSessionRoomId, roomId);
+    const { students, seats, taken } = await this.resolveCohort(examSessionId, examSessionRoomId, roomId);
 
-    if (skipAlternateColumns) {
+    if (taken.length > 0) {
+      // A shared room: the other exam generated first and took its seats; this exam gets what is left.
+      const free = seats.filter((s) => s.isActive);
+      const usable = skipAlternateColumns ? keepAlternateColumns(free).length : free.length;
+      if (students.length > usable) {
+        const others = [...new Set(taken.map((t) => `"${t.quizTitle}"`))].join(' and ');
+        throw new ConflictException(
+          `Only ${usable} free seats are left in this room${skipAlternateColumns ? ' with every second column empty' : ''} — ${others} already uses ${taken.length} of them — but ${students.length} students need seating. Request another room.`,
+        );
+      }
+    } else if (skipAlternateColumns) {
       const usable = keepAlternateColumns(seats.filter((s) => s.isActive)).length;
       if (students.length > usable) {
         throw new ConflictException(
@@ -221,6 +231,14 @@ export class SeatingEngineService {
 
     const plan = await this.prisma
       .$transaction(async (tx) => {
+        // Two exams sharing the room must not generate at the same moment and take the same seats: lock the room, then
+        // make sure nobody took one of ours meanwhile.
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM rooms WHERE id = ${roomId}::uuid FOR UPDATE`);
+        const takenNow = new Set((await this.seatsTakenByOthers(tx, examSessionId, roomId)).map((t) => t.seatId));
+        if (generated.assignments.some((a) => takenNow.has(a.seatId))) {
+          throw new ConflictException('The other exam sharing this room just took some of these seats — generate again.');
+        }
+
         const created = await tx.seatingPlan.create({
           data: { examSessionId, roomId, strategy, status: SeatingPlanStatus.DRAFT },
         });
@@ -330,7 +348,43 @@ export class SeatingEngineService {
       include: { seat: true, student: true, quiz: { select: { id: true, title: true } } },
     });
 
-    return { ...plan, assignments };
+    // In a shared room, the seats the other exam uses (shown greyed out, with its name).
+    const takenByOthers = await this.seatsTakenByOthers(this.prisma, plan.examSessionId, plan.roomId);
+
+    return { ...plan, assignments, takenByOthers };
+  }
+
+  /**
+   * Seats of this room that another exam session sharing it at an overlapping time has already used in its current
+   * plan (draft, validated or finalized). First to generate takes its seats; the other exam seats around them.
+   */
+  async seatsTakenByOthers(
+    client: PrismaService | Prisma.TransactionClient,
+    examSessionId: string,
+    roomId: string,
+  ): Promise<{ seatId: string; quizTitle: string; examSessionId: string }[]> {
+    const session = await client.examSession.findUnique({
+      where: { id: examSessionId },
+      select: { sessionDate: true, startTime: true, endTime: true },
+    });
+    if (!session) return [];
+    const rows = await client.seatingAssignment.findMany({
+      where: {
+        seatingPlan: {
+          roomId,
+          examSessionId: { not: examSessionId },
+          status: { in: [SeatingPlanStatus.DRAFT, SeatingPlanStatus.VALIDATED, SeatingPlanStatus.FINALIZED] },
+          examSession: {
+            status: { not: ExamSessionStatus.CANCELLED },
+            sessionDate: session.sessionDate,
+            startTime: { lt: session.endTime },
+            endTime: { gt: session.startTime },
+          },
+        },
+      },
+      select: { seatId: true, quiz: { select: { title: true } }, seatingPlan: { select: { examSessionId: true } } },
+    });
+    return rows.map((r) => ({ seatId: r.seatId, quizTitle: r.quiz.title, examSessionId: r.seatingPlan.examSessionId }));
   }
 
   /**
@@ -499,7 +553,7 @@ export class SeatingEngineService {
     examSessionId: string,
     examSessionRoomId: string | undefined,
     roomId: string,
-  ): Promise<{ students: StudentToSeatInput[]; seats: SeatInput[] }> {
+  ): Promise<{ students: StudentToSeatInput[]; seats: SeatInput[]; taken: { seatId: string; quizTitle: string }[] }> {
     const resolvedExamSessionRoomId =
       examSessionRoomId ??
       (
@@ -598,15 +652,18 @@ export class SeatingEngineService {
     }
 
     const seatRows = await this.prisma.roomSeat.findMany({ where: { roomId } });
+    // Seats another exam sharing this room already uses are not available here (treated like inactive seats).
+    const taken = await this.seatsTakenByOthers(this.prisma, examSessionId, roomId);
+    const takenIds = new Set(taken.map((t) => t.seatId));
     const seats: SeatInput[] = seatRows.map((s) => ({
       id: s.id,
       rowIndex: s.rowIndex,
       colIndex: s.colIndex,
-      isActive: s.isActive,
+      isActive: s.isActive && !takenIds.has(s.id),
       isAccessible: s.isAccessible,
     }));
 
-    return { students, seats };
+    return { students, seats, taken };
   }
 
   /**

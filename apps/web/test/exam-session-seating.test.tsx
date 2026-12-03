@@ -164,10 +164,10 @@ describe('Seating — empty-column question and room layout', () => {
     await screen.findByText('Midterm Session');
     expect(await screen.findByText(/Room 101 layout/i)).toBeInTheDocument();
     expect(await screen.findByText(/leave an empty seat column between students/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /generate seating/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^generate seating$/i })).toBeDisabled();
 
     await userEvent.click(screen.getByLabelText(/no — use every column/i));
-    expect(screen.getByRole('button', { name: /generate seating/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /^generate seating$/i })).toBeEnabled();
   });
 
   it('does not offer empty columns when the remaining seats cannot hold everyone', async () => {
@@ -194,7 +194,7 @@ describe('Seating — empty-column question and room layout', () => {
 
     await screen.findByText('Midterm Session');
     await userEvent.click(await screen.findByLabelText(/leave every second column empty/i));
-    await userEvent.click(screen.getByRole('button', { name: /generate seating/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
     await waitFor(() => expect(sent).toMatchObject({ room_id: 'room-1', skip_alternate_columns: true }));
   });
@@ -207,7 +207,7 @@ describe('Seating generation', () => {
 
     await screen.findByText('Midterm Session');
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
-    await userEvent.click(screen.getByRole('button', { name: /generate seating/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
     // A VALIDATED plan shows a success-ish status and the seat map with the assigned student's initials/roll rendered as an aria-label.
     await screen.findByText('Validated');
@@ -223,7 +223,7 @@ describe('Seating generation', () => {
     expect(
       await screen.findByText(/seating can only be generated while SEATING_GENERATION/i),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /generate seating/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^generate seating$/i })).toBeDisabled();
   });
 
   it('offers only the four strategies and explains in one line how each arranges seats', async () => {
@@ -246,7 +246,7 @@ describe('Seating generation', () => {
 
     await screen.findByText('Midterm Session');
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
-    await userEvent.click(screen.getByRole('button', { name: /generate seating/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
     await screen.findByText('Failed');
     expect(await screen.findByText(/seat a1 is assigned to two students/i)).toBeInTheDocument();
@@ -258,7 +258,7 @@ describe('Seating generation', () => {
 
     await screen.findByText('Midterm Session');
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
-    await userEvent.click(screen.getByRole('button', { name: /generate seating/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
     const seatButton = await screen.findByLabelText(/seat a1, occupied by jane doe/i);
     await userEvent.click(seatButton);
@@ -286,7 +286,7 @@ describe('Seating — empty-column default from the room request', () => {
 
     await screen.findByText('Midterm Session');
     expect(await screen.findByLabelText(label)).toBeChecked();
-    expect(screen.getByRole('button', { name: /generate seating/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /^generate seating$/i })).toBeEnabled();
   });
 
   it('still asks when the question was never answered', async () => {
@@ -295,7 +295,7 @@ describe('Seating — empty-column default from the room request', () => {
 
     await screen.findByText('Midterm Session');
     expect(await screen.findByLabelText(/no — use every column/i)).not.toBeChecked();
-    expect(screen.getByRole('button', { name: /generate seating/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^generate seating$/i })).toBeDisabled();
   });
 });
 
@@ -306,7 +306,7 @@ describe('Seating — score explanation', () => {
 
     await screen.findByText('Midterm Session');
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
-    await userEvent.click(screen.getByRole('button', { name: /generate seating/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
     const note = await screen.findByTestId('score-explanation');
     expect(note).toHaveTextContent(/what this score means/i);
@@ -336,7 +336,9 @@ describe('Seating after a page reload', () => {
 
     await screen.findByText('Midterm Session');
     await waitFor(() => expect(screen.getAllByText('Validated').length).toBeGreaterThan(0));
-    expect(screen.queryByRole('button', { name: /generate seating/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^generate seating$/i })).not.toBeInTheDocument();
+    // The "all rooms at once" button stays on screen, greyed out: nothing is left to generate.
+    expect(screen.getByRole('button', { name: /^generate seating for all rooms$/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /change strategy/i })).toBeInTheDocument();
   });
 });
@@ -348,7 +350,7 @@ describe('Seating finalization', () => {
 
     await screen.findByText('Midterm Session');
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
-    await userEvent.click(screen.getByRole('button', { name: /generate seating/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
     await screen.findByText('Validated');
 
     await userEvent.click(screen.getByRole('button', { name: /^finalize$/i }));
@@ -391,7 +393,7 @@ describe('Seating finalization', () => {
 
     await screen.findByText('Midterm Session');
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
-    await userEvent.click(screen.getByRole('button', { name: /generate seating/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
     await waitFor(() => expect(screen.getAllByText('Validated').length).toBeGreaterThan(0));
 
     await userEvent.click(screen.getByRole('button', { name: /^finalize$/i }));

@@ -5,6 +5,7 @@ import { NotificationEventType, NotificationRecipientType, ReportJobStatus, Repo
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { NOTIFICATIONS_REDIS_CONNECTION, REPORTS_QUEUE_NAME } from '../../common/queue/queue.constants';
+import { SHUTDOWN_STEP_TIMEOUT_MS, settleWithin } from '../../common/queue/shutdown';
 import { buildAttendanceReportTable } from './generators/attendance-report';
 import { buildSeatingPlanReportTable } from './generators/seating-plan-report';
 import { buildIncidentReportTable } from './generators/incident-report';
@@ -44,8 +45,21 @@ export class ReportWorkerService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  /**
+   * Time-limited: with Redis unreachable `worker.close()` never settles
+   * (see common/queue/shutdown.ts). In that case don't wait for running
+   * jobs at all (`force`) — they can't report back to Redis anyway, and the
+   * report job row stays RUNNING/PENDING in Postgres.
+   */
   async onModuleDestroy(): Promise<void> {
-    await this.worker?.close();
+    if (!this.worker) return;
+    const redisUp = this.connection.status === 'ready';
+    await settleWithin(
+      this.worker.close(!redisUp),
+      redisUp ? SHUTDOWN_STEP_TIMEOUT_MS : 1_000,
+      'Closing report worker',
+      this.logger,
+    );
   }
 
   private async process(reportJobId: string): Promise<void> {

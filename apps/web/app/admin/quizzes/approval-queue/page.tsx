@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { Button, StatusBadge } from '@/components/ui';
+import { Badge, Button, StatusBadge } from '@/components/ui';
 import { DataTable, type DataTableColumn } from '@/components/data-table/DataTable';
 import { useQuizzes } from '@/lib/queries/useQuizzes';
 import { useSubjects } from '@/lib/queries/useSubjects';
@@ -22,7 +22,20 @@ export default function ApprovalQueuePage() {
   const columns: DataTableColumn<Quiz>[] = [
     { key: 'title', header: 'Title', render: (q) => q.title },
     { key: 'subject', header: 'Subject', render: (q) => subjectById.get(q.subjectId)?.name ?? q.subjectId },
-    { key: 'status', header: 'Status', render: (q) => <StatusBadge status={q.status} /> },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (q) => (
+        <div className="flex flex-col items-start gap-1">
+          <StatusBadge status={q.status} />
+          {(q.waitingForShare ?? []).map((w) => (
+            <Badge key={w.room} color="warning">
+              Waiting for {w.ownerName} to agree to share {w.room}
+            </Badge>
+          ))}
+        </div>
+      ),
+    },
     { key: 'term', header: 'Year / Semester', render: (q) => `${q.academicYear} / Sem ${q.semester}` },
     { key: 'updatedAt', header: 'Submitted', render: (q) => new Date(q.updatedAt).toLocaleDateString() },
   ];

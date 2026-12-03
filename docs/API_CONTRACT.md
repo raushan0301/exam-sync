@@ -142,6 +142,27 @@ Approving a quiz (`POST /quizzes/{id}/approve`) **holds the seats** of its reque
 - **Released** (`RELEASED`, with a reason) when the session is created for a different date or time (`TIME_CHANGED`, faculty notified `ROOM_HOLD_RELEASED`) or the session is cancelled (`SESSION_CANCELLED`). **Consumed** when rooms are allocated to the session. A hold lapses by itself once its exam window has passed.
 - `POST /exam-sessions/{id}/rooms/allocate-preapproved`: a held main room that is unavailable at allocation is replaced by the quiz's backup room automatically; the faculty and every admin are notified (`BACKUP_ROOM_USED`).
 - `GET /quizzes/{id}` includes `roomHolds` (active holds only).
+- **Saved rooms that changed.** `GET /quizzes/{id}/rooms/suggest` and `/exam-sessions/{id}/rooms/suggest` return `savedRooms`: one entry per room in the saved request with `state` (`OK`, `SHARED` = other exams now use some seats, `FULL`, `BLOCKED` with the block `reason`, `INACTIVE`, `NOT_SHARABLE` with why), `fullSeats`, `freeSeats` and `heldBy: [{quizTitle, seats}]`. The screen names a room that vanished and why, warns when a room shrank (with an "add nearest free room" button), and won't save while a fully unusable room is still in the request. `GET /quizzes/{id}/rooms/conflicts` and `/exam-sessions/{id}/rooms/preview` rows add `fullSeats` and `freeSeats` ("3 of 42 seats free").
+
+## Shared Rooms (two exams, one room)
+
+Two **separate** exam sessions of different faculty may use one room at overlapping times when its seats are enough — at most **two exams per room**. The quiz that was in the room first *owns* it; the second quiz must get its faculty's agreement (`room_share_requests`).
+
+- **Asking.** When a quiz is submitted (or its rooms are re-requested while SUBMITTED) and a requested room is already used by another faculty's quiz at an overlapping time (submitted, approved or allocated), a `PENDING` share request is created and the owner gets `ROOM_SHARE_REQUESTED`. Same-faculty quizzes need no agreement. Rooms already shared before this feature count as agreed.
+- **Approval.** `POST /quizzes/{id}/approve` returns `409` ("Waiting for X to agree to share B-107.", `details[].type = ROOM_SHARE_PENDING`) while any request of this quiz is still `PENDING`. After agreement the admin approves as usual. Reject and room swap still work while waiting. `GET /quizzes` rows carry `waitingForShare: [{ownerName, room}]`; `GET /quizzes/{id}` carries `roomShares` (latest per room/quiz pair, `direction` INCOMING/OUTGOING relative to that quiz).
+- **Decline.** The asking quiz returns to `DRAFT` with `roomAdjustmentNote` naming who declined and why, its other pending requests are cancelled, and its faculty gets `ROOM_SHARE_DECLINED`.
+- **Changes.** If the asking quiz changes time, rooms or needs more seats while still overlapping, it is asked again; if it no longer overlaps the agreement closes (`ROOM_SHARE_CLOSED`, info only). Fewer students never re-asks. If the owner's quiz is rejected, its session cancelled or rescheduled, the asking quiz keeps the room alone.
+- **Allocation.** `exam_session_rooms_no_overlap` was dropped; room overlap between sessions is now a seat-capacity check plus the agreement rule (conflict `ROOM_OVERLAP` otherwise).
+- **Seating.** First come, first served: seats used by the other session's plan are skipped. If too few free seats remain, generate returns `409` asking for another room. `GET /seating-plans/{id}` adds `takenByOthers: [{seatId, quizTitle, examSessionId}]`.
+- **Invigilator.** One shared invigilator: assigning (or removing) one in a shared room mirrors it to the partner session, so they can mark attendance and report incidents for both. Watching the same room for both exams is not a double booking. Duties carry `quizzes: [{quizId, title, students}]`; cancelling one session sends `INVIGILATOR_REMOVED` with `remaining_sessions`.
+
+| Method | Endpoint | Auth | Notes |
+|---|---|---|---|
+| GET | `/room-shares` | FACULTY | the caller's requests, INCOMING and OUTGOING, waiting first (max 200) |
+| POST | `/room-shares/{id}/accept` | FACULTY (owner of the room's first quiz) | `409` unless `PENDING`; notifies `ROOM_SHARE_ACCEPTED` |
+| POST | `/room-shares/{id}/decline` | FACULTY (owner) | `{reason}` required (`422` if blank); see Decline above |
+
+`GET /me/nav-counts` adds `room-shares` (requests waiting for the caller's answer).
 
 ## Request More Rooms (during seating)
 
@@ -180,6 +201,7 @@ Notifications: `ROOM_REQUEST_SUBMITTED` (every admin), `ROOM_REQUEST_APPROVED` /
 | Method | Endpoint | Auth | Errors |
 |---|---|---|---|
 | POST | `/exam-sessions/{id}/invigilators` | ADMIN | `{room_id, faculty_id, role}` | `409` overlap (BR-031). Notifies the assigned faculty (`INVIGILATOR_ASSIGNED`); removing the assignment sends `INVIGILATOR_REMOVED`; cancelling the session sends `INVIGILATOR_REMOVED` (cause `SESSION_CANCELLED`) to every invigilator |
+| POST | `/exam-sessions/{id}/invigilators/bulk` | FACULTY (owner) | `{assignments: [{room_id, faculty_id, role}]}` (1–100). **All or nothing**: every room is checked first, then all are written in one transaction; any failure (`404` room not in session, `409` overlap/duplicate, `422` same faculty twice for a room) assigns nothing and the message starts with the room, e.g. "Room B-107: … Nothing was assigned." |
 | GET | `/faculty/{id}/invigilation-duties` | self/ADMIN | — |
 
 ## Attendance
@@ -199,6 +221,8 @@ Notifications: `ROOM_REQUEST_SUBMITTED` (every admin), `ROOM_REQUEST_APPROVED` /
 | PATCH | `/incidents/{id}/status` | ADMIN | `{action: INVESTIGATE\|ESCALATE\|RESOLVE\|DISMISS, resolution?, notes?}` | `422` resolution required for RESOLVE/DISMISS |
 | GET | `/incidents` | ADMIN (all), FACULTY (own reported) | filters: `status, severity, exam_session_id` | — |
 | GET | `/incidents/{id}/history` | ADMIN | — | — |
+
+`POST /incidents/bulk` (FACULTY): the same report for several students — `{exam_session_id, incident_type, severity, description, evidence_metadata?, students: [{student_id, seat_id, quiz_id, room_id?}]}` (1–200). **All or nothing**: every student is checked first (same rules as `POST /incidents`, BR-037), then every incident is written in one transaction, so a failure saves nothing and Submit can be pressed again without duplicates. Errors start with the student's roll number and end "Nothing was reported."
 
 ## Notifications
 

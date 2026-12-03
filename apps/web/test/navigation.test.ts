@@ -48,10 +48,11 @@ describe('nav config data shape', () => {
     expect(item).toBeUndefined();
   });
 
-  it('FACULTY nav has 7 top-level entries including Dashboard and Notifications', () => {
+  it('FACULTY nav has 8 top-level entries including Dashboard, Room Share Requests and Notifications', () => {
     expect(FACULTY_NAV.some((e) => e.label === 'Dashboard')).toBe(true);
     expect(FACULTY_NAV.some((e) => e.label === 'Notifications')).toBe(true);
-    expect(FACULTY_NAV).toHaveLength(7);
+    expect(FACULTY_NAV.some((e) => e.label === 'Room Share Requests')).toBe(true);
+    expect(FACULTY_NAV).toHaveLength(8);
   });
 
   it('STUDENT nav has exactly 2 entries (no schedule/attendance-history pages exist yet, so none are listed)', () => {

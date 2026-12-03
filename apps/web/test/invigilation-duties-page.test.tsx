@@ -117,4 +117,29 @@ describe('FacultyInvigilationDutiesPage', () => {
     await screen.findByText('Active Session');
     expect(screen.queryByRole('heading', { name: 'History' })).not.toBeInTheDocument();
   });
+
+  it('shows two exam sessions sharing the same room at overlapping times as ONE row, with a Mark Attendance button for each', async () => {
+    signInAsFaculty();
+    setMockFaculty([
+      { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Test', departmentId: 'dept-1', employeeCode: 'F001', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
+    ]);
+    setMockRooms([makeRoom()]);
+    setMockExamSessions([
+      makeSession({ id: 'session-a', name: 'DBMS Session', status: 'FINALIZED', startTime: '09:00:00', endTime: '11:00:00' }),
+      makeSession({ id: 'session-b', name: 'OS Session', status: 'FINALIZED', startTime: '10:00:00', endTime: '12:00:00' }),
+    ]);
+    setMockInvigilators([
+      { id: 'inv-a', examSessionId: 'session-a', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
+      { id: 'inv-b', examSessionId: 'session-b', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
+    ]);
+
+    renderWithProviders(<FacultyInvigilationDutiesPage />);
+
+    const group = await screen.findByTestId('duty-group');
+    expect(within(group).getByText('Shared room · 2 exams')).toBeInTheDocument();
+    expect(within(group).getByText('DBMS Session')).toBeInTheDocument();
+    expect(within(group).getByText('OS Session')).toBeInTheDocument();
+    const row = group.closest('tr')!;
+    expect(within(row).getAllByRole('button', { name: /mark attendance/i })).toHaveLength(2);
+  });
 });

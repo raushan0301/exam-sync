@@ -95,6 +95,17 @@ placeholder compose here assumes redis is not publicly reachable.
   (applies pending migrations non-interactively, never generates new ones,
   never prompts) — as opposed to `prisma migrate dev`, which is
   interactive/dev-only and must never run against a production database.
+- **Applied automatically at container start.** The API image's start script
+  (`apps/api/docker-entrypoint.sh`) runs `prisma migrate deploy` before
+  `node dist/main.js`, so a Render deploy applies any new migrations by
+  itself (Render's free plan has no pre-deploy command). It only applies
+  migrations not yet recorded, takes a database lock (safe with two
+  instances starting together), and if a migration fails the container
+  exits instead of serving on an old schema — check the deploy log for
+  "Applying database migrations...". Set `RUN_MIGRATIONS=false` to skip it
+  where migrations run separately (the compose file's `migrate` job does).
+  `DATABASE_URL` must allow migrations: Supabase's session pooler (port
+  5432) works; the transaction pooler (port 6543) does not.
   Verified during this phase:
   - `npx prisma migrate status` against the real dev DB (`exam_sync`, all 21
     migrations) reported "Database schema is up to date!"

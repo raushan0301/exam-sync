@@ -13,11 +13,13 @@ import {
   QuizApprovalAction,
   QuizApprovalHistory,
   QuizStatus,
+  RoomShareStatus,
 } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
+import { RoomSharesService, RoomShareView } from '../../common/room-holds/room-shares.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
 import {
   cursorFindManyArgs,
@@ -56,6 +58,8 @@ export interface ListQuizzesParams {
  */
 export interface QuizWithSchedule extends Quiz {
   examSession: { id: string; status: string } | null;
+  /** Rooms this quiz asked to share where the other faculty hasn't answered yet (admin can't approve until they do). */
+  waitingForShare: { ownerName: string; room: string }[];
 }
 
 export interface QuizAllocatedRoom {
@@ -80,6 +84,8 @@ export interface QuizDetail extends Quiz {
   examSession: { id: string; status: string; rooms: QuizAllocatedRoom[] } | null;
   /** Seats currently held for this quiz (approved, rooms not allocated yet) — main rooms and, when locked, the backup. */
   roomHolds: QuizRoomHold[];
+  /** Requests to share a room with another faculty's quiz — this quiz asking (OUTGOING) or being asked (INCOMING). */
+  roomShares: RoomShareView[];
 }
 
 export interface QuizRoomHold {
@@ -117,6 +123,7 @@ export class QuizzesService {
     private readonly notificationsOutbox: NotificationsOutboxService,
     private readonly enrollmentsService: EnrollmentsService,
     private readonly roomHolds: RoomHoldsService,
+    private readonly roomShares: RoomSharesService,
   ) {}
 
   /**
@@ -246,7 +253,9 @@ export class QuizzesService {
       endTime: h.endTime,
     }));
 
-    return { ...quiz, examSession, roomHolds };
+    const roomShares = await this.roomShares.listForQuiz(this.prisma, id);
+
+    return { ...quiz, examSession, roomHolds, roomShares };
   }
 
   async getBatchIds(quizId: string): Promise<string[]> {
@@ -309,7 +318,29 @@ export class QuizzesService {
       : [];
     const examSessionByQuizId = new Map(attachments.map((a) => [a.quizId, a.examSession]));
 
-    const enriched: QuizWithSchedule[] = rows.map((q) => ({ ...q, examSession: examSessionByQuizId.get(q.id) ?? null }));
+    const submittedIds = rows.filter((q) => q.status === QuizStatus.SUBMITTED).map((q) => q.id);
+    const waiting = submittedIds.length
+      ? await this.prisma.roomShareRequest.findMany({
+          where: { requesterQuizId: { in: submittedIds }, status: RoomShareStatus.PENDING },
+          select: {
+            requesterQuizId: true,
+            ownerFaculty: { select: { name: true } },
+            room: { select: { building: true, roomNumber: true } },
+          },
+        })
+      : [];
+    const waitingByQuizId = new Map<string, { ownerName: string; room: string }[]>();
+    for (const w of waiting ?? []) {
+      const list = waitingByQuizId.get(w.requesterQuizId) ?? [];
+      list.push({ ownerName: w.ownerFaculty.name, room: `${w.room.building}-${w.room.roomNumber}` });
+      waitingByQuizId.set(w.requesterQuizId, list);
+    }
+
+    const enriched: QuizWithSchedule[] = rows.map((q) => ({
+      ...q,
+      examSession: examSessionByQuizId.get(q.id) ?? null,
+      waitingForShare: waitingByQuizId.get(q.id) ?? [],
+    }));
 
     return toPaginatedResult(enriched, limit);
   }
@@ -500,6 +531,9 @@ export class QuizzesService {
       // IncidentsService.notifyAdmins already established for BR-038.
       await this.notifyAdmins(tx, updated);
 
+      // A requested room another faculty's exam already uses at this time needs that faculty's agreement first.
+      await this.roomShares.syncForQuiz(tx, updated.id);
+
       await this.auditHook.record(
         {
           actor,
@@ -545,6 +579,19 @@ export class QuizzesService {
     }
     if (existing.version !== ifMatchVersion) {
       throw new ConflictException('Quiz has been modified since it was last read (version mismatch).');
+    }
+
+    // Rooms shared with another faculty's exam need that faculty's agreement. Re-checked now (someone may have taken
+    // seats since this quiz was submitted); any request still waiting blocks the approval.
+    const waiting = await this.prisma.$transaction((tx) => this.roomShares.syncForQuiz(tx, id), { maxWait: 10_000, timeout: 30_000 });
+    if (waiting.length > 0) {
+      const views = (await this.roomShares.listForQuiz(this.prisma, id)).filter((v) => v.direction === 'OUTGOING' && v.status === 'PENDING');
+      throw new ConflictException({
+        message: views
+          .map((v) => `Waiting for ${v.ownerName} to agree to share ${v.room.building}-${v.room.roomNumber}.`)
+          .join(' '),
+        details: views.map((v) => ({ type: 'ROOM_SHARE_PENDING', roomId: v.room.id, message: `Waiting for ${v.ownerName} ("${v.ownerQuiz.title}") to agree.` })),
+      });
     }
 
     const owningFaculty = await this.facultyService.findById(existing.createdByFacultyId);
@@ -637,6 +684,10 @@ export class QuizzesService {
           where: { id },
           data: { status: QuizStatus.REJECTED, version: { increment: 1 }, ...this.roomNoteData(dto.room_note) },
         });
+
+        // A rejected quiz no longer asks for (or blocks) a shared room.
+        await this.roomShares.cancelPendingFor(tx, [updated.id]);
+        await this.roomShares.resyncRequestersOf(tx, [updated.id]);
 
         await this.approvalHistoryService.record(
           {

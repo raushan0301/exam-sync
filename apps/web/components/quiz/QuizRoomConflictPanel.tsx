@@ -9,6 +9,7 @@ import { useQuizRoomConflicts } from '@/lib/queries/useQuizRoomSuggestions';
 import { useRequestQuizRooms } from '@/lib/mutations/useQuizMutations';
 import { mapError } from '@/lib/error-mapping';
 import type { Quiz, QuizDetail } from '@/lib/queries/types';
+import { SeatsFreeLine } from '@/components/rooms/SeatsFreeLine';
 
 /** "HH:MM" from either a full ISO datetime (preferredTime is stored on the 1970-01-01 base date) or an already-bare "HH:MM[:SS]" string. */
 function toHHMM(time: string): string {
@@ -219,6 +220,7 @@ export function QuizRoomConflictPanel({ quiz, canSwap = false, note: noteProp, o
               </span>
               <span className={r.available ? 'text-success-text' : 'text-danger-text'}>{r.available ? 'Available' : 'Unavailable'}</span>
             </div>
+            <SeatsFreeLine row={r} />
             <SharedRoomNote sharedWith={r.sharedWith} />
             {!r.available && (
               <div className="pl-1 text-xs text-text-muted">
@@ -276,6 +278,7 @@ export function QuizRoomConflictPanel({ quiz, canSwap = false, note: noteProp, o
               )}
             </div>
           </div>
+          <SeatsFreeLine row={data.backupRoom} />
           <SharedRoomNote sharedWith={data.backupRoom.sharedWith} className="mt-1 text-xs text-info-text" />
           {!data.backupRoom.available && data.backupRoom.alternatives && data.backupRoom.alternatives.length > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-2 pl-1 text-xs text-text-muted">

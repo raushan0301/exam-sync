@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
 import { InvigilationService } from './invigilation.service';
+import { AssignInvigilatorsBulkDto } from './dto/assign-invigilators-bulk.dto';
 import { CreateInvigilatorDto } from './dto/create-invigilator.dto';
 import { Roles } from '../../common/auth/roles.decorator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
@@ -14,6 +15,17 @@ import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
 @Controller()
 export class InvigilationController {
   constructor(private readonly invigilationService: InvigilationService) {}
+
+  /** FACULTY only, ownership-gated inside the service. Several rooms at once, all or nothing. */
+  @Roles(ROLE.FACULTY)
+  @Post('exam-sessions/:id/invigilators/bulk')
+  assignMany(
+    @Param('id') id: string,
+    @Body() dto: AssignInvigilatorsBulkDto,
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    return this.invigilationService.assignMany(id, dto.assignments, actor);
+  }
 
   /** FACULTY only, ownership-gated inside the service. */
   @Roles(ROLE.FACULTY)
