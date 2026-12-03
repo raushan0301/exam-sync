@@ -67,7 +67,7 @@ describe('ConflictEngineService — Phase 10 (real BR-019 student-overlap detect
     expect(quizzesService.findById).not.toHaveBeenCalled();
   });
 
-  it('queries for overlap using the union of every quiz\'s eligible roster, excluding the session itself and CANCELLED sessions', async () => {
+  it('queries for overlap using the union of every quiz\'s eligible roster, excluding the session itself and CANCELLED or COMPLETED sessions (a completed exam frees its students)', async () => {
     quizzesService.findById.mockImplementation((id: string) =>
       Promise.resolve({ id, subjectId: `subj-${id}`, academicYear: '2026', semester: 1 }),
     );
@@ -88,7 +88,7 @@ describe('ConflictEngineService — Phase 10 (real BR-019 student-overlap detect
         status: QuizStudentAssignmentStatus.ASSIGNED,
         examSessionId: { not: 's1' },
         examSession: {
-          status: { not: ExamSessionStatus.CANCELLED },
+          status: { notIn: [ExamSessionStatus.CANCELLED, ExamSessionStatus.COMPLETED] },
           sessionDate: SESSION_DATE,
           startTime: { lt: END_11 },
           endTime: { gt: START_10 },

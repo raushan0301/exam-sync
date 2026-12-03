@@ -24,6 +24,12 @@ import { RequestRoomsDto, RejectRoomRequestDto } from './dto/request-rooms.dto';
 /** Never a real exam_session id — see room-suggestion.service.ts's own copy of this constant for why. */
 const NIL_EXAM_SESSION_ID = '00000000-0000-0000-0000-000000000000';
 
+/**
+ * Prisma's default 5 s interactive-transaction limit is too short here: allocation makes ~20 round trips
+ * (locks, conflict checks, one insert per room and per room/quiz), and the deployed API is far from the database.
+ */
+const ROOM_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 60_000 };
+
 function addMinutes(time: Date, minutes: number): Date {
   return new Date(time.getTime() + minutes * 60_000);
 }
@@ -167,7 +173,7 @@ export class RoomAllocationService {
       );
 
       return result;
-    });
+    }, ROOM_TRANSACTION_OPTIONS);
 
     return updated;
   }
@@ -429,7 +435,7 @@ export class RoomAllocationService {
       // their share requests, a newly chosen shared room asks its faculty.
       if (updated.status === 'SUBMITTED') await this.roomShares.syncForQuiz(tx, updated.id);
       return updated;
-    });
+    }, ROOM_TRANSACTION_OPTIONS);
   }
 
   /**
@@ -472,7 +478,7 @@ export class RoomAllocationService {
       );
 
       return result;
-    });
+    }, ROOM_TRANSACTION_OPTIONS);
 
     return updated;
   }
@@ -752,7 +758,7 @@ export class RoomAllocationService {
         if (afterInTransaction) await afterInTransaction(tx);
 
         return updated;
-      })
+      }, ROOM_TRANSACTION_OPTIONS)
       .catch((err) => this.mapExclusionViolation(err));
 
     return updatedSession;

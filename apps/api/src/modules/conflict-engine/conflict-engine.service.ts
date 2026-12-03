@@ -91,7 +91,9 @@ export class ConflictEngineService {
           status: QuizStudentAssignmentStatus.ASSIGNED,
           examSessionId: { not: input.examSessionId },
           examSession: {
-            status: { not: ExamSessionStatus.CANCELLED },
+            // A COMPLETED exam no longer occupies its students: it may have been
+            // finished before its scheduled end, and they are free afterwards.
+            status: { notIn: [ExamSessionStatus.CANCELLED, ExamSessionStatus.COMPLETED] },
             sessionDate: input.sessionDate,
             startTime: { lt: input.endTime },
             endTime: { gt: input.startTime },

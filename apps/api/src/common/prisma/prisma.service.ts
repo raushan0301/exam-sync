@@ -10,6 +10,12 @@ import { PrismaClient } from '@exam-sync/db';
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
 
+  constructor() {
+    // Prisma's 5 s default for interactive transactions is too short for the deployed API, which is far from the
+    // database (every query is a slow round trip). Calls that pass their own options still override this.
+    super({ transactionOptions: { maxWait: 10_000, timeout: 30_000 } });
+  }
+
   async onModuleInit(): Promise<void> {
     await this.$connect();
     this.logger.log('Database connection established.');
