@@ -12,7 +12,9 @@ import { useInvigilationDuties } from '@/lib/queries/useInvigilationDuties';
 import { useSeatingPlan } from '@/lib/queries/useSeatingPlan';
 import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { useSessionAttendance } from '@/lib/queries/useSessionAttendance';
-import { useMarkAttendance, useUpdateAttendance } from '@/lib/mutations/useAttendanceMutations';
+import { useExamSessionRoster } from '@/lib/queries/useExamSessionRoster';
+import { DETAIN_REASON_LABELS } from '@/lib/queries/types';
+import { useMarkAllPresent, useMarkAttendance, useUpdateAttendance } from '@/lib/mutations/useAttendanceMutations';
 import { apiFetch } from '@/lib/api-client';
 import { mapError } from '@/lib/error-mapping';
 import type { Attendance, AttendanceStatus, ExamSessionRoom, SeatingAssignment, SeatingGenerationSummary } from '@/lib/queries/types';
@@ -103,7 +105,37 @@ export default function FacultyAttendanceMarkingPage() {
       ) : (
         visibleRooms.map((room) => <RoomAttendanceCard key={room.id} examSessionId={session.id} session={session} room={room} />)
       )}
+      <DetainedStudentsCard examSessionId={session.id} />
     </div>
+  );
+}
+
+/** Students detained from this exam (not permitted to sit): no seat and no attendance, listed so the invigilator knows. */
+function DetainedStudentsCard({ examSessionId }: { examSessionId: string }) {
+  const detainedQuery = useExamSessionRoster(examSessionId, { status: 'ASSIGNED', detained: true, limit: 200 });
+  const rows = detainedQuery.data?.items ?? [];
+  if (rows.length === 0) return null;
+  return (
+    <Card
+      header={<h3 className="text-sm font-semibold text-text">Detained — not permitted to sit ({rows.length})</h3>}
+      padding="dense"
+    >
+      <p className="mb-2 text-xs text-text-muted">These students have no seat and are not marked present or absent. Do not let them sit the exam.</p>
+      <ul className="flex flex-col divide-y divide-border text-sm" data-testid="detained-list">
+        {rows.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-baseline justify-between gap-2 py-1.5">
+            <span>
+              <span className="font-medium text-text">{r.studentName}</span>{' '}
+              <span className="font-mono text-xs text-text-subtle">{r.studentRollNumber}</span>
+            </span>
+            <span className="text-xs text-danger-text">
+              {r.detainReason ? DETAIN_REASON_LABELS[r.detainReason] : 'Detained'}
+              {r.detainNote ? ` — ${r.detainNote}` : ''}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
@@ -132,6 +164,8 @@ function RoomAttendanceCard({
   const [optimisticStatusBySeatId, setOptimisticStatusBySeatId] = useState<Map<string, AttendanceStatus>>(new Map());
   const markMutation = useMarkAttendance(examSessionId);
   const updateMutation = useUpdateAttendance(examSessionId);
+  const markAllPresentMutation = useMarkAllPresent(examSessionId, room.id);
+  const [autoFillTried, setAutoFillTried] = useState(false);
 
   // Recovers this room's seating-plan id without a list endpoint — see
   // this file's own header comment for why this probe can never create a
@@ -183,6 +217,19 @@ function RoomAttendanceCard({
 
   const assignments = planQuery.data?.assignments ?? [];
   const markedCount = assignments.filter((a) => attendanceBySeatId.has(a.seatId) || optimisticStatusBySeatId.has(a.seatId)).length;
+  const absentCount = assignments.filter(
+    (a) => (optimisticStatusBySeatId.get(a.seatId) ?? attendanceBySeatId.get(a.seatId)?.status) === 'ABSENT',
+  ).length;
+
+  // Everyone starts as Present: once the finalized plan and the attendance list are loaded, any seated student
+  // without a record yet is marked Present in one go (once per visit), so the invigilator only marks absentees.
+  const planFinalized = planQuery.data?.status === 'FINALIZED';
+  const hasUnmarked = assignments.some((a) => !attendanceBySeatId.has(a.seatId));
+  useEffect(() => {
+    if (autoFillTried || !planFinalized || !attendanceQuery.isSuccess || !hasUnmarked) return;
+    setAutoFillTried(true);
+    markAllPresentMutation.mutate();
+  }, [autoFillTried, planFinalized, attendanceQuery.isSuccess, hasUnmarked, markAllPresentMutation]);
 
   return (
     <Card
@@ -230,9 +277,19 @@ function RoomAttendanceCard({
 
         {planId && planQuery.data?.status === 'FINALIZED' && (
           <div className="flex flex-col gap-3">
-            <p className="text-sm text-text-muted">
-              {markedCount} of {assignments.length} marked
+            <Alert color="info" title="All students are marked Present">
+              Mark only the absentees: tap a student&apos;s seat to mark them Absent (it turns red). Tap it again to undo.
+            </Alert>
+            <p className="text-sm text-text-muted" data-testid="attendance-counts">
+              {markAllPresentMutation.isPending
+                ? 'Marking everyone present…'
+                : `${markedCount - absentCount} present · ${absentCount} absent${markedCount < assignments.length ? ` · ${assignments.length - markedCount} not marked` : ''} — ${assignments.length} students`}
             </p>
+            {markAllPresentMutation.isError && (
+              <Alert color="warning" title="Couldn't mark everyone present">
+                {mapError(markAllPresentMutation.error).description} Students not yet marked show grey; tap a seat to mark it.
+              </Alert>
+            )}
             {toggleError && (
               <Alert color="danger" title="Couldn't record attendance">
                 {toggleError}

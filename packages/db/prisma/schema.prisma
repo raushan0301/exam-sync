@@ -855,6 +855,14 @@ enum QuizStudentAssignmentStatus {
   CANCELLED
 }
 
+/// Why a student was detained (not permitted to sit the exam). OTHER needs a note.
+enum DetainReason {
+  ATTENDANCE_SHORTAGE
+  FEE_DUES
+  DISCIPLINARY
+  OTHER
+}
+
 /// Matches ARCHITECTURE.md §P's `quiz_student_assignment(id, quiz_id,
 /// exam_session_id, student_id, status, assigned_at)` with
 /// `UNIQUE(quiz_id, student_id)` — the DB-enforced guarantee that a
@@ -865,15 +873,21 @@ enum QuizStudentAssignmentStatus {
 /// (BR-006/EC-016: cancellation is a status change, never a delete, and a
 /// timestamp of when is the obvious audit-relevant companion field).
 model QuizStudentAssignment {
-  id            String                      @id @default(uuid()) @db.Uuid
-  quizId        String                      @map("quiz_id") @db.Uuid
-  examSessionId String                      @map("exam_session_id") @db.Uuid
-  studentId     String                      @map("student_id") @db.Uuid
-  status        QuizStudentAssignmentStatus @default(ASSIGNED)
-  assignedAt    DateTime                    @default(now()) @map("assigned_at")
-  cancelledAt   DateTime?                   @map("cancelled_at")
-  createdAt     DateTime                    @default(now()) @map("created_at")
-  updatedAt     DateTime                    @updatedAt @map("updated_at")
+  id               String                      @id @default(uuid()) @db.Uuid
+  quizId           String                      @map("quiz_id") @db.Uuid
+  examSessionId    String                      @map("exam_session_id") @db.Uuid
+  studentId        String                      @map("student_id") @db.Uuid
+  status           QuizStudentAssignmentStatus @default(ASSIGNED)
+  assignedAt       DateTime                    @default(now()) @map("assigned_at")
+  cancelledAt      DateTime?                   @map("cancelled_at")
+  /// Set while the student is detained: still ASSIGNED (so they stay on the roster and stay "busy" for clash checks),
+  /// but rooms, seating and attendance leave them out. Cleared again when they are allowed to sit.
+  detainedAt       DateTime?                   @map("detained_at")
+  detainReason     DetainReason?               @map("detain_reason")
+  detainNote       String?                     @map("detain_note")
+  detainedByUserId String?                     @map("detained_by_user_id") @db.Uuid
+  createdAt        DateTime                    @default(now()) @map("created_at")
+  updatedAt        DateTime                    @updatedAt @map("updated_at")
 
   quiz        Quiz        @relation(fields: [quizId], references: [id])
   examSession ExamSession @relation(fields: [examSessionId], references: [id])
@@ -1229,6 +1243,10 @@ enum NotificationEventType {
   ROOM_SHARE_DECLINED
   /// An agreed share ended because the asking quiz no longer overlaps (time or rooms changed) — sent to the first faculty, for information.
   ROOM_SHARE_CLOSED
+  /// A student was detained (not permitted to sit the exam), with the reason — sent to that student.
+  STUDENT_DETAINED
+  /// A detained student was allowed to sit the exam again — sent to that student.
+  STUDENT_DETAIN_LIFTED
 }
 
 /// PUSH is pre-sized (ARCHITECTURE.md §AB's `channel` column lists
@@ -1899,11 +1917,11 @@ model RoomShareRequest {
   createdAt          DateTime        @default(now()) @map("created_at")
   updatedAt          DateTime        @updatedAt @map("updated_at")
 
-  room             Room         @relation(fields: [roomId], references: [id])
-  requesterQuiz    Quiz         @relation("RoomShareRequesterQuiz", fields: [requesterQuizId], references: [id])
-  requesterFaculty Faculty      @relation("RoomShareRequester", fields: [requesterFacultyId], references: [id])
-  ownerQuiz        Quiz         @relation("RoomShareOwnerQuiz", fields: [ownerQuizId], references: [id])
-  ownerFaculty     Faculty      @relation("RoomShareOwner", fields: [ownerFacultyId], references: [id])
+  room             Room    @relation(fields: [roomId], references: [id])
+  requesterQuiz    Quiz    @relation("RoomShareRequesterQuiz", fields: [requesterQuizId], references: [id])
+  requesterFaculty Faculty @relation("RoomShareRequester", fields: [requesterFacultyId], references: [id])
+  ownerQuiz        Quiz    @relation("RoomShareOwnerQuiz", fields: [ownerQuizId], references: [id])
+  ownerFaculty     Faculty @relation("RoomShareOwner", fields: [ownerFacultyId], references: [id])
 
   @@index([ownerFacultyId, status])
   @@index([requesterQuizId, status])

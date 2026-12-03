@@ -16,13 +16,13 @@ function p2002(): Prisma.PrismaClientKnownRequestError {
 
 function buildPrismaMock() {
   const tx = {
-    attendance: { update: jest.fn(), create: jest.fn() },
+    attendance: { update: jest.fn(), create: jest.fn(), createMany: jest.fn() },
     attendanceHistory: { create: jest.fn() },
   };
   return {
-    quizStudentAssignment: { findFirst: jest.fn() },
+    quizStudentAssignment: { findFirst: jest.fn(), findMany: jest.fn() },
     attendance: { findUnique: jest.fn(), findMany: jest.fn(), create: jest.fn() },
-    seatingAssignment: { findFirst: jest.fn() },
+    seatingAssignment: { findFirst: jest.fn(), findMany: jest.fn() },
     examInvigilator: { findFirst: jest.fn(), findMany: jest.fn() },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
@@ -57,6 +57,63 @@ describe('AttendanceService', () => {
       facultyService as unknown as FacultyService,
       studentsService as unknown as StudentsService,
     );
+  });
+
+  describe('markAllPresent — attendance starts as everyone present', () => {
+    it('422s when the session is not IN_PROGRESS', async () => {
+      examSessionsService.findById.mockResolvedValue({ id: 's1', status: ExamSessionStatus.SEATING_GENERATION });
+      await expect(service.markAllPresent('s1', 'room-1', facultyActor)).rejects.toThrow(UnprocessableEntityException);
+    });
+
+    it('403s for a faculty member who does not invigilate the room', async () => {
+      examSessionsService.findById.mockResolvedValue(inProgressSession);
+      facultyService.findByUserId.mockResolvedValue({ id: 'fac-2' });
+      prisma.examInvigilator.findFirst.mockResolvedValue(null);
+      await expect(service.markAllPresent('s1', 'room-1', otherFacultyActor)).rejects.toThrow(ForbiddenException);
+    });
+
+    it('marks every seated, still-unmarked student PRESENT and leaves already-marked ones alone', async () => {
+      examSessionsService.findById.mockResolvedValue(inProgressSession);
+      facultyService.findByUserId.mockResolvedValue({ id: 'fac-1' });
+      prisma.examInvigilator.findFirst.mockResolvedValue({ facultyId: 'fac-1' });
+      prisma.seatingAssignment.findMany.mockResolvedValue([
+        { studentId: 'stu-1', quizId: 'quiz-1', seatId: 'seat-1' },
+        { studentId: 'stu-2', quizId: 'quiz-1', seatId: 'seat-2' },
+      ]);
+      // stu-2 already has attendance, so only stu-1 comes back as unmarked.
+      prisma.quizStudentAssignment.findMany.mockResolvedValue([{ id: 'qsa-1', studentId: 'stu-1', quizId: 'quiz-1' }]);
+      prisma.__tx.attendance.createMany.mockResolvedValue({ count: 1 });
+
+      await expect(service.markAllPresent('s1', 'room-1', facultyActor)).resolves.toEqual({ created: 1 });
+
+      expect(prisma.quizStudentAssignment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ examSessionId: 's1', attendance: null }) }),
+      );
+      expect(prisma.__tx.attendance.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            quizStudentAssignmentId: 'qsa-1',
+            seatId: 'seat-1',
+            status: 'PRESENT',
+            method: 'SEAT_BASED',
+            markedByFacultyId: 'fac-1',
+          },
+        ],
+        skipDuplicates: true,
+      });
+      expect(auditHook.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('does nothing when everyone is already marked', async () => {
+      examSessionsService.findById.mockResolvedValue(inProgressSession);
+      facultyService.findByUserId.mockResolvedValue({ id: 'fac-1' });
+      prisma.examInvigilator.findFirst.mockResolvedValue({ facultyId: 'fac-1' });
+      prisma.seatingAssignment.findMany.mockResolvedValue([{ studentId: 'stu-1', quizId: 'quiz-1', seatId: 'seat-1' }]);
+      prisma.quizStudentAssignment.findMany.mockResolvedValue([]);
+
+      await expect(service.markAllPresent('s1', 'room-1', facultyActor)).resolves.toEqual({ created: 0 });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
   });
 
   describe('mark — BR-032/033/036, invigilator-of-record (FR-037)', () => {

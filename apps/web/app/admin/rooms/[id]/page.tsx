@@ -25,6 +25,7 @@ import { useUpdateRoomSeat, useCreateAvailabilityBlock } from '@/lib/mutations/u
 import { mapError } from '@/lib/error-mapping';
 import { formatTimeRange } from '@/lib/format-time';
 import type { RoomSeat } from '@/lib/queries/types';
+import { SeatGrid, seatBoxClass } from '@/components/seating/SeatGrid';
 
 const blockSchema = z.object({
   date: z.string().min(1, 'Date is required.'),
@@ -110,13 +111,6 @@ function RoomDetailInner({ roomId }: { roomId: string }) {
   const room = roomQuery.data;
   if (!room) return null;
 
-  const seatsByRow = new Map<number, RoomSeat[]>();
-  for (const seat of seatsQuery.data ?? []) {
-    const row = seatsByRow.get(seat.rowIndex) ?? [];
-    row.push(seat);
-    seatsByRow.set(seat.rowIndex, row);
-  }
-  const rowIndices = [...seatsByRow.keys()].sort((a, b) => a - b);
 
   return (
     <div className="flex flex-col gap-4">
@@ -152,29 +146,25 @@ function RoomDetailInner({ roomId }: { roomId: string }) {
         ) : (seatsQuery.data?.length ?? 0) === 0 ? (
           <p className="text-sm text-text-muted">No seats found for this room.</p>
         ) : (
-          <div className="flex flex-col gap-1 overflow-x-auto">
-            {rowIndices.map((rowIdx) => (
-              <div key={rowIdx} className="flex gap-1">
-                {(seatsByRow.get(rowIdx) ?? [])
-                  .sort((a, b) => a.colIndex - b.colIndex)
-                  .map((seat) => (
-                    <button
-                      key={seat.id}
-                      type="button"
-                      onClick={() => setSelectedSeat(seat)}
-                      title={seat.seatLabel}
-                      className={[
-                        'flex h-8 w-8 shrink-0 items-center justify-center rounded border text-[10px] font-mono',
-                        seat.isActive ? 'border-border bg-surface text-text' : 'border-border bg-surface-muted text-text-muted line-through',
-                        seat.isAccessible ? 'ring-2 ring-info' : '',
-                      ].join(' ')}
-                    >
-                      {seat.seatLabel}
-                    </button>
-                  ))}
-              </div>
-            ))}
-          </div>
+          <SeatGrid
+            seats={seatsQuery.data ?? []}
+            renderSeat={(seat) => (
+              <button
+                type="button"
+                onClick={() => setSelectedSeat(seat)}
+                title={seat.seatLabel}
+                className={[
+                  seatBoxClass('sm'),
+                  seat.isActive
+                    ? 'border-border-strong bg-surface text-text hover:border-primary-500 hover:bg-primary-50'
+                    : 'border-dashed border-border bg-neutral-100 text-text-subtle line-through',
+                  seat.isAccessible ? 'ring-2 ring-info-text ring-offset-1' : '',
+                ].join(' ')}
+              >
+                {seat.seatLabel}
+              </button>
+            )}
+          />
         )}
         <p className="mt-2 text-xs text-text-muted">Click a seat to toggle active / accessible. Ringed seats are marked accessible.</p>
       </Card>

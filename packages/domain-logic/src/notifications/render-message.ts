@@ -140,6 +140,19 @@ export function renderMessage(
         body: `${str(payload.owner_name) || 'The other faculty member'} declined to share ${room ? `room ${room}` : 'the room'} with ${q(str(payload.requester_quiz_title))}.${reason ? ` Reason: ${reason}` : ''} Choose another room and submit the quiz again.`,
       };
     }
+    case 'STUDENT_DETAINED': {
+      const note = str(payload.note);
+      return {
+        title: 'Not permitted to sit the exam',
+        body: `You have been detained from ${q(str(payload.quiz_title))} (${str(payload.session_name)}, ${str(payload.session_date)}). Reason: ${str(payload.reason_label)}${note ? ` — ${note}` : ''}. Contact your faculty if you think this is a mistake.`,
+      };
+    }
+    case 'STUDENT_DETAIN_LIFTED': {
+      return {
+        title: 'Permitted to sit the exam',
+        body: `You are now allowed to sit ${q(str(payload.quiz_title))} (${str(payload.session_name)}, ${str(payload.session_date)}). Your seat will be shown once seating is finalized.`,
+      };
+    }
     case 'ROOM_SHARE_CLOSED': {
       const room = str(payload.room_label);
       return {

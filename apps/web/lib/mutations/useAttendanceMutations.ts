@@ -73,3 +73,21 @@ export function useUpdateAttendance(examSessionId: string) {
     },
   });
 }
+
+/**
+ * POST /exam-sessions/{id}/rooms/{roomId}/attendance/mark-all-present — FACULTY (invigilator of that room).
+ * Attendance starts as "everyone present": every seated student in the room without a record yet becomes PRESENT,
+ * so the invigilator only marks the absentees. Already-marked students are untouched; safe to call again.
+ */
+export function useMarkAllPresent(examSessionId: string, roomId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<{ created: number }>(`/exam-sessions/${examSessionId}/rooms/${roomId}/attendance/mark-all-present`, {
+        method: 'POST',
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'attendance', examSessionId] });
+    },
+  });
+}

@@ -879,7 +879,8 @@ export class RoomAllocationService {
   private async getStudentGroupsByQuiz(examSessionId: string): Promise<StudentGroup[]> {
     const grouped = await this.prisma.quizStudentAssignment.groupBy({
       by: ['quizId'],
-      where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED },
+      // Detained students do not sit, so they get no room space.
+      where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
       _count: { studentId: true },
     });
     return grouped

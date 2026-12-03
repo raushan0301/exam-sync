@@ -284,13 +284,17 @@ export class StudentAssignmentService {
   async getRoster(
     examSessionId: string,
     actor: AuthenticatedUser,
-    params: PaginationParams & { status?: QuizStudentAssignmentStatus },
+    params: PaginationParams & { status?: QuizStudentAssignmentStatus; detained?: boolean },
   ): Promise<PaginatedResult<QuizStudentAssignment & { quizTitle: string; studentName: string; studentRollNumber: string }>> {
     await this.examSessionsService.findByIdScoped(examSessionId, actor);
 
     const limit = resolveLimit(params.limit);
     const rows = await this.prisma.quizStudentAssignment.findMany({
-      where: { examSessionId, ...(params.status ? { status: params.status } : {}) },
+      where: {
+        examSessionId,
+        ...(params.status ? { status: params.status } : {}),
+        ...(params.detained === undefined ? {} : { detainedAt: params.detained ? { not: null } : null }),
+      },
       orderBy: { id: 'asc' },
       // Joined for display labels below. Session cancellation detaches
       // every quiz (`isActiveAttachment: false`), so a roster row's quiz

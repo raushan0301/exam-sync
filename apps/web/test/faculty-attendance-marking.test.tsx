@@ -143,29 +143,31 @@ function setUpBaseFixtures(sessionOverrides: Partial<MockExamSession> = {}) {
 }
 
 describe('Faculty attendance marking', () => {
-  it('toggles attendance directly on seat click (Present on first click, no separate panel) and updates the seat color / progress', async () => {
+  it('marks everyone Present on open, with a note to mark only the absentees', async () => {
     setUpBaseFixtures();
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
     await screen.findByText(/midterm session — attendance/i);
-
-    expect(await screen.findByText('0 of 1 marked')).toBeInTheDocument();
-
-    const seatButton = await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance not yet marked/i);
-    await userEvent.click(seatButton);
-
-    await waitFor(() => expect(screen.getByText('1 of 1 marked')).toBeInTheDocument());
+    expect(await screen.findByText(/all students are marked present/i)).toBeInTheDocument();
     expect(await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance present/i)).toBeInTheDocument();
-    // No quick-mark panel/dialog for the unlocked case — the click itself is the mark.
+    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('1 present · 0 absent — 1 students'));
+
+    // One tap marks the absentee, no panel involved.
+    await userEvent.click(screen.getByLabelText(/seat a1, jane doe \(r001\), attendance present/i));
+    expect(await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('0 present · 1 absent'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('updates the seat color/tooltip the instant it is clicked, before the mark request resolves (optimistic, no visible lag)', async () => {
     setUpBaseFixtures();
+    setMockAttendance([
+      { id: 'att-1', quizStudentAssignmentId: 'roster-1', seatId: 'seat-0-0', status: 'PRESENT', method: 'SEAT_BASED', markedByFacultyId: 'fac-1', markedAt: NOW, locked: false, createdAt: NOW, updatedAt: NOW },
+    ]);
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
     await screen.findByText(/midterm session — attendance/i);
-    const seatButton = await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance not yet marked/i);
+    const seatButton = await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance present/i);
 
     await userEvent.click(seatButton);
 
@@ -173,7 +175,7 @@ describe('Faculty attendance marking', () => {
     // already be reflected by the time the click's synchronous state
     // update has flushed, independent of whether the network request
     // backing it has completed yet.
-    expect(screen.getByLabelText(/seat a1, jane doe \(r001\), attendance present/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/seat a1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
   });
 
   it('toggles Present -> Absent on a second click of an already-marked, unlocked seat', async () => {
@@ -225,7 +227,7 @@ describe('Faculty attendance marking', () => {
     expect(within(panel).getByRole('button', { name: /^absent$/i })).toBeEnabled();
     await userEvent.click(within(panel).getByRole('button', { name: /^absent$/i }));
 
-    await waitFor(() => expect(screen.getByText('1 of 1 marked')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('0 present · 1 absent'));
   });
 });
 

@@ -577,11 +577,17 @@ export class SeatingEngineService {
       orderBy: [{ quizId: 'asc' }, { studentId: 'asc' }],
     });
     if (explicitMembers.length > 0) {
+      const detained = await this.prisma.quizStudentAssignment.findMany({
+        where: { examSessionId, detainedAt: { not: null } },
+        select: { quizId: true, studentId: true },
+      });
+      const detainedKeys = new Set(detained.map((d) => `${d.quizId}:${d.studentId}`));
       const subjectByQuiz = new Map<string, string>();
       for (const quizId of new Set(explicitMembers.map((m) => m.quizId))) {
         subjectByQuiz.set(quizId, (await this.quizzesService.findById(quizId)).subjectId);
       }
       for (const member of explicitMembers) {
+        if (detainedKeys.has(`${member.quizId}:${member.studentId}`)) continue; // detained: not seated
         if (seenStudentIds.has(member.studentId)) continue; // BR-025: one seat per plan
         seenStudentIds.add(member.studentId);
         students.push({
@@ -614,7 +620,8 @@ export class SeatingEngineService {
       }
 
       const assignedStudents = await this.prisma.quizStudentAssignment.findMany({
-        where: { examSessionId, quizId: entry.quizId, status: QuizStudentAssignmentStatus.ASSIGNED },
+        // Detained students are not seated (the room's share was sized without them).
+        where: { examSessionId, quizId: entry.quizId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
         orderBy: { studentId: 'asc' },
         select: { studentId: true },
       });

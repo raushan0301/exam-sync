@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import type { Attendance, AttendanceStatus, SeatingAssignment } from '@/lib/queries/types';
+import { SeatGrid, seatBoxClass } from './SeatGrid';
 
 export interface SeatMapProps {
   /** Every seat in the room (active + inactive) — from `useRoomSeats`, same shape `app/admin/rooms/[id]` already renders. */
@@ -131,16 +132,6 @@ export function SeatMap({
     return map;
   }, [assignments]);
 
-  const seatsByRow = useMemo(() => {
-    const map = new Map<number, typeof seats>();
-    for (const seat of seats) {
-      const row = map.get(seat.rowIndex) ?? [];
-      row.push(seat);
-      map.set(seat.rowIndex, row);
-    }
-    return map;
-  }, [seats]);
-  const rowIndices = [...seatsByRow.keys()].sort((a, b) => a - b);
 
   const legendEntries = useMemo(() => {
     const seen = new Map<string, string>();
@@ -159,6 +150,14 @@ export function SeatMap({
 
   const isAttendanceMode = coloring === 'attendance';
   const isIncidentMode = coloring === 'incident';
+  // Attendance and incident picking are touch flows (live exam room): wide ≥44px cells showing the student's name
+  // (roll number on hover) instead of the seat label. Review screens stay compact with seat labels.
+  const showNames = isAttendanceMode || isIncidentMode;
+  const gridSize = showNames ? 'name' : 'sm';
+  const activeSeats = seats.filter((s) => s.isActive);
+  const activeSeatCount = activeSeats.length;
+  const occupiedCount = activeSeats.filter((s) => assignmentBySeatId.has(s.id)).length;
+  const takenCount = activeSeats.filter((s) => !assignmentBySeatId.has(s.id) && takenBySeatId.has(s.id)).length;
 
   function effectiveStatus(seatId: string): AttendanceStatus | undefined {
     return attendanceOverrideBySeatId?.get(seatId) ?? attendanceBySeatId?.get(seatId)?.status;
@@ -203,62 +202,65 @@ export function SeatMap({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1 overflow-x-auto">
-        {rowIndices.map((rowIdx) => (
-          <div key={rowIdx} className="flex gap-1">
-            {(seatsByRow.get(rowIdx) ?? [])
-              .sort((a, b) => a.colIndex - b.colIndex)
-              .map((seat) => {
-                // Inactive/nonexistent seats render as a gap, not a colored box.
-                if (!seat.isActive) {
-                  return <div key={seat.id} className="h-8 w-8 shrink-0" aria-hidden="true" />;
-                }
-                const assignment = assignmentBySeatId.get(seat.id);
-                const takenBy = assignment ? undefined : takenBySeatId.get(seat.id);
-                if (takenBy) {
-                  const size = isAttendanceMode || isIncidentMode ? 'h-11 w-11 text-xs' : 'h-8 w-8 text-[10px]';
-                  return (
-                    <div
-                      key={seat.id}
-                      role="img"
-                      data-testid="seat-taken-by-other"
-                      title={`Seat ${seat.seatLabel} — used by ${takenBy}`}
-                      aria-label={`Seat ${seat.seatLabel}, used by another exam: ${takenBy}`}
-                      className={`flex shrink-0 items-center justify-center rounded border border-dashed font-mono text-text-subtle ${size}`}
-                      style={{ backgroundColor: TAKEN_BY_OTHERS_COLOR, borderColor: '#9ca3af' }}
-                    >
-                      {seat.seatLabel}
-                    </div>
-                  );
-                }
-                const color = seatColor(assignment, seat.id);
-                // Attendance mode needs real touch targets (mobile, live exam
-                // room per FRONTEND_UX_ARCHITECTURE.md §12) — bump from the
-                // M8 8x8 (32px) box to a ≥44px hit target; subject mode stays
-                // compact since it is desktop-review-only, never a touch flow.
-                const sizeClass = isAttendanceMode || isIncidentMode ? 'h-11 w-11 text-xs' : 'h-8 w-8 text-[10px]';
-                return (
-                  <button
-                    key={seat.id}
-                    type="button"
-                    onClick={() => onSeatClick(seat.id, assignment)}
-                    title={assignment ? seatLabel(assignment, seat.id, seat.seatLabel) : seat.seatLabel}
-                    aria-label={seatLabel(assignment, seat.id, seat.seatLabel)}
-                    className={[
-                      'flex shrink-0 items-center justify-center rounded border font-mono',
-                      sizeClass,
-                      assignment ? 'cursor-pointer text-white' : 'cursor-default border-border bg-surface text-text-muted',
-                      seat.isAccessible ? 'ring-2 ring-info' : '',
-                    ].join(' ')}
-                    style={color ? { backgroundColor: color, borderColor: color } : undefined}
-                  >
-                    {seat.seatLabel}
-                  </button>
-                );
-              })}
-          </div>
-        ))}
-      </div>
+      <SeatGrid
+        seats={seats}
+        size={gridSize}
+        renderSeat={(seat) => {
+          // Inactive/nonexistent seats stay a blank cell, not a colored box.
+          if (!seat.isActive) return null;
+          const assignment = assignmentBySeatId.get(seat.id);
+          const takenBy = assignment ? undefined : takenBySeatId.get(seat.id);
+          if (takenBy) {
+            return (
+              <div
+                role="img"
+                data-testid="seat-taken-by-other"
+                title={`Seat ${seat.seatLabel} — used by ${takenBy}`}
+                aria-label={`Seat ${seat.seatLabel}, used by another exam: ${takenBy}`}
+                className={`${seatBoxClass(gridSize)} border-dashed text-text-subtle`}
+                style={{ backgroundColor: TAKEN_BY_OTHERS_COLOR, borderColor: '#9ca3af' }}
+              >
+                {seat.seatLabel}
+              </div>
+            );
+          }
+          const color = seatColor(assignment, seat.id);
+          return (
+            <button
+              type="button"
+              onClick={() => onSeatClick(seat.id, assignment)}
+              title={
+                assignment
+                  ? showNames
+                    ? `Roll No. ${assignment.student.rollNumber} — ${assignment.student.name} · Seat ${seat.seatLabel}`
+                    : seatLabel(assignment, seat.id, seat.seatLabel)
+                  : `Seat ${seat.seatLabel}, empty`
+              }
+              aria-label={seatLabel(assignment, seat.id, seat.seatLabel)}
+              className={[
+                seatBoxClass(gridSize),
+                assignment
+                  ? 'cursor-pointer text-white shadow-sm hover:-translate-y-px hover:shadow-md hover:brightness-110'
+                  : 'cursor-default border-border bg-surface text-text-subtle',
+                seat.isAccessible ? 'ring-2 ring-info-text ring-offset-1' : '',
+                openSeatId === seat.id ? 'ring-2 ring-neutral-900 ring-offset-1' : '',
+              ].join(' ')}
+              style={color ? { backgroundColor: color, borderColor: color } : undefined}
+            >
+              {showNames && assignment ? (
+                <span className="line-clamp-2 break-words">{assignment.student.name}</span>
+              ) : (
+                <span className={showNames ? 'font-mono text-text-subtle/70' : undefined}>{seat.seatLabel}</span>
+              )}
+            </button>
+          );
+        }}
+      />
+
+      <p className="text-xs text-text-muted" data-testid="seat-summary">
+        {activeSeatCount} seats · {occupiedCount} occupied · {activeSeatCount - occupiedCount - takenCount} empty
+        {takenCount > 0 ? ` · ${takenCount} used by another exam` : ''}
+      </p>
 
       {isAttendanceMode ? (
         <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
@@ -277,7 +279,7 @@ export function SeatMap({
             <span className="inline-block h-3 w-3 rounded-sm border border-border bg-surface" aria-hidden="true" />
             Empty
           </span>
-          <span className="text-text-subtle">Click a seat to toggle Present/Absent — hover for roll no. &amp; name.</span>
+          <span className="text-text-subtle">Everyone starts Present — tap a student to mark Absent, tap again to undo. Hover a name for the roll no.</span>
         </div>
       ) : isIncidentMode ? (
         <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">

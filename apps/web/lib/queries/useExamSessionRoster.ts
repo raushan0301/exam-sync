@@ -8,6 +8,8 @@ import type { PaginatedResult, QuizStudentAssignmentStatus, RosterEntry } from '
 
 export interface UseExamSessionRosterParams {
   status?: QuizStudentAssignmentStatus;
+  /** true = only detained students, false = only students who sit. */
+  detained?: boolean;
   cursor?: string;
   limit?: number;
 }
@@ -16,6 +18,7 @@ export interface UseExamSessionRosterParams {
 export function useExamSessionRoster(examSessionId: string | undefined, params: UseExamSessionRosterParams = {}) {
   const query: Record<string, string | undefined> = {
     status: params.status,
+    detained: params.detained === undefined ? undefined : String(params.detained),
     cursor: params.cursor,
     limit: params.limit ? String(params.limit) : undefined,
   };

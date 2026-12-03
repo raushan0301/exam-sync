@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, ConfirmationDialog, EmptyState, ErrorState, Select, SkeletonText, StatusBadge } from '@/components/ui';
 import { SeatMap } from '@/components/seating/SeatMap';
-import { PrintSeatingPlan } from '@/components/seating/PrintSeatingPlan';
+import { PrintSeatingPlan, PrintSeatingPlans } from '@/components/seating/PrintSeatingPlan';
 import { apiFetch } from '@/lib/api-client';
 import { hasStoredSession } from '@/lib/token-storage';
 import { queryKeys } from '@/lib/queries/queryKeys';
@@ -20,7 +20,7 @@ import {
   isFinalizeHardViolations409,
 } from '@/lib/mutations/useSeatingMutations';
 import { mapError } from '@/lib/error-mapping';
-import type { ExamSessionDetail, ExamSessionRoom, SeatingAssignment, SeatingGenerationSummary, SeatingPlan, SeatingStrategyName } from '@/lib/queries/types';
+import type { ExamSessionDetail, RoomSeat, ExamSessionRoom, SeatingAssignment, SeatingGenerationSummary, SeatingPlan, SeatingStrategyName } from '@/lib/queries/types';
 
 const STRATEGY_OPTIONS: { value: SeatingStrategyName; label: string; description: string }[] = [
   { value: 'SEQUENTIAL', label: 'Sequential', description: 'Fills seats row by row in roster order — no mixing.' },
@@ -115,6 +115,16 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
     })),
   });
 
+  // Seats of every room, for "Print All Rooms" (same cache entries each room card's own `useRoomSeats` uses).
+  const roomSeatQueries = useQueries({
+    queries: session.rooms.map((room) => ({
+      queryKey: queryKeys.roomSeats(room.id),
+      queryFn: () => apiFetch<RoomSeat[]>(`/rooms/${room.id}/seats`),
+      enabled: hasStoredSession() && !!room.id,
+      staleTime: 30_000,
+    })),
+  });
+
   if (session.rooms.length === 0) {
     return <EmptyState title="No rooms allocated yet" description="Allocate rooms to this session before seating can be generated." />;
   }
@@ -125,6 +135,21 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
     .filter((p): p is SeatingPlan => !!p && p.status === 'VALIDATED');
   const finalizedCount = planDetailQueries.filter((q) => q.data?.status === 'FINALIZED').length;
   const nonFinalizedRoomsCount = session.rooms.length - finalizedCount;
+
+  const printSheets = session.rooms.flatMap((room, i) => {
+    const plan = planDetailQueries[i]?.data;
+    if (!plan || plan.assignments.length === 0) return [];
+    return [
+      {
+        room,
+        seats: roomSeatQueries[i]?.data ?? [],
+        assignments: plan.assignments,
+        takenByOthers: plan.takenByOthers,
+        statusLabel: plan.status === 'FINALIZED' ? 'Finalized' : 'Draft — not finalized yet',
+      },
+    ];
+  });
+  const printSeatsLoading = roomSeatQueries.some((q) => q.isLoading);
 
   async function onGenerateAll() {
     setBulkError(null);
@@ -284,6 +309,20 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
         loading={bulkFinalizing}
         onConfirm={onFinalizeAll}
       />
+
+      {session.rooms.length > 1 && printSheets.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-4 py-3">
+          <p className="text-sm text-text-muted">
+            Print the seating plans of all {printSheets.length === session.rooms.length ? '' : `${printSheets.length} seated `}rooms together — one page per room.
+          </p>
+          <PrintSeatingPlans
+            session={session}
+            sheets={printSheets}
+            label={`Print All Rooms (${printSheets.length})`}
+            disabled={printSeatsLoading}
+          />
+        </div>
+      )}
 
       {session.rooms.map((room) => (
         <RoomSeatingCard key={room.id} session={session} room={room} readOnly={readOnly} paused={paused} onRequestMoreRooms={onRequestMoreRooms} />
@@ -624,7 +663,7 @@ function RoomSeatingCard({
               <SkeletonText lines={4} />
             ) : view === 'grid' ? (
               <div className="flex flex-col gap-1">
-                <p className="text-xs text-text-muted">Room {room.roomNumber} · Building {room.building} — front of the room at the top</p>
+                <p className="text-xs text-text-muted">Room {room.roomNumber} · Building {room.building}</p>
                 <SeatMap seats={seatsQuery.data ?? []} assignments={plan.assignments} coloring="subject" takenByOthers={plan.takenByOthers} />
               </div>
             ) : (

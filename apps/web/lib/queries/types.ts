@@ -609,6 +609,15 @@ export type QuizStudentAssignmentStatus = 'ASSIGNED' | 'WAITLISTED' | 'CANCELLED
  * `getRoster`), no joined student name/roll-number — callers join against
  * `useStudents`' cache/list themselves.
  */
+export type DetainReason = 'ATTENDANCE_SHORTAGE' | 'FEE_DUES' | 'DISCIPLINARY' | 'OTHER';
+
+export const DETAIN_REASON_LABELS: Record<DetainReason, string> = {
+  ATTENDANCE_SHORTAGE: 'Attendance shortage',
+  FEE_DUES: 'Fee dues',
+  DISCIPLINARY: 'Disciplinary action',
+  OTHER: 'Other',
+};
+
 export interface RosterEntry {
   id: string;
   quizId: string;
@@ -617,6 +626,10 @@ export interface RosterEntry {
   status: QuizStudentAssignmentStatus;
   assignedAt: string;
   cancelledAt: string | null;
+  /** Set while the student is detained (not permitted to sit); rooms, seating and attendance leave them out. */
+  detainedAt?: string | null;
+  detainReason?: DetainReason | null;
+  detainNote?: string | null;
   createdAt: string;
   updatedAt: string;
   /** Resolved off this row's own quiz/student relations — stays correct even after the quiz is detached (e.g. session cancellation), unlike cross-referencing the exam session's current `quizzes` list. */

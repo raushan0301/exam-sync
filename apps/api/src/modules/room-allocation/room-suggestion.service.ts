@@ -143,7 +143,7 @@ export class RoomSuggestionService {
     }
 
     const totalStudents = await this.prisma.quizStudentAssignment.count({
-      where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED },
+      where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null }, // detained students do not sit
     });
     if (totalStudents === 0) {
       throw new ConflictException('This session has no ASSIGNED students to size room suggestions for.');

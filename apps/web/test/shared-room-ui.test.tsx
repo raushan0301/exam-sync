@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { groupDutiesByRoom } from '@/lib/group-duties';
 import { SeatMap } from '@/components/seating/SeatMap';
-import { PrintSeatingPlan, SeatingPrintSheet } from '@/components/seating/PrintSeatingPlan';
+import { PrintSeatingPlan, PrintSeatingPlans, SeatingPrintSheet } from '@/components/seating/PrintSeatingPlan';
 import type { InvigilatorDuty, SeatingAssignment } from '@/lib/queries/types';
 
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -113,6 +113,34 @@ describe('Seating plan print', () => {
     expect(screen.getByTestId('seating-print-sheet')).toBeInTheDocument();
     vi.advanceTimersByTime(100);
     expect(print).toHaveBeenCalled();
+    print.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it('prints every seated room on its own page with Print All Rooms', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {});
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(
+      <PrintSeatingPlans
+        session={session}
+        label="Print All Rooms (2)"
+        sheets={[
+          { room, seats, assignments: [assignment('seat-1', 'R1', 'Asha')] },
+          { room: { building: 'B', roomNumber: '108' }, seats, assignments: [assignment('seat-3', 'R2', 'Bina')] },
+          // A room with nobody seated is left out.
+          { room: { building: 'B', roomNumber: '109' }, seats, assignments: [] },
+        ]}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Print All Rooms (2)' }));
+    const sheet = screen.getByTestId('seating-print-sheet');
+    expect(within(sheet).getByRole('heading', { name: 'Seating Plan — Room B-107' })).toBeInTheDocument();
+    expect(within(sheet).getByRole('heading', { name: 'Seating Plan — Room B-108' })).toBeInTheDocument();
+    expect(within(sheet).queryByRole('heading', { name: 'Seating Plan — Room B-109' })).toBeNull();
+    vi.advanceTimersByTime(100);
+    expect(print).toHaveBeenCalledTimes(1);
     print.mockRestore();
     vi.useRealTimers();
   });

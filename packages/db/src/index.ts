@@ -14,6 +14,7 @@ export {
   RoomRequestTrigger,
   RoomShareStatus,
   QuizStudentAssignmentStatus,
+  DetainReason,
   RoomStatus,
   SeatingStrategy,
   SeatingPlanStatus,

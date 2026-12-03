@@ -21,6 +21,12 @@ export class AttendanceController {
     return this.attendanceService.mark(id, dto, actor);
   }
 
+  @Roles(ROLE.FACULTY)
+  @Post('exam-sessions/:id/rooms/:roomId/attendance/mark-all-present')
+  markAllPresent(@Param('id') id: string, @Param('roomId') roomId: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.attendanceService.markAllPresent(id, roomId, actor);
+  }
+
   @Roles(ROLE.ADMIN, ROLE.FACULTY)
   @Patch('attendance/:id')
   update(@Param('id') id: string, @Body() dto: UpdateAttendanceDto, @CurrentUser() actor: AuthenticatedUser) {

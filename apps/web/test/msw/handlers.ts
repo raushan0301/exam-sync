@@ -560,6 +560,9 @@ export interface MockRosterEntry {
   status: 'ASSIGNED' | 'WAITLISTED' | 'CANCELLED';
   assignedAt: string;
   cancelledAt: string | null;
+  detainedAt?: string | null;
+  detainReason?: 'ATTENDANCE_SHORTAGE' | 'FEE_DUES' | 'DISCIPLINARY' | 'OTHER' | null;
+  detainNote?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -2291,6 +2294,9 @@ export const handlers = [
     const status = url.searchParams.get('status');
     let items = ROSTER.filter((r) => r.examSessionId === params.id);
     if (status) items = items.filter((r) => r.status === status);
+    const detained = url.searchParams.get('detained');
+    if (detained === 'true') items = items.filter((r) => !!r.detainedAt);
+    if (detained === 'false') items = items.filter((r) => !r.detainedAt);
     // Mirrors the real backend's join (StudentAssignmentService.getRoster)
     // so the roster response resolves human-readable labels the same way
     // in tests — including for a detached quiz (e.g. after cancellation),
@@ -2307,6 +2313,40 @@ export const handlers = [
       };
     });
     return HttpResponse.json({ items: withLabels, next_cursor: null });
+  }),
+
+  // Registered before `/roster/:studentId` so "detain" / "allow" are not read as a student id.
+  http.post(`${API_BASE_URL}/exam-sessions/:id/roster/detain`, async ({ request, params }) => {
+    const body = (await request.json()) as {
+      entries: { student_id: string; quiz_id: string }[];
+      reason: NonNullable<MockRosterEntry['detainReason']>;
+      note?: string;
+    };
+    if (body.reason === 'OTHER' && !body.note?.trim()) {
+      return HttpResponse.json({ message: 'Please describe the reason when choosing "Other".' }, { status: 400 });
+    }
+    let changed = 0;
+    ROSTER = ROSTER.map((r) => {
+      const hit = r.examSessionId === params.id && r.status === 'ASSIGNED' && !r.detainedAt &&
+        body.entries.some((e) => e.student_id === r.studentId && e.quiz_id === r.quizId);
+      if (!hit) return r;
+      changed += 1;
+      return { ...r, detainedAt: NOW(), detainReason: body.reason, detainNote: body.note?.trim() || null, updatedAt: NOW() };
+    });
+    return HttpResponse.json({ changed, seatingReset: false });
+  }),
+
+  http.post(`${API_BASE_URL}/exam-sessions/:id/roster/allow`, async ({ request, params }) => {
+    const body = (await request.json()) as { entries: { student_id: string; quiz_id: string }[] };
+    let changed = 0;
+    ROSTER = ROSTER.map((r) => {
+      const hit = r.examSessionId === params.id && !!r.detainedAt &&
+        body.entries.some((e) => e.student_id === r.studentId && e.quiz_id === r.quizId);
+      if (!hit) return r;
+      changed += 1;
+      return { ...r, detainedAt: null, detainReason: null, detainNote: null, updatedAt: NOW() };
+    });
+    return HttpResponse.json({ changed, seatingReset: false });
   }),
 
   http.post(`${API_BASE_URL}/exam-sessions/:id/roster/:studentId`, async ({ request, params }) => {
@@ -2735,6 +2775,45 @@ export const handlers = [
     };
     ATTENDANCE = [...ATTENDANCE, created];
     return HttpResponse.json(created, { status: 201 });
+  }),
+
+  http.post(`${API_BASE_URL}/exam-sessions/:id/rooms/:roomId/attendance/mark-all-present`, ({ request, params }) => {
+    const user = userFromAuthHeader(request);
+    if (!user) return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
+    const session = EXAM_SESSIONS.find((s) => s.id === params.id);
+    if (!session) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
+    if (session.status !== 'IN_PROGRESS') {
+      return HttpResponse.json(
+        { message: `Exam session is in status "${session.status}" — attendance can only be marked while IN_PROGRESS (BR-032).` },
+        { status: 422 },
+      );
+    }
+    let created = 0;
+    for (const sa of SEATING_ASSIGNMENTS) {
+      const plan = SEATING_PLANS.find((p) => p.id === sa.seatingPlanId);
+      if (!plan || plan.examSessionId !== session.id || plan.status !== 'FINALIZED' || plan.roomId !== params.roomId) continue;
+      const assignment = ROSTER.find(
+        (r) => r.examSessionId === session.id && r.studentId === sa.studentId && r.quizId === sa.quizId && r.status === 'ASSIGNED',
+      );
+      if (!assignment || ATTENDANCE.some((a) => a.quizStudentAssignmentId === assignment.id)) continue;
+      ATTENDANCE = [
+        ...ATTENDANCE,
+        {
+          id: nextId('attendance'),
+          quizStudentAssignmentId: assignment.id,
+          seatId: sa.seatId,
+          status: 'PRESENT',
+          method: 'SEAT_BASED',
+          markedByFacultyId: user.id,
+          markedAt: NOW(),
+          locked: false,
+          createdAt: NOW(),
+          updatedAt: NOW(),
+        },
+      ];
+      created += 1;
+    }
+    return HttpResponse.json({ created }, { status: 201 });
   }),
 
   http.patch(`${API_BASE_URL}/attendance/:id`, async ({ request, params }) => {

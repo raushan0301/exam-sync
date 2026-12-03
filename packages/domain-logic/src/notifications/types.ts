@@ -32,7 +32,9 @@ export type NotificationEventTypeName =
   | 'ROOM_SHARE_REQUESTED'
   | 'ROOM_SHARE_ACCEPTED'
   | 'ROOM_SHARE_DECLINED'
-  | 'ROOM_SHARE_CLOSED';
+  | 'ROOM_SHARE_CLOSED'
+  | 'STUDENT_DETAINED'
+  | 'STUDENT_DETAIN_LIFTED';
 
 export interface RenderedMessage {
   title: string;

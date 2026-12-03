@@ -3,6 +3,7 @@
 import { SkeletonText, ErrorState } from '@/components/ui';
 import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { mapError } from '@/lib/error-mapping';
+import { SeatGrid, seatBoxClass } from '@/components/seating/SeatGrid';
 
 export interface IncidentSeatHighlightProps {
   roomId: string;
@@ -37,40 +38,26 @@ export function IncidentSeatHighlight({ roomId, seatId, studentLabel }: Incident
   const seats = seatsQuery.data ?? [];
   if (seats.length === 0) return null;
 
-  const seatsByRow = new Map<number, typeof seats>();
-  for (const seat of seats) {
-    const row = seatsByRow.get(seat.rowIndex) ?? [];
-    row.push(seat);
-    seatsByRow.set(seat.rowIndex, row);
-  }
-  const rowIndices = [...seatsByRow.keys()].sort((a, b) => a - b);
-
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-col gap-1 overflow-x-auto">
-        {rowIndices.map((rowIdx) => (
-          <div key={rowIdx} className="flex gap-1">
-            {(seatsByRow.get(rowIdx) ?? [])
-              .sort((a, b) => a.colIndex - b.colIndex)
-              .map((seat) => {
-                const isTarget = seat.id === seatId;
-                return (
-                  <div
-                    key={seat.id}
-                    title={isTarget ? `Seat ${seat.seatLabel}${studentLabel ? ` — ${studentLabel}` : ''}` : seat.seatLabel}
-                    aria-label={isTarget ? `Seat ${seat.seatLabel}, the seat this incident concerns${studentLabel ? `, ${studentLabel}` : ''}` : `Seat ${seat.seatLabel}`}
-                    className={[
-                      'flex h-8 w-8 shrink-0 items-center justify-center rounded border font-mono text-[10px]',
-                      isTarget ? 'border-danger-border bg-danger-text text-white' : 'border-border bg-surface text-text-muted',
-                    ].join(' ')}
-                  >
-                    {seat.seatLabel}
-                  </div>
-                );
-              })}
-          </div>
-        ))}
-      </div>
+      <SeatGrid
+        seats={seats}
+        renderSeat={(seat) => {
+          const isTarget = seat.id === seatId;
+          return (
+            <div
+              title={isTarget ? `Seat ${seat.seatLabel}${studentLabel ? ` — ${studentLabel}` : ''}` : seat.seatLabel}
+              aria-label={isTarget ? `Seat ${seat.seatLabel}, the seat this incident concerns${studentLabel ? `, ${studentLabel}` : ''}` : `Seat ${seat.seatLabel}`}
+              className={[
+                seatBoxClass('sm'),
+                isTarget ? 'border-danger-text bg-danger-text text-white shadow-md ring-2 ring-danger-border ring-offset-1' : 'border-border bg-surface text-text-subtle',
+              ].join(' ')}
+            >
+              {seat.seatLabel}
+            </div>
+          );
+        }}
+      />
       <p className="text-xs text-text-muted">Highlighted seat is the one this incident concerns.</p>
     </div>
   );

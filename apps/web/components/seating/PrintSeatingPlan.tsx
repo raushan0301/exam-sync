@@ -28,7 +28,46 @@ export interface PrintSeatingPlanProps {
  * while printing (see `.seating-print-root` in styles/globals.css).
  */
 export function PrintSeatingPlan({ session, room, seats, assignments, takenByOthers, statusLabel, size = 'sm', disabled }: PrintSeatingPlanProps) {
+  return (
+    <PrintSeatingPlans
+      session={session}
+      sheets={[{ room, seats, assignments, takenByOthers, statusLabel }]}
+      label="Print"
+      size={size}
+      disabled={disabled}
+    />
+  );
+}
+
+export interface PrintSheet {
+  room: PrintSeatingPlanProps['room'];
+  seats: PrintSeatingPlanProps['seats'];
+  assignments: SeatingAssignment[];
+  takenByOthers?: { seatId: string; quizTitle: string }[];
+  statusLabel?: string;
+}
+
+/**
+ * Print button for one or several rooms' seating plans: every room with seated students is printed on its own page
+ * (seat grid, then the roll-number list with a signature column), all in one print dialog.
+ */
+export function PrintSeatingPlans({
+  session,
+  sheets,
+  label,
+  size = 'sm',
+  variant = 'secondary',
+  disabled,
+}: {
+  session: PrintSeatingPlanProps['session'];
+  sheets: PrintSheet[];
+  label: string;
+  size?: 'sm' | 'md';
+  variant?: 'primary' | 'secondary';
+  disabled?: boolean;
+}) {
   const [printing, setPrinting] = useState(false);
+  const printable = sheets.filter((sh) => sh.assignments.length > 0);
 
   useEffect(() => {
     if (!printing) return;
@@ -46,20 +85,24 @@ export function PrintSeatingPlan({ session, room, seats, assignments, takenByOth
 
   return (
     <>
-      <Button variant="secondary" size={size} onClick={() => setPrinting(true)} disabled={disabled || assignments.length === 0}>
-        Print
+      <Button variant={variant} size={size} onClick={() => setPrinting(true)} disabled={disabled || printable.length === 0}>
+        {label}
       </Button>
       {printing &&
         createPortal(
           <div className="seating-print-root" data-testid="seating-print-sheet">
-            <SeatingPrintSheet
-              session={session}
-              room={room}
-              seats={seats}
-              assignments={assignments}
-              takenByOthers={takenByOthers}
-              statusLabel={statusLabel}
-            />
+            {printable.map((sh, i) => (
+              <div key={`${sh.room.building}-${sh.room.roomNumber}`} style={i < printable.length - 1 ? { breakAfter: 'page', pageBreakAfter: 'always' } : undefined}>
+                <SeatingPrintSheet
+                  session={session}
+                  room={sh.room}
+                  seats={sh.seats}
+                  assignments={sh.assignments}
+                  takenByOthers={sh.takenByOthers}
+                  statusLabel={sh.statusLabel}
+                />
+              </div>
+            ))}
           </div>,
           document.body,
         )}
@@ -78,10 +121,15 @@ export function SeatingPrintSheet({
 }: Omit<PrintSeatingPlanProps, 'size' | 'disabled'>) {
   const bySeat = useMemo(() => new Map(assignments.map((a) => [a.seatId, a])), [assignments]);
   const takenBySeat = useMemo(() => new Map((takenByOthers ?? []).map((t) => [t.seatId, t.quizTitle])), [takenByOthers]);
-  const rows = useMemo(() => {
-    const map = new Map<number, typeof seats>();
-    for (const s of seats) map.set(s.rowIndex, [...(map.get(s.rowIndex) ?? []), s]);
-    return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, r]) => [...r].sort((a, b) => a.colIndex - b.colIndex));
+  // Seats placed at their real row/column (indexes start at 0; printed numbers start at 1), so gaps stay aligned.
+  const grid = useMemo(() => {
+    if (seats.length === 0) return { rows: [] as number[], cols: [] as number[], at: new Map<string, (typeof seats)[number]>() };
+    const minRow = Math.min(...seats.map((s) => s.rowIndex));
+    const maxRow = Math.max(...seats.map((s) => s.rowIndex));
+    const minCol = Math.min(...seats.map((s) => s.colIndex));
+    const maxCol = Math.max(...seats.map((s) => s.colIndex));
+    const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+    return { rows: range(minRow, maxRow), cols: range(minCol, maxCol), at: new Map(seats.map((s) => [`${s.rowIndex}:${s.colIndex}`, s])) };
   }, [seats]);
   const quizzes = useMemo(() => {
     const counts = new Map<string, { title: string; count: number }>();
@@ -100,6 +148,7 @@ export function SeatingPrintSheet({
   );
   const showQuizColumn = quizzes.length > 1;
 
+  const head: React.CSSProperties = { fontSize: 10, fontWeight: 600, padding: '2px 4px', textAlign: 'center', color: '#374151' };
   const cell: React.CSSProperties = { border: '1px solid #000', padding: '2px 4px', fontSize: 10, textAlign: 'center', minWidth: 52 };
 
   return (
@@ -119,22 +168,40 @@ export function SeatingPrintSheet({
         </p>
       )}
 
-      <p style={{ fontSize: 11, margin: '10px 0 4px', fontWeight: 600 }}>Front of the room</p>
-      <table style={{ borderCollapse: 'collapse', marginBottom: 16, breakInside: 'avoid' }}>
+      <table style={{ borderCollapse: 'collapse', marginTop: 10, marginBottom: 16, breakInside: 'avoid' }}>
+        <thead>
+          <tr>
+            <th />
+            <th colSpan={grid.cols.length} style={{ border: '1px solid #000', background: '#e5e7eb', fontSize: 11, padding: 3, letterSpacing: 1 }}>
+              FRONT OF THE ROOM
+            </th>
+            <th />
+          </tr>
+          <tr>
+            <th style={head}>Row \ Col</th>
+            {grid.cols.map((c) => (
+              <th key={c} style={head}>{c + 1}</th>
+            ))}
+            <th />
+          </tr>
+        </thead>
         <tbody>
-          {rows.map((row, i) => (
-            <tr key={i}>
-              {row.map((seat) => {
-                if (!seat.isActive) return <td key={seat.id} style={{ ...cell, border: 'none' }} />;
+          {grid.rows.map((r) => (
+            <tr key={r}>
+              <th style={head}>{r + 1}</th>
+              {grid.cols.map((c) => {
+                const seat = grid.at.get(`${r}:${c}`);
+                if (!seat || !seat.isActive) return <td key={c} style={{ ...cell, border: 'none' }} />;
                 const a = bySeat.get(seat.id);
                 const other = takenBySeat.get(seat.id);
                 return (
-                  <td key={seat.id} style={{ ...cell, background: other ? '#e5e7eb' : undefined }}>
+                  <td key={c} style={{ ...cell, background: other ? '#e5e7eb' : undefined }}>
                     <div style={{ fontWeight: 600 }}>{seat.seatLabel}</div>
                     <div>{a ? a.student.rollNumber : other ? 'Other exam' : '—'}</div>
                   </td>
                 );
               })}
+              <th style={head}>{r + 1}</th>
             </tr>
           ))}
         </tbody>

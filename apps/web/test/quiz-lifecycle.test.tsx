@@ -111,6 +111,21 @@ describe('Quiz list', () => {
     await waitFor(() => expect(screen.queryByText('Approved Quiz')).not.toBeInTheDocument());
     expect(screen.getByText('Draft Quiz')).toBeInTheDocument();
   });
+  it('lists a rejected quiz under History, not with the active quizzes', async () => {
+    await loginAs('faculty@exam-sync.test');
+    seedSubjectAndBatch();
+    setMockQuizzes([
+      makeQuiz({ id: 'q-draft', title: 'Draft Quiz', status: 'DRAFT' }),
+      makeQuiz({ id: 'q-rejected', title: 'Rejected Quiz', status: 'REJECTED' }),
+    ]);
+
+    renderWithProviders(<FacultyQuizzesPage />);
+
+    const historyHeading = await screen.findByRole('heading', { name: 'History' });
+    const historyCard = historyHeading.closest('div')!.parentElement!;
+    expect(within(historyCard).getByText('Rejected Quiz')).toBeInTheDocument();
+    expect(within(historyCard).queryByText('Draft Quiz')).not.toBeInTheDocument();
+  });
 });
 
 describe('Create quiz', () => {

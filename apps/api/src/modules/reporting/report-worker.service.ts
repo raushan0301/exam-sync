@@ -1,7 +1,8 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Job, Worker } from 'bullmq';
 import IORedis from 'ioredis';
-import { NotificationEventType, NotificationRecipientType, ReportJobStatus, ReportType } from '@exam-sync/db';
+import { NotificationEventType, NotificationRecipientType, QuizStudentAssignmentStatus, ReportJobStatus, ReportType } from '@exam-sync/db';
+import { DETAIN_REASON_LABELS } from '../../common/detain-reasons';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { NOTIFICATIONS_REDIS_CONNECTION, REPORTS_QUEUE_NAME } from '../../common/queue/queue.constants';
@@ -138,7 +139,20 @@ export class ReportWorkerService implements OnModuleInit, OnModuleDestroy {
           include: { quizStudentAssignment: { include: { student: true, quiz: true } }, seat: true },
           orderBy: { markedAt: 'asc' },
         });
-        return buildAttendanceReportTable(rows);
+        const detained = await this.prisma.quizStudentAssignment.findMany({
+          where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: { not: null } },
+          include: { student: true, quiz: true },
+          orderBy: { detainedAt: 'asc' },
+        });
+        return buildAttendanceReportTable(
+          rows,
+          detained.map((d) => ({
+            student: d.student,
+            quiz: d.quiz,
+            detainedAt: d.detainedAt,
+            reasonText: `${d.detainReason ? DETAIN_REASON_LABELS[d.detainReason] : 'Detained'}${d.detainNote ? ` — ${d.detainNote}` : ''}`,
+          })),
+        );
       }
       case ReportType.SEATING_PLAN: {
         const plans = await this.prisma.seatingPlan.findMany({

@@ -221,6 +221,19 @@ export function describeNotification(eventType: string, payload: Record<string, 
         body: `${str(p.owner_name) || 'The other faculty member'} declined to share ${room ? `room ${room}` : 'the room'} with ${quoted(str(p.requester_quiz_title))}.${reason ? ` Reason: ${reason}` : ''} Choose another room and submit the quiz again.`,
       };
     }
+    case 'STUDENT_DETAINED': {
+      const note = str(p.note);
+      return {
+        title: 'Not permitted to sit the exam',
+        body: `You have been detained from ${quoted(str(p.quiz_title))} (${str(p.session_name)}, ${str(p.session_date)}). Reason: ${str(p.reason_label)}${note ? ` — ${note}` : ''}. Contact your faculty if you think this is a mistake.`,
+      };
+    }
+    case 'STUDENT_DETAIN_LIFTED': {
+      return {
+        title: 'Permitted to sit the exam',
+        body: `You are now allowed to sit ${quoted(str(p.quiz_title))} (${str(p.session_name)}, ${str(p.session_date)}). Your seat will be shown once seating is finalized.`,
+      };
+    }
     case 'ROOM_SHARE_CLOSED': {
       const room = str(p.room_label);
       return {

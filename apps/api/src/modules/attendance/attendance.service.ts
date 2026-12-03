@@ -108,6 +108,9 @@ export class AttendanceService {
     if (!assignment) {
       throw new NotFoundException('This student has no active assignment in this exam session (BR-032).');
     }
+    if (assignment.detainedAt) {
+      throw new ConflictException('This student is detained (not permitted to sit this exam), so attendance is not taken.');
+    }
 
     const existing = await this.prisma.attendance.findUnique({
       where: { quizStudentAssignmentId: assignment.id },
@@ -158,6 +161,69 @@ export class AttendanceService {
     });
 
     return created;
+  }
+
+  /**
+   * `POST /exam-sessions/{id}/rooms/{roomId}/attendance/mark-all-present` (FACULTY, invigilator of that room).
+   * Attendance starts as "everyone present": every student seated in this room (finalized plan) who has no
+   * attendance row yet gets PRESENT, so the invigilator only marks the absentees. Students already marked are left
+   * alone, so calling it again is harmless. Returns how many rows were created.
+   */
+  async markAllPresent(examSessionId: string, roomId: string, actor: AuthenticatedUser): Promise<{ created: number }> {
+    const session = await this.examSessionsService.findById(examSessionId);
+    if (session.status !== ExamSessionStatus.IN_PROGRESS) {
+      throw new UnprocessableEntityException(
+        `Exam session is in status "${session.status}" — attendance can only be marked while IN_PROGRESS (BR-032).`,
+      );
+    }
+    const actingFaculty = await this.requireInvigilatorOfRecord(examSessionId, roomId, actor);
+
+    const seated = await this.prisma.seatingAssignment.findMany({
+      where: { seat: { roomId }, seatingPlan: { examSessionId, status: SeatingPlanStatus.FINALIZED } },
+      select: { studentId: true, quizId: true, seatId: true },
+    });
+    if (seated.length === 0) return { created: 0 };
+
+    const unmarked = await this.prisma.quizStudentAssignment.findMany({
+      where: {
+        examSessionId,
+        status: QuizStudentAssignmentStatus.ASSIGNED,
+        detainedAt: null,
+        studentId: { in: [...new Set(seated.map((s) => s.studentId))] },
+        attendance: null,
+      },
+      select: { id: true, studentId: true, quizId: true },
+    });
+    const seatByStudentQuiz = new Map(seated.map((s) => [`${s.studentId}:${s.quizId}`, s.seatId]));
+    const rows = unmarked
+      .map((a) => ({ assignmentId: a.id, seatId: seatByStudentQuiz.get(`${a.studentId}:${a.quizId}`) }))
+      .filter((r): r is { assignmentId: string; seatId: string } => !!r.seatId);
+    if (rows.length === 0) return { created: 0 };
+
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.attendance.createMany({
+        data: rows.map((r) => ({
+          quizStudentAssignmentId: r.assignmentId,
+          seatId: r.seatId,
+          status: 'PRESENT' as const,
+          method: 'SEAT_BASED' as const,
+          markedByFacultyId: actingFaculty.id,
+        })),
+        // A seat marked by hand at the same moment keeps its own value.
+        skipDuplicates: true,
+      });
+      await this.auditHook.record(
+        {
+          actor,
+          action: 'UPDATE',
+          entityType: 'ExamSession',
+          entityId: examSessionId,
+          newValue: { markedAllPresent: count, roomId },
+        },
+        tx,
+      );
+      return { created: count };
+    });
   }
 
   /**

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { StudentAssignmentController } from './student-assignment.controller';
 import { StudentAssignmentService } from './student-assignment.service';
+import { StudentDetainService } from './student-detain.service';
 import { ExamSessionModule } from '../exam-session';
 import { ConflictEngineModule } from '../conflict-engine';
 import { QuizModule } from '../quiz';
@@ -23,7 +24,7 @@ import { EnrollmentModule } from '../enrollment';
 @Module({
   imports: [ExamSessionModule, ConflictEngineModule, QuizModule, StudentsModule, EnrollmentModule],
   controllers: [StudentAssignmentController],
-  providers: [StudentAssignmentService],
+  providers: [StudentAssignmentService, StudentDetainService],
   exports: [StudentAssignmentService],
 })
 export class StudentAssignmentModule {}

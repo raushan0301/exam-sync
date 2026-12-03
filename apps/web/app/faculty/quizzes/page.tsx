@@ -62,9 +62,12 @@ export default function FacultyQuizzesPage() {
   const items = data?.items ?? [];
   // Same split already used for "My Exam Sessions" and "My Invigilation
   // Duties" — once the quiz's own exam session is COMPLETED or
-  // CANCELLED, there's nothing left to act on for it. A quiz with no
-  // exam session yet (or one still in progress) stays in the active list.
-  const isHistorical = (q: Quiz) => q.examSession?.status === 'COMPLETED' || q.examSession?.status === 'CANCELLED';
+  // CANCELLED, there's nothing left to act on for it. A REJECTED quiz goes
+  // to History too (it can still be opened, edited and resubmitted from
+  // there, which moves it back to the active list). A quiz with no exam
+  // session yet (or one still in progress) stays in the active list.
+  const isHistorical = (q: Quiz) =>
+    q.status === 'REJECTED' || q.examSession?.status === 'COMPLETED' || q.examSession?.status === 'CANCELLED';
   const activeQuizzes = items.filter((q) => !isHistorical(q));
   const historyQuizzes = items.filter(isHistorical);
 

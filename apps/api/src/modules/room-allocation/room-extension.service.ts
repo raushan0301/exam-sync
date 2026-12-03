@@ -372,7 +372,7 @@ export class RoomExtensionService {
       // Students still to place: every ASSIGNED student who is not in a finalized room, per quiz, in a stable order.
       const finalizedIds = new Set(analysis.finalizedStudents.map((s) => `${s.quizId}:${s.studentId}`));
       const assigned = await tx.quizStudentAssignment.findMany({
-        where: { examSessionId: request.examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED },
+        where: { examSessionId: request.examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
         select: { quizId: true, studentId: true },
         orderBy: { studentId: 'asc' },
       });
@@ -557,7 +557,7 @@ export class RoomExtensionService {
     const quizIds = (
       await client.examSessionQuiz.findMany({ where: { examSessionId, isActiveAttachment: true }, select: { quizId: true } })
     ).map((a) => a.quizId);
-    const totalAssigned = await client.quizStudentAssignment.count({ where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED } });
+    const totalAssigned = await client.quizStudentAssignment.count({ where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null } });
 
     return {
       sessionRooms: rooms.map((r) => ({

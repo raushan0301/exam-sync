@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
@@ -196,6 +196,57 @@ describe('Roster', () => {
     // never deleted) — the row's Remove action disappears instead.
     await waitFor(() => expect(screen.queryByRole('button', { name: /^remove$/i })).not.toBeInTheDocument());
     expect(screen.getByText('Jane Doe')).toBeInTheDocument();
+  });
+});
+
+describe('Detain students (not permitted to sit)', () => {
+  it('detains a student with a reason, shows it on the roster, and allows them back', async () => {
+    signInAsAdmin();
+    setMockExamSessions([makeSession()]);
+    setMockQuizzes([makeQuiz()]);
+    setMockExamSessionRooms([]);
+    setMockStudents([makeStudent()]);
+    setMockRoster([
+      { id: 'ros-1', quizId: 'quiz-1', examSessionId: 'session-1', studentId: 'stu-1', status: 'ASSIGNED', assignedAt: NOW, cancelledAt: null, createdAt: NOW, updatedAt: NOW },
+    ]);
+
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+    await screen.findByText('Jane Doe');
+
+    await userEvent.click(screen.getByRole('button', { name: /^detain$/i }));
+    const dialog = await screen.findByRole('dialog', { name: /detain jane doe/i });
+    const confirm = within(dialog).getByRole('button', { name: /^detain$/i });
+    expect(confirm).toBeDisabled(); // a reason is required
+
+    // "Other" needs details before it can be confirmed.
+    await userEvent.selectOptions(within(dialog).getByLabelText(/^reason/i), 'OTHER');
+    expect(confirm).toBeDisabled();
+    await userEvent.selectOptions(within(dialog).getByLabelText(/^reason/i), 'FEE_DUES');
+    await userEvent.type(within(dialog).getByLabelText(/details/i), 'Semester fee unpaid');
+    await userEvent.click(confirm);
+
+    expect(await screen.findByText(/1 student detained — they will not be seated/i)).toBeInTheDocument();
+    expect(await screen.findByText('Fee dues — Semester fee unpaid')).toBeInTheDocument();
+    expect(screen.getByText('Detained', { selector: 'span' })).toBeInTheDocument(); // the red badge, not the filter option
+
+    await userEvent.click(screen.getByRole('button', { name: /allow to sit/i }));
+    expect(await screen.findByText(/1 student allowed to sit the exam again/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Fee dues — Semester fee unpaid')).not.toBeInTheDocument());
+  });
+
+  it('hides Detain once the session is past seating', async () => {
+    signInAsAdmin();
+    setMockExamSessions([makeSession({ status: 'IN_PROGRESS' })]);
+    setMockQuizzes([makeQuiz()]);
+    setMockExamSessionRooms([]);
+    setMockStudents([makeStudent()]);
+    setMockRoster([
+      { id: 'ros-1', quizId: 'quiz-1', examSessionId: 'session-1', studentId: 'stu-1', status: 'ASSIGNED', assignedAt: NOW, cancelledAt: null, createdAt: NOW, updatedAt: NOW },
+    ]);
+
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+    await screen.findByText('Jane Doe');
+    expect(screen.queryByRole('button', { name: /^detain$/i })).not.toBeInTheDocument();
   });
 });
 

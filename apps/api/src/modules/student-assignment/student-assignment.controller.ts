@@ -3,6 +3,8 @@ import { QuizStudentAssignmentStatus } from '@exam-sync/db';
 import { StudentAssignmentService } from './student-assignment.service';
 import { AddRosterEntryDto } from './dto/add-roster-entry.dto';
 import { RemoveRosterEntryDto } from './dto/remove-roster-entry.dto';
+import { AllowStudentsDto, DetainStudentsDto } from './dto/detain-students.dto';
+import { StudentDetainService } from './student-detain.service';
 import { Roles } from '../../common/auth/roles.decorator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
@@ -16,7 +18,26 @@ import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
  */
 @Controller('exam-sessions')
 export class StudentAssignmentController {
-  constructor(private readonly studentAssignmentService: StudentAssignmentService) {}
+  constructor(
+    private readonly studentAssignmentService: StudentAssignmentService,
+    private readonly studentDetainService: StudentDetainService,
+  ) {}
+
+  /** Detain students (not permitted to sit), with a reason. The session's faculty or an admin, before seating is finalized. */
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
+  @Post(':id/roster/detain')
+  @HttpCode(200)
+  detain(@Param('id') id: string, @Body() dto: DetainStudentsDto, @CurrentUser() actor: AuthenticatedUser) {
+    return this.studentDetainService.detain(id, dto, actor);
+  }
+
+  /** Lift a detain so the students may sit again. Same rules as detain. */
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
+  @Post(':id/roster/allow')
+  @HttpCode(200)
+  allow(@Param('id') id: string, @Body() dto: AllowStudentsDto, @CurrentUser() actor: AuthenticatedUser) {
+    return this.studentDetainService.allow(id, dto, actor);
+  }
 
   /** `202 {job_id}` per API_CONTRACT.md — see this service's own header comment on why generation is synchronous-but-chunked rather than a real queued job in Phase 9. */
   /** FACULTY only, ownership-gated inside the service. */
@@ -43,11 +64,13 @@ export class StudentAssignmentController {
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
     @Query('status') status?: QuizStudentAssignmentStatus,
+    @Query('detained') detained?: string,
   ) {
     return this.studentAssignmentService.getRoster(id, actor, {
       cursor,
       limit: limit ? parseInt(limit, 10) : undefined,
       status,
+      detained: detained === 'true' ? true : detained === 'false' ? false : undefined,
     });
   }
 

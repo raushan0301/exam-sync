@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../api-client';
 import { queryKeys } from '../queries/queryKeys';
-import type { AssignStudentsResult, RosterEntry } from '../queries/types';
+import type { AssignStudentsResult, DetainReason, RosterEntry } from '../queries/types';
 
 /**
  * POST /exam-sessions/{id}/assign-students — ADMIN only, no body. Despite
@@ -52,5 +52,42 @@ export function useRemoveRosterEntry(examSessionId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'roster', examSessionId] });
     },
+  });
+}
+
+export interface RosterEntryRef {
+  student_id: string;
+  quiz_id: string;
+}
+
+export interface DetainResult {
+  changed: number;
+  /** Seating generated earlier (not finalized) was cleared and must be generated again. */
+  seatingReset: boolean;
+}
+
+function invalidateAfterDetain(queryClient: ReturnType<typeof useQueryClient>, examSessionId: string) {
+  queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'roster', examSessionId] });
+  queryClient.invalidateQueries({ queryKey: queryKeys.examSession(examSessionId) });
+  queryClient.invalidateQueries({ queryKey: ['seating-plans'] });
+}
+
+/** POST /exam-sessions/{id}/roster/detain — not permitted to sit, with a reason (OTHER needs a note). */
+export function useDetainStudents(examSessionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { entries: RosterEntryRef[]; reason: DetainReason; note?: string }) =>
+      apiFetch<DetainResult>(`/exam-sessions/${examSessionId}/roster/detain`, { method: 'POST', body: input }),
+    onSuccess: () => invalidateAfterDetain(queryClient, examSessionId),
+  });
+}
+
+/** POST /exam-sessions/{id}/roster/allow — lift a detain so the students may sit again. */
+export function useAllowStudents(examSessionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { entries: RosterEntryRef[] }) =>
+      apiFetch<DetainResult>(`/exam-sessions/${examSessionId}/roster/allow`, { method: 'POST', body: input }),
+    onSuccess: () => invalidateAfterDetain(queryClient, examSessionId),
   });
 }
