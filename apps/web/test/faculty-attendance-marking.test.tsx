@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { server } from './msw/server';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
 import {
+  API_BASE_URL,
   setMockExamSessions,
   setMockExamSessionRooms,
   setMockQuizzes,
@@ -157,6 +160,22 @@ describe('Faculty attendance marking', () => {
     expect(await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('0 present · 1 absent'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('loads the seat map for an invigilator who does not own the session (shared room) — never calls the owner-only generate', async () => {
+    setUpBaseFixtures();
+    let generateCalled = false;
+    server.use(
+      http.post(`${API_BASE_URL}/exam-sessions/:id/seating/generate`, () => {
+        generateCalled = true;
+        return HttpResponse.json({ message: 'Not Found' }, { status: 404 });
+      }),
+    );
+    renderWithProviders(<FacultyAttendanceMarkingPage />);
+
+    expect(await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance present/i)).toBeInTheDocument();
+    expect(screen.queryByText(/couldn't find a seating plan/i)).not.toBeInTheDocument();
+    expect(generateCalled).toBe(false);
   });
 
   it('updates the seat color/tooltip the instant it is clicked, before the mark request resolves (optimistic, no visible lag)', async () => {

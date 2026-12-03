@@ -12,7 +12,7 @@ import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { useSeatingPlan } from '@/lib/queries/useSeatingPlan';
 import { apiFetch } from '@/lib/api-client';
 import { mapError } from '@/lib/error-mapping';
-import type { IncidentSeverity, IncidentType, InvigilatorDuty, SeatingAssignment, SeatingGenerationSummary } from '@/lib/queries/types';
+import type { IncidentSeverity, IncidentType, InvigilatorDuty, SeatingAssignment } from '@/lib/queries/types';
 
 const INCIDENT_TYPE_OPTIONS: { value: IncidentType; label: string }[] = [
   { value: 'CHEATING_SUSPICION', label: 'Suspected Cheating' },
@@ -125,11 +125,12 @@ function IncidentSeatPicker({
     setLoading(true);
     setLoadError(null);
     try {
-      const result = await apiFetch<SeatingGenerationSummary>(`/exam-sessions/${duty.examSessionId}/seating/generate`, {
-        method: 'POST',
-        body: { room_id: duty.roomId, strategy: 'SEQUENTIAL' },
-      });
-      setPlanId(result.seating_plan_id);
+      // Read-only lookup: invigilators may read the session's seating, but only its owners may generate it.
+      const result = await apiFetch<{ seating_plan_id: string | null }>(
+        `/exam-sessions/${duty.examSessionId}/seating/current?room_id=${duty.roomId}`,
+      );
+      if (result.seating_plan_id) setPlanId(result.seating_plan_id);
+      else setLoadError('This room has no seating plan yet.');
     } catch (err) {
       setLoadError(mapError(err).description);
     } finally {

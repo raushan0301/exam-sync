@@ -17,7 +17,7 @@ import { DETAIN_REASON_LABELS } from '@/lib/queries/types';
 import { useMarkAllPresent, useMarkAttendance, useUpdateAttendance } from '@/lib/mutations/useAttendanceMutations';
 import { apiFetch } from '@/lib/api-client';
 import { mapError } from '@/lib/error-mapping';
-import type { Attendance, AttendanceStatus, ExamSessionRoom, SeatingAssignment, SeatingGenerationSummary } from '@/lib/queries/types';
+import type { Attendance, AttendanceStatus, ExamSessionRoom, SeatingAssignment } from '@/lib/queries/types';
 
 /**
  * FACULTY attendance-marking page — the invigilator physically in the
@@ -33,12 +33,9 @@ import type { Attendance, AttendanceStatus, ExamSessionRoom, SeatingAssignment, 
  * action itself additionally requires invigilator-of-record for the
  * specific room (403/404 from the backend if not — surfaced inline below).
  *
- * Seating-plan discovery: there is still no `GET /exam-sessions/{id}/seating`
- * list endpoint, so each room's plan id is recovered the same way
- * `SeatingPanel` recovers it after a reload: `POST .../seating/generate`
- * is idempotent (EC-032) — since this page only ever runs once the
- * session is IN_PROGRESS (long past SEATING_GENERATION), this probe can
- * only ever return an already-existing plan or 409, never create one.
+ * Seating-plan discovery: each room's plan id comes from the read-only `GET .../seating/current?room_id=`, which an
+ * invigilator may call. (It used to probe the owner-only `POST .../seating/generate`, which 404'd for an invigilator
+ * of a shared room who does not own this session.)
  */
 export default function FacultyAttendanceMarkingPage() {
   const params = useParams<{ id: string }>();
@@ -173,12 +170,13 @@ function RoomAttendanceCard({
   useEffect(() => {
     if (planId) return;
     let cancelled = false;
-    apiFetch<SeatingGenerationSummary>(`/exam-sessions/${examSessionId}/seating/generate`, {
-      method: 'POST',
-      body: { room_id: room.id, strategy: 'SEQUENTIAL' },
-    })
+    // Read-only lookup: an invigilator of a shared room may not own this session, so it must never go through the
+    // owner-only "generate" endpoint.
+    apiFetch<{ seating_plan_id: string | null }>(`/exam-sessions/${examSessionId}/seating/current?room_id=${room.id}`)
       .then((result) => {
-        if (!cancelled) setPlanId(result.seating_plan_id);
+        if (cancelled) return;
+        if (result.seating_plan_id) setPlanId(result.seating_plan_id);
+        else setProbeError('This room has no seating plan yet.');
       })
       .catch((err) => {
         if (!cancelled) setProbeError(mapError(err).description);
