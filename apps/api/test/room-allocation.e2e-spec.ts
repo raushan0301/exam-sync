@@ -73,19 +73,21 @@ describe('Room Allocation (e2e) — Phase 12', () => {
     facultyAId = facultyARes.body.id;
 
     const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: `facultyA-${suffix}@test.local` } });
-    await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+    await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
     facultyToken = (
       await request(app.getHttpServer()).post('/auth/login').send({ email: `facultyA-${suffix}@test.local`, password }).expect(200)
     ).body.access_token;
   });
 
   afterAll(async () => {
-    const adminUser = await prisma.user.findUnique({ where: { email: adminEmail } });
-    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: adminUser?.id } } } });
-    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSession.deleteMany({ where: { createdByAdminId: adminUser?.id } });
+    // Sessions are created by faculty now (createdByAdminId holds the creating user's id despite its name).
+    const __testUserIds = (await prisma.user.findMany({ where: { OR: [{ email: adminEmail }, { email: { contains: suffix } }] }, select: { id: true } })).map((u) => u.id);
+    await prisma.examSessionSuspensionRequest.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
+    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSession.deleteMany({ where: { createdByAdminId: { in: __testUserIds } } });
     await prisma.quizApprovalHistory.deleteMany({ where: { quiz: { subjectId: { in: [dbmsSubjectId, osSubjectId] } } } });
     await prisma.quizBatch.deleteMany({ where: { batch: { program: { code: progCode } } } });
     await prisma.quiz.deleteMany({ where: { subjectId: { in: [dbmsSubjectId, osSubjectId] } } });
@@ -189,7 +191,7 @@ describe('Room Allocation (e2e) — Phase 12', () => {
     const sessionDate = `2026-06-${String(sessionDayCounter).padStart(2, '0')}`;
     const session = await request(app.getHttpServer())
       .post('/exam-sessions')
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({
         name: `Session ${suffix}-${Date.now()}-${Math.random()}`,
         session_date: sessionDate,
@@ -201,18 +203,28 @@ describe('Room Allocation (e2e) — Phase 12', () => {
     for (const quizId of quizIds) {
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${session.body.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ add: [quizId], remove: [] })
         .expect(200);
     }
 
     await request(app.getHttpServer())
       .post(`/exam-sessions/${session.body.id}/assign-students`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send()
       .expect(202);
 
     return { id: session.body.id as string, session_date: sessionDate, start_time: overrides.start_time ?? '10:00', end_time: overrides.end_time ?? '11:00' };
+  }
+
+
+  /** Faculty step: ask for rooms (ASSIGNING_STUDENTS -> ROOM_ALLOCATION). The ADMIN then allocates (approves). */
+  async function requestRooms(sessionId: string, roomIds: string[]) {
+    await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/rooms/request`)
+      .set('Authorization', `Bearer ${facultyToken}`)
+      .send({ room_ids: roomIds })
+      .expect(201);
   }
 
   let roomCounter = 0;
@@ -226,18 +238,21 @@ describe('Room Allocation (e2e) — Phase 12', () => {
     return res.body as { id: string };
   }
 
-  describe('authorization and preconditions', () => {
-    it('rejects unauthenticated / non-ADMIN callers', async () => {
+  describe('authorization and preconditions — faculty requests rooms, ADMIN allocates', () => {
+    it('only FACULTY may request rooms and only ADMIN may allocate', async () => {
       const batchId = await createIsolatedBatch();
       const quiz = await createApprovedQuiz(dbmsSubjectId, batchId);
       await createEnrolledStudents(1, dbmsSubjectId, batchId);
       const session = await createSessionAssigningStudents([quiz.id]);
       const room = await createRoom(10);
 
+      await request(app.getHttpServer()).post(`/exam-sessions/${session.id}/rooms/allocate`).send({ room_ids: [room.id] }).expect(401);
       await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/rooms/allocate`)
+        .post(`/exam-sessions/${session.id}/rooms/request`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({ room_ids: [room.id] })
-        .expect(401);
+        .expect(403);
+      await requestRooms(session.id, [room.id]);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
         .set('Authorization', `Bearer ${facultyToken}`)
@@ -245,14 +260,19 @@ describe('Room Allocation (e2e) — Phase 12', () => {
         .expect(403);
     });
 
-    it('rejects allocation on a DRAFT session (not yet ASSIGNING_STUDENTS)', async () => {
+    it('a room request on a DRAFT session (no students assigned yet) is refused (409), and so is allocating it', async () => {
       const session = await request(app.getHttpServer())
         .post('/exam-sessions')
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ name: `Draft ${suffix}-${Date.now()}`, session_date: '2026-07-01', start_time: '10:00', end_time: '11:00' })
         .expect(201);
       const room = await createRoom(10);
 
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.body.id}/rooms/request`)
+        .set('Authorization', `Bearer ${facultyToken}`)
+        .send({ room_ids: [room.id] })
+        .expect(409);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.body.id}/rooms/allocate`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -260,30 +280,65 @@ describe('Room Allocation (e2e) — Phase 12', () => {
         .expect(409);
     });
 
-    it('rejects manual mode with no room_ids (400)', async () => {
+    it('a room request needs at least one room (400)', async () => {
       const batchId = await createIsolatedBatch();
       const quiz = await createApprovedQuiz(dbmsSubjectId, batchId);
       await createEnrolledStudents(1, dbmsSubjectId, batchId);
       const session = await createSessionAssigningStudents([quiz.id]);
+
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/rooms/request`)
+        .set('Authorization', `Bearer ${facultyToken}`)
+        .send({ room_ids: [] })
+        .expect(400);
+    });
+
+    it('404s when requesting a room that does not exist', async () => {
+      const batchId = await createIsolatedBatch();
+      const quiz = await createApprovedQuiz(dbmsSubjectId, batchId);
+      await createEnrolledStudents(1, dbmsSubjectId, batchId);
+      const session = await createSessionAssigningStudents([quiz.id]);
+
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/rooms/request`)
+        .set('Authorization', `Bearer ${facultyToken}`)
+        .send({ room_ids: ['00000000-0000-0000-0000-000000000000'] })
+        .expect(404);
+    });
+
+    it('an empty allocate body approves exactly the rooms the faculty requested', async () => {
+      const batchId = await createIsolatedBatch();
+      const quiz = await createApprovedQuiz(dbmsSubjectId, batchId);
+      await createEnrolledStudents(2, dbmsSubjectId, batchId);
+      const session = await createSessionAssigningStudents([quiz.id]);
+      const room = await createRoom(10);
+      await requestRooms(session.id, [room.id]);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
         .set('Authorization', `Bearer ${adminToken}`)
         .send({})
-        .expect(400);
+        .expect(201);
+      const rows = await prisma.examSessionRoom.findMany({ where: { examSessionId: session.id } });
+      expect(rows.map((r) => r.roomId)).toEqual([room.id]);
     });
 
-    it('404s for a candidate room that does not exist', async () => {
+    it('ADMIN can send a room request back with a reason; the faculty can then ask again', async () => {
       const batchId = await createIsolatedBatch();
       const quiz = await createApprovedQuiz(dbmsSubjectId, batchId);
       await createEnrolledStudents(1, dbmsSubjectId, batchId);
       const session = await createSessionAssigningStudents([quiz.id]);
+      const room = await createRoom(10);
+      await requestRooms(session.id, [room.id]);
 
       await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/rooms/allocate`)
+        .post(`/exam-sessions/${session.id}/rooms/reject`)
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ room_ids: ['00000000-0000-0000-0000-000000000000'] })
-        .expect(404);
+        .send({ reason: 'Pick a room on the ground floor' })
+        .expect(201);
+      const back = await prisma.examSession.findUniqueOrThrow({ where: { id: session.id } });
+      expect(back.status).toBe('ASSIGNING_STUDENTS');
+      await requestRooms(session.id, [room.id]);
     });
   });
 
@@ -294,6 +349,8 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       await createEnrolledStudents(5, dbmsSubjectId, batchId);
       const session = await createSessionAssigningStudents([quiz.id]);
       const room = await createRoom(20);
+
+      await requestRooms(session.id, [room.id]);
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
@@ -317,7 +374,7 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       expect(row.allocatedCapacity).toBe(5);
     });
 
-    it('auto mode with no candidate_room_ids finds an available room itself', async () => {
+    it('auto mode (ADMIN) finds an available room itself, not necessarily the requested one', async () => {
       // NOTE: `building` (and therefore the auto-search pool) is shared
       // across this whole file's tests, each on its own session_date, so
       // more than one ACTIVE, unblocked room can legitimately match —
@@ -328,7 +385,8 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       const quiz = await createApprovedQuiz(dbmsSubjectId, batchId);
       await createEnrolledStudents(3, dbmsSubjectId, batchId);
       const session = await createSessionAssigningStudents([quiz.id]);
-      await createRoom(20);
+      const requested = await createRoom(20);
+      await requestRooms(session.id, [requested.id]);
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
@@ -348,6 +406,8 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       await createEnrolledStudents(2, dbmsSubjectId, batchId);
       const session = await createSessionAssigningStudents([quiz.id]);
       const room = await createRoom(20);
+
+      await requestRooms(session.id, [room.id]);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
@@ -372,6 +432,8 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       const roomA = await createRoom(8, 2, 4);
       const roomB = await createRoom(8, 2, 4);
 
+      await requestRooms(session.id, [roomA.id, roomB.id]);
+
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -393,6 +455,8 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       const session = await createSessionAssigningStudents([dbmsQuiz.id, osQuiz.id]);
       const room = await createRoom(50);
 
+      await requestRooms(session.id, [room.id]);
+
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -412,6 +476,8 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       await createEnrolledStudents(20, dbmsSubjectId, batchId);
       const session = await createSessionAssigningStudents([quiz.id]);
       const room = await createRoom(5, 1, 5); // only 5 seats for 20 students
+
+      await requestRooms(session.id, [room.id]);
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
@@ -443,6 +509,8 @@ describe('Room Allocation (e2e) — Phase 12', () => {
           .expect(200);
       }
 
+      await requestRooms(session.id, [room.id]);
+
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -458,11 +526,22 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       await createEnrolledStudents(2, dbmsSubjectId, batchId);
       const session = await createSessionAssigningStudents([quiz.id]);
       const room = await createRoom(20);
-      await request(app.getHttpServer())
-        .patch(`/rooms/${room.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ status: 'MAINTENANCE' })
-        .expect(200);
+      const setStatus = (status: string) =>
+        request(app.getHttpServer()).patch(`/rooms/${room.id}`).set('Authorization', `Bearer ${adminToken}`).send({ status }).expect(200);
+      await setStatus('MAINTENANCE');
+
+      // Refused as soon as the faculty asks for it...
+      const asked = await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/rooms/request`)
+        .set('Authorization', `Bearer ${facultyToken}`)
+        .send({ room_ids: [room.id] })
+        .expect(409);
+      expect(asked.body.message).toMatch(/cannot be used for this session/);
+
+      // ...and if it goes into maintenance after the request, the admin's allocation still refuses it.
+      await setStatus('ACTIVE');
+      await requestRooms(session.id, [room.id]);
+      await setStatus('MAINTENANCE');
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/rooms/allocate`)
@@ -479,6 +558,8 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       await createEnrolledStudents(2, dbmsSubjectId, batchId);
       const session = await createSessionAssigningStudents([quiz.id], { start_time: '10:00', end_time: '11:00' });
       const room = await createRoom(20);
+      // Requested while free; the block is added afterwards (nothing is allocated in the room yet, so the block is allowed).
+      await requestRooms(session.id, [room.id]);
       await request(app.getHttpServer())
         .post(`/rooms/${room.id}/availability-blocks`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -493,14 +574,14 @@ describe('Room Allocation (e2e) — Phase 12', () => {
     });
   });
 
-  describe('BR-018 — room double-booking (app-level check + DB exclusion constraint)', () => {
-    it('rejects allocating a room already allocated to a DIFFERENT overlapping session', async () => {
+  describe('BR-018 — overlapping sessions share a room only while its seats last', () => {
+    it('rejects a second overlapping session when the room has too few free seats left', async () => {
       const batchId = await createIsolatedBatch();
       const quizA = await createApprovedQuiz(dbmsSubjectId, batchId);
       const quizB = await createApprovedQuiz(osSubjectId, batchId);
       await createEnrolledStudents(2, dbmsSubjectId, batchId);
       await createEnrolledStudents(2, osSubjectId, batchId);
-      const room = await createRoom(20);
+      const room = await createRoom(3, 1, 3); // 3 seats: room for one session's 2 students, not both
 
       sessionDayCounter += 1;
       const sharedDate = `2026-06-${String(sessionDayCounter).padStart(2, '0')}`;
@@ -508,17 +589,17 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       async function createAndAssign(quizId: string, startTime: string, endTime: string) {
         const s = await request(app.getHttpServer())
           .post('/exam-sessions')
-          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Authorization', `Bearer ${facultyToken}`)
           .send({ name: `S ${suffix}-${Date.now()}-${Math.random()}`, session_date: sharedDate, start_time: startTime, end_time: endTime })
           .expect(201);
         await request(app.getHttpServer())
           .patch(`/exam-sessions/${s.body.id}/quizzes`)
-          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Authorization', `Bearer ${facultyToken}`)
           .send({ add: [quizId], remove: [] })
           .expect(200);
         await request(app.getHttpServer())
           .post(`/exam-sessions/${s.body.id}/assign-students`)
-          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Authorization', `Bearer ${facultyToken}`)
           .send()
           .expect(202);
         return s.body.id as string;
@@ -527,11 +608,15 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       const sessionAId = await createAndAssign(quizA.id, '10:00', '11:00');
       const sessionBId = await createAndAssign(quizB.id, '10:30', '11:30'); // overlaps sessionA
 
+      await requestRooms(sessionAId, [room.id]);
+
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionAId}/rooms/allocate`)
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ room_ids: [room.id] })
         .expect(201);
+
+      await requestRooms(sessionBId, [room.id]);
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionBId}/rooms/allocate`)
@@ -539,48 +624,79 @@ describe('Room Allocation (e2e) — Phase 12', () => {
         .send({ room_ids: [room.id] })
         .expect(409);
 
+      // Seats session A took are not free for B: 1 of 3 left for B's 2 students.
       expect(res.body.details).toEqual([
-        expect.objectContaining({ type: 'ROOM_OVERLAP', roomId: room.id, conflictingExamSessionId: sessionAId }),
+        expect.objectContaining({ type: 'ROOM_UNAVAILABLE', message: expect.stringMatching(/1 active seat\(s\) available for 2 student/) }),
       ]);
+      expect(await prisma.examSessionRoom.count({ where: { examSessionId: sessionBId } })).toBe(0);
     });
-  });
 
-  describe('concurrency — two sessions racing to allocate the SAME overlapping-time room (SELECT ... FOR UPDATE, ADR-003)', () => {
-    it('exactly one allocation wins; the room ends up booked for only one of the two sessions', async () => {
+    it('lets a second overlapping session share the room when enough seats are free (shared-room rule)', async () => {
       const batchId = await createIsolatedBatch();
       const quizA = await createApprovedQuiz(dbmsSubjectId, batchId);
       const quizB = await createApprovedQuiz(osSubjectId, batchId);
       await createEnrolledStudents(2, dbmsSubjectId, batchId);
       await createEnrolledStudents(2, osSubjectId, batchId);
       const room = await createRoom(20);
+      sessionDayCounter += 1;
+      const date = `2026-06-${String(sessionDayCounter).padStart(2, '0')}`;
+
+      const ids: string[] = [];
+      for (const [quizId, start, end] of [[quizA.id, '10:00', '11:00'], [quizB.id, '10:30', '11:30']] as const) {
+        const s = await request(app.getHttpServer())
+          .post('/exam-sessions')
+          .set('Authorization', `Bearer ${facultyToken}`)
+          .send({ name: `Share ${suffix}-${Date.now()}-${Math.random()}`, session_date: date, start_time: start, end_time: end })
+          .expect(201);
+        await request(app.getHttpServer()).patch(`/exam-sessions/${s.body.id}/quizzes`).set('Authorization', `Bearer ${facultyToken}`).send({ add: [quizId], remove: [] }).expect(200);
+        await request(app.getHttpServer()).post(`/exam-sessions/${s.body.id}/assign-students`).set('Authorization', `Bearer ${facultyToken}`).send().expect(202);
+        await requestRooms(s.body.id, [room.id]);
+        await request(app.getHttpServer()).post(`/exam-sessions/${s.body.id}/rooms/allocate`).set('Authorization', `Bearer ${adminToken}`).send({ room_ids: [room.id] }).expect(201);
+        ids.push(s.body.id);
+      }
+      const rows = await prisma.examSessionRoom.findMany({ where: { roomId: room.id } });
+      expect(rows.map((r) => r.examSessionId).sort()).toEqual([...ids].sort());
+    });
+  });
+
+  describe('concurrency — two sessions racing for the last seats of one room (SELECT ... FOR UPDATE, ADR-003)', () => {
+    it('exactly one allocation wins; the room ends up booked for only one of the two sessions', async () => {
+      const batchId = await createIsolatedBatch();
+      const quizA = await createApprovedQuiz(dbmsSubjectId, batchId);
+      const quizB = await createApprovedQuiz(osSubjectId, batchId);
+      await createEnrolledStudents(2, dbmsSubjectId, batchId);
+      await createEnrolledStudents(2, osSubjectId, batchId);
+      const room = await createRoom(3, 1, 3); // 3 seats: room for one session's 2 students, not both
 
       sessionDayCounter += 1;
       const sharedDate = `2026-06-${String(sessionDayCounter).padStart(2, '0')}`;
 
       const sessionARes = await request(app.getHttpServer())
         .post('/exam-sessions')
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ name: `RaceA ${suffix}-${Date.now()}`, session_date: sharedDate, start_time: '10:00', end_time: '11:00' })
         .expect(201);
       const sessionBRes = await request(app.getHttpServer())
         .post('/exam-sessions')
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ name: `RaceB ${suffix}-${Date.now()}`, session_date: sharedDate, start_time: '10:30', end_time: '11:30' })
         .expect(201);
 
       for (const [sessionId, quizId] of [[sessionARes.body.id, quizA.id], [sessionBRes.body.id, quizB.id]] as const) {
         await request(app.getHttpServer())
           .patch(`/exam-sessions/${sessionId}/quizzes`)
-          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Authorization', `Bearer ${facultyToken}`)
           .send({ add: [quizId], remove: [] })
           .expect(200);
         await request(app.getHttpServer())
           .post(`/exam-sessions/${sessionId}/assign-students`)
-          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Authorization', `Bearer ${facultyToken}`)
           .send()
           .expect(202);
       }
 
+      await requestRooms(sessionARes.body.id, [room.id]);
+      await requestRooms(sessionBRes.body.id, [room.id]);
       const [resA, resB] = await Promise.all([
         request(app.getHttpServer())
           .post(`/exam-sessions/${sessionARes.body.id}/rooms/allocate`)

@@ -469,7 +469,9 @@ export class RoomHoldsService {
     const totalFree = mainIds.reduce((sum, id) => sum + (free.get(id) ?? 0), 0);
     if (totalFree < quiz.studentCount) {
       throw new ConflictException({
-        message: `Only ${totalFree} free seats in the requested rooms for ${quiz.studentCount} students — other quizzes already hold the rest. Swap or add a room before approving.`,
+        message: heldByOthersTotal(mainIds, heldByOthers) > 0
+          ? `Only ${totalFree} free seats in the requested rooms for ${quiz.studentCount} students — other quizzes already hold the rest. Swap or add a room before approving.`
+          : `The requested rooms have only ${totalFree} usable seats for ${quiz.studentCount} students. Swap or add a room before approving.`,
         details: mainIds.map((id) => ({ type: 'ROOM_UNAVAILABLE', roomId: id, message: `${free.get(id) ?? 0} free of ${usable.get(id) ?? 0} usable seats.` })),
       });
     }
@@ -632,4 +634,9 @@ export function apportion(amount: number, weights: number[]): number[] {
     }
   }
   return parts;
+}
+
+/** Seats other quizzes hold across the given rooms — tells "room too small" apart from "room taken". */
+function heldByOthersTotal(roomIds: string[], held: Map<string, number>): number {
+  return roomIds.reduce((sum, id) => sum + (held.get(id) ?? 0), 0);
 }

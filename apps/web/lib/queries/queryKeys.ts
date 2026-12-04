@@ -5,6 +5,7 @@
  */
 export const queryKeys = {
   currentUser: () => ['auth', 'me'] as const,
+  myExamSchedule: () => ['me', 'exam-schedule'] as const,
   quizzes: (params?: Record<string, string | undefined>) => ['quizzes', 'list', params ?? {}] as const,
   quiz: (id: string) => ['quizzes', 'detail', id] as const,
   quizApprovalHistory: (id: string) => ['quizzes', 'approval-history', id] as const,

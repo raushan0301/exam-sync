@@ -99,10 +99,13 @@ export class ExamSessionLifecycleService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const result = await tx.examSession.update({
-        where: { id: examSessionId },
+      // Guarded: a double click, or an admin cancelling at the same moment, must not both go through.
+      const { count } = await tx.examSession.updateMany({
+        where: { id: examSessionId, status: ExamSessionStatus.READY_FOR_FINALIZATION },
         data: { status: ExamSessionStatus.IN_PROGRESS, version: { increment: 1 } },
       });
+      if (count === 0) throw new ConflictException('This exam session was just started or changed by someone else — refresh to see its status.');
+      const result = await tx.examSession.findUniqueOrThrow({ where: { id: examSessionId } });
 
       await this.auditHook.record(
         {
@@ -114,6 +117,13 @@ export class ExamSessionLifecycleService {
           newValue: { status: result.status },
         },
         tx,
+      );
+      // A running exam can't be suspended any more — don't leave a request waiting in the admin queue.
+      await this.examSessionsService.closePendingSuspensions(
+        tx,
+        examSessionId,
+        'Closed automatically — the exam started before an admin reviewed this request.',
+        actor,
       );
 
       return result;
@@ -143,10 +153,12 @@ export class ExamSessionLifecycleService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const result = await tx.examSession.update({
-        where: { id: examSessionId },
+      const { count } = await tx.examSession.updateMany({
+        where: { id: examSessionId, status: ExamSessionStatus.IN_PROGRESS },
         data: { status: ExamSessionStatus.COMPLETED, version: { increment: 1 } },
       });
+      if (count === 0) throw new ConflictException('This exam session was just completed by someone else — refresh to see its status.');
+      const result = await tx.examSession.findUniqueOrThrow({ where: { id: examSessionId } });
       await tx.attendance.updateMany({
         where: { quizStudentAssignment: { examSessionId } },
         data: { locked: true },

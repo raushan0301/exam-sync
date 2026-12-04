@@ -162,8 +162,8 @@ describe('SubjectsService', () => {
 
   describe('bulkImport', () => {
     it('resolves department_code (required) and program_code (optional) and imports the row', async () => {
-      departmentsService.findByCode.mockResolvedValue({ id: 'd1', code: 'CSE' });
-      programsService.findByCode.mockResolvedValue({ id: 'p1', code: 'BTCSE' });
+      departmentsService.findByCode.mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', code: 'CSE' });
+      programsService.findByCode.mockResolvedValue({ id: '22222222-2222-4222-8222-222222222222', code: 'BTCSE' });
       prisma.subject.findUnique.mockResolvedValue(null);
       prisma.__tx.subject.create.mockResolvedValue({ id: 's1', code: 'CS301' });
       const buffer = await buildXlsxBuffer(
@@ -183,7 +183,7 @@ describe('SubjectsService', () => {
     });
 
     it('accepts a half-credit value like 3.5 (credits is a float, not an integer)', async () => {
-      departmentsService.findByCode.mockResolvedValue({ id: 'd1', code: 'CSE' });
+      departmentsService.findByCode.mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', code: 'CSE' });
       prisma.subject.findUnique.mockResolvedValue(null);
       prisma.__tx.subject.create.mockResolvedValue({ id: 's2', code: 'CS302' });
       const buffer = await buildXlsxBuffer(
@@ -199,7 +199,7 @@ describe('SubjectsService', () => {
     });
 
     it('reports a duplicate subject code as a per-row FAILURE', async () => {
-      departmentsService.findByCode.mockResolvedValue({ id: 'd1', code: 'CSE' });
+      departmentsService.findByCode.mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', code: 'CSE' });
       prisma.subject.findUnique.mockResolvedValue({ id: 'existing', code: 'CS301' });
       const buffer = await buildXlsxBuffer(
         ['department_code', 'code', 'name'],

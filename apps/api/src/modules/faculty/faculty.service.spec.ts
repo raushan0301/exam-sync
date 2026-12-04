@@ -179,7 +179,7 @@ describe('FacultyService (mirrors StudentsService)', () => {
 
   describe('bulkImport', () => {
     it('resolves department_code to department_id and imports the row', async () => {
-      departmentsService.findByCode.mockResolvedValue({ id: 'd1', code: 'CSE' });
+      departmentsService.findByCode.mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', code: 'CSE' });
       prisma.faculty.findUnique.mockResolvedValue(null);
       prisma.user.findUnique.mockResolvedValue(null);
       prisma.role.findUnique.mockResolvedValue({ id: 'role-faculty', name: 'FACULTY' });
@@ -202,7 +202,7 @@ describe('FacultyService (mirrors StudentsService)', () => {
     });
 
     it('reports a duplicate employee_code as a per-row FAILURE', async () => {
-      departmentsService.findByCode.mockResolvedValue({ id: 'd1', code: 'CSE' });
+      departmentsService.findByCode.mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', code: 'CSE' });
       prisma.faculty.findUnique.mockResolvedValue({ id: 'existing', employeeCode: 'EMP1' });
       const buffer = await buildXlsxBuffer(
         ['department_code', 'employee_code', 'name', 'email'],

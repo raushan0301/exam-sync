@@ -44,6 +44,15 @@ export function SuspensionStatusBanner({ request, isAdmin }: SuspensionStatusBan
   // A withdrawn request changes nothing about the session, so there is nothing to show.
   if (request.status === 'WITHDRAWN') return null;
 
+  // Closed by the system (the exam started or was cancelled before any admin reviewed it) — no reviewer to name.
+  if (request.status === 'REJECTED' && !request.reviewedByAdminId) {
+    return (
+      <Alert color="info" title="The suspension request was closed">
+        <p>{request.reviewNote || 'It was closed without an admin review.'}</p>
+      </Alert>
+    );
+  }
+
   if (request.status === 'REJECTED') {
     return (
       <Alert color="info" title="The suspension request was declined">

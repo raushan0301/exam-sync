@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { setTokens } from '@/lib/token-storage';
+import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from './utils/renderWithProviders';
 import {
   setMockFaculty,
@@ -13,8 +14,10 @@ import {
   type MockRoom,
 } from './msw/handlers';
 
+const { pushMock } = vi.hoisted(() => ({ pushMock: vi.fn() }));
+
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
 }));
 
 import FacultyInvigilationDutiesPage from '@/app/faculty/invigilation-duties/page';
@@ -118,7 +121,7 @@ describe('FacultyInvigilationDutiesPage', () => {
     expect(screen.queryByRole('heading', { name: 'History' })).not.toBeInTheDocument();
   });
 
-  it('shows two exam sessions sharing the same room at overlapping times as ONE row, with a Mark Attendance button for each', async () => {
+  it('shows two exam sessions sharing the same room at overlapping times as ONE row, with ONE Mark Attendance button that opens the running exam (the page shows both on one grid)', async () => {
     signInAsFaculty();
     setMockFaculty([
       { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Test', departmentId: 'dept-1', employeeCode: 'F001', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
@@ -126,7 +129,7 @@ describe('FacultyInvigilationDutiesPage', () => {
     setMockRooms([makeRoom()]);
     setMockExamSessions([
       makeSession({ id: 'session-a', name: 'DBMS Session', status: 'FINALIZED', startTime: '09:00:00', endTime: '11:00:00' }),
-      makeSession({ id: 'session-b', name: 'OS Session', status: 'FINALIZED', startTime: '10:00:00', endTime: '12:00:00' }),
+      makeSession({ id: 'session-b', name: 'OS Session', status: 'IN_PROGRESS', startTime: '10:00:00', endTime: '12:00:00' }),
     ]);
     setMockInvigilators([
       { id: 'inv-a', examSessionId: 'session-a', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
@@ -140,6 +143,10 @@ describe('FacultyInvigilationDutiesPage', () => {
     expect(within(group).getByText('DBMS Session')).toBeInTheDocument();
     expect(within(group).getByText('OS Session')).toBeInTheDocument();
     const row = group.closest('tr')!;
-    expect(within(row).getAllByRole('button', { name: /mark attendance/i })).toHaveLength(2);
+    const buttons = within(row).getAllByRole('button', { name: /mark attendance/i });
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveTextContent('Mark Attendance · 2 exams');
+    await userEvent.click(buttons[0]);
+    expect(pushMock).toHaveBeenCalledWith('/faculty/exam-sessions/session-b/attendance');
   });
 });

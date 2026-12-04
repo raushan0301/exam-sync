@@ -197,12 +197,12 @@ describe('StudentsService', () => {
       // Row 1 (program "BTCSE") succeeds; row 2 references a program code
       // that doesn't exist ("MISSING-PROGRAM"), so only that row fails.
       programsService.findByCode.mockImplementation((code: string) => {
-        if (code === 'BTCSE') return Promise.resolve({ id: 'p1', code: 'BTCSE' });
+        if (code === 'BTCSE') return Promise.resolve({ id: '22222222-2222-4222-8222-222222222222', code: 'BTCSE' });
         return Promise.resolve(null);
       });
-      programsService.findById.mockResolvedValue({ id: 'p1', code: 'BTCSE' });
-      batchesService.findByProgramYearSectionSubsection.mockResolvedValue({ id: 'b1', programId: 'p1' });
-      batchesService.findById.mockResolvedValue({ id: 'b1', programId: 'p1' });
+      programsService.findById.mockResolvedValue({ id: '22222222-2222-4222-8222-222222222222', code: 'BTCSE' });
+      batchesService.findByProgramYearSectionSubsection.mockResolvedValue({ id: '33333333-3333-4333-8333-333333333333', programId: '22222222-2222-4222-8222-222222222222' });
+      batchesService.findById.mockResolvedValue({ id: '33333333-3333-4333-8333-333333333333', programId: '22222222-2222-4222-8222-222222222222' });
       prisma.role.findUnique.mockResolvedValue({ id: 'role-student', name: 'STUDENT' });
       prisma.user.create.mockResolvedValue({ id: 'user-x' });
       prisma.student.findUnique.mockResolvedValue(null);
@@ -238,7 +238,7 @@ describe('StudentsService', () => {
     });
 
     it('reports a per-row FAILURE when the (program, year, section, subsection) batch cannot be found', async () => {
-      programsService.findByCode.mockResolvedValue({ id: 'p1', code: 'BTCSE' });
+      programsService.findByCode.mockResolvedValue({ id: '22222222-2222-4222-8222-222222222222', code: 'BTCSE' });
       batchesService.findByProgramYearSectionSubsection.mockResolvedValue(null);
       importJobsService.create.mockResolvedValue({ id: 'job-error' });
 

@@ -16,7 +16,7 @@ function p2002(): Prisma.PrismaClientKnownRequestError {
 
 function buildPrismaMock() {
   const tx = {
-    seatingPlan: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
+    seatingPlan: { create: jest.fn(), update: jest.fn(), updateMany: jest.fn(), findUniqueOrThrow: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
     seatingAssignment: { createMany: jest.fn(), findMany: jest.fn() },
     $queryRaw: jest.fn(),
     examSession: { findUnique: jest.fn().mockResolvedValue(null) }, // no session found -> no other exam shares the room
@@ -212,10 +212,10 @@ describe('SeatingEngineService — Phase 13 (generation/validation NestJS wiring
 
       const seated = prisma.__tx.seatingAssignment.createMany.mock.calls[0][0].data.map((a: any) => a.studentId).sort();
       expect(seated).toEqual(['stu-7', 'stu-9']);
-      // Not derived from the quiz roster any more — the roster is only read to find detained students.
+      // Not derived from the quiz roster any more — the roster is only read to find detained or removed students.
       expect(prisma.quizStudentAssignment.findMany).toHaveBeenCalledTimes(1);
       expect(prisma.quizStudentAssignment.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { examSessionId: 's1', detainedAt: { not: null } } }),
+        expect.objectContaining({ where: { examSessionId: 's1', OR: [{ detainedAt: { not: null } }, { status: { not: 'ASSIGNED' } }] } }),
       );
     });
 
@@ -333,6 +333,18 @@ describe('SeatingEngineService — Phase 13 (generation/validation NestJS wiring
         expect.objectContaining({ action: 'CREATE', entityType: 'SeatingPlan' }),
         expect.anything(),
       );
+    });
+
+    it('a second generate that raced the first (waited on the room lock) returns the plan just made — never a second live plan', async () => {
+      mockSimpleCohort();
+      examSessionsService.findById.mockResolvedValue(sessionInProgress);
+      prisma.__tx.seatingPlan.findFirst.mockResolvedValue({ id: 'plan-first', status: SeatingPlanStatus.VALIDATED, examSessionId: 's1', roomId: 'room-1' });
+
+      const result = await service.generate('s1', { room_id: 'room-1', strategy: 'SEQUENTIAL' }, admin);
+
+      expect(result.seating_plan_id).toBe('plan-first');
+      expect(prisma.__tx.seatingPlan.create).not.toHaveBeenCalled();
+      expect(prisma.__tx.seatingAssignment.createMany).not.toHaveBeenCalled();
     });
 
     it('ALTERNATE_SUBJECT on a one-subject room (this fixture\'s only quiz) surfaces fallback_reason', async () => {
@@ -487,6 +499,18 @@ describe('SeatingEngineService — Phase 13 (generation/validation NestJS wiring
       expect(result.status).toBe(SeatingPlanStatus.VALIDATED);
     });
 
+    it('a refused regenerate (empty columns no longer fit) leaves the current plan in place', async () => {
+      mockSimpleCohort(); // 2 students, seats in columns 0 and 1 → 1 usable seat with every second column empty
+      examSessionsService.findById.mockResolvedValue(sessionInProgress);
+      prisma.seatingPlan.findFirst.mockResolvedValue({ id: 'plan-old', status: SeatingPlanStatus.VALIDATED, strategy: 'SEQUENTIAL' });
+
+      await expect(
+        service.regenerate('s1', { room_id: 'room-1', strategy: 'SEQUENTIAL', skip_alternate_columns: true }, admin),
+      ).rejects.toThrow(/1 usable seats, but 2 students/);
+      expect(prisma.__tx.seatingPlan.update).not.toHaveBeenCalled();
+      expect(prisma.__tx.seatingPlan.create).not.toHaveBeenCalled();
+    });
+
     it('409s if the room\'s plan is already FINALIZED', async () => {
       examSessionsService.findById.mockResolvedValue(sessionInProgress);
       prisma.examSessionRoom.findUnique.mockResolvedValue({ id: 'esr-1', roomId: 'room-1', examSessionId: 's1' });
@@ -553,7 +577,7 @@ describe('SeatingEngineService — Phase 13 (generation/validation NestJS wiring
       prisma.roomSeat.findMany.mockResolvedValueOnce([{ id: 'seat-1', seatLabel: 'R1C1' }]);
       prisma.student.findMany.mockResolvedValueOnce([{ id: 'stu-1', batchId: 'A' }]);
       prisma.student.findMany.mockResolvedValueOnce([{ id: 'stu-1', userId: 'user-stu-1' }]);
-      examSessionsService.findById.mockResolvedValue({ name: 'Midterm Exam', sessionDate: new Date('2026-10-01'), startTime: '10:00' });
+      examSessionsService.findById.mockResolvedValue({ name: 'Midterm Exam', sessionDate: new Date('2026-10-01'), startTime: new Date('1970-01-01T10:00:00Z') });
 
       const result = await service.finalize('plan-1', admin);
 

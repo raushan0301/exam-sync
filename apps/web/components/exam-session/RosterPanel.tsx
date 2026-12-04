@@ -108,6 +108,9 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
   // roster of just those sections (`useStudentsForBatches` runs one
   // GET /students?batch_id=... per selected section, in parallel).
   const sectionStudentsQuery = useStudentsForBatches(Array.from(addBatchIds));
+  // Only the chosen quiz's own sections can hold students eligible for it; offering every active batch buried them.
+  const addQuizBatchIds = session.quizzes.find((q) => q.id === addQuizId)?.batchIds;
+  const addableBatches = (batchesQuery.data?.items ?? []).filter((b) => !addQuizBatchIds || addQuizBatchIds.includes(b.id));
 
   const assignMutation = useAssignStudents(session.id);
   const addMutation = useAddRosterEntry(session.id);
@@ -471,7 +474,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
             label="Quiz"
             required
             value={addQuizId}
-            onChange={(e) => setAddQuizId(e.target.value)}
+            onChange={(e) => { setAddQuizId(e.target.value); setAddBatchIds(new Set()); setSelectedStudentIds(new Set()); }}
             options={session.quizzes.map((q) => ({ value: q.id, label: q.title }))}
             placeholder="Select a quiz"
           />
@@ -482,11 +485,13 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
             </span>
             {batchesQuery.isLoading ? (
               <LoadingState label="Loading sections…" />
-            ) : (batchesQuery.data?.items.length ?? 0) === 0 ? (
+            ) : !addQuizId ? (
+              <p className="text-sm text-text-muted">Pick the quiz first — its sections appear here.</p>
+            ) : addableBatches.length === 0 ? (
               <EmptyState title="No sections found" />
             ) : (
               <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded border border-border p-2">
-                {batchesQuery.data!.items.map((b) => (
+                {addableBatches.map((b) => (
                   <Checkbox
                     key={b.id}
                     label={`${b.year} · ${b.section}-${b.subsection}`}

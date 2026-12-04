@@ -84,7 +84,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
       [`facultyB-${suffix}@test.local`, (t: string) => (invigilatorToken = t)],
     ] as const) {
       const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: userEmail } });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
       const login = await request(app.getHttpServer())
         .post('/auth/login')
         .send({ email: userEmail, password })
@@ -95,14 +95,16 @@ describe('Invigilation (e2e) — Phase 16', () => {
   });
 
   afterAll(async () => {
-    const adminUser = await prisma.user.findUnique({ where: { email: adminEmail } });
+    // Sessions are created by faculty now (createdByAdminId holds the creating user's id despite its name).
+    const __testUserIds = (await prisma.user.findMany({ where: { OR: [{ email: adminEmail }, { email: { contains: suffix } }] }, select: { id: true } })).map((u) => u.id);
+    await prisma.examSessionSuspensionRequest.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
     await prisma.notification.deleteMany({ where: { recipientId: facultyBUserId } });
-    await prisma.examInvigilator.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: adminUser?.id } } } });
-    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSession.deleteMany({ where: { createdByAdminId: adminUser?.id } });
+    await prisma.examInvigilator.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
+    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSession.deleteMany({ where: { createdByAdminId: { in: __testUserIds } } });
     await prisma.quizApprovalHistory.deleteMany({ where: { quiz: { subjectId: dbmsSubjectId } } });
     await prisma.quizBatch.deleteMany({ where: { batch: { program: { code: progCode } } } });
     await prisma.quiz.deleteMany({ where: { subjectId: dbmsSubjectId } });
@@ -122,6 +124,31 @@ describe('Invigilation (e2e) — Phase 16', () => {
     await prisma.department.deleteMany({ where: { code: deptCode } });
     await app.close();
   });
+
+
+  /** There is no direct cancel: the owning faculty asks for a suspension, an ADMIN approves it. */
+
+  /** Faculty step: ask for rooms (ASSIGNING_STUDENTS -> ROOM_ALLOCATION). The ADMIN then allocates (approves). */
+  async function requestRooms(sessionId: string, roomIds: string[]) {
+    await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/rooms/request`)
+      .set('Authorization', `Bearer ${facultyToken}`)
+      .send({ room_ids: roomIds })
+      .expect(201);
+  }
+
+  async function cancelViaSuspension(sessionId: string) {
+    const requested = await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/suspension-request`)
+      .set('Authorization', `Bearer ${facultyToken}`)
+      .send({ reason: 'Cancelled for an e2e scenario' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/suspension-requests/${requested.body.id}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({})
+      .expect(200);
+  }
 
   async function createIsolatedBatch() {
     const batch = await prisma.batch.create({ data: { programId, year: '2026', section: `P16-${Date.now()}-${Math.random()}`, subsection: `P16-${Date.now()}-${Math.random()}` } });
@@ -234,24 +261,25 @@ describe('Invigilation (e2e) — Phase 16', () => {
 
     const session = await request(app.getHttpServer())
       .post('/exam-sessions')
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ name: `P16 Session ${suffix}-${Date.now()}-${Math.random()}`, session_date: sessionDate, start_time: startTime, end_time: endTime })
       .expect(201);
     const sessionId = session.body.id as string;
 
     await request(app.getHttpServer())
       .patch(`/exam-sessions/${sessionId}/quizzes`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ add: [quiz.id], remove: [] })
       .expect(200);
 
     await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/assign-students`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send()
       .expect(202);
 
     const roomId = await createRoom();
+    await requestRooms(sessionId, [roomId]);
     await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/rooms/allocate`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -262,7 +290,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
   }
 
   describe('POST /exam-sessions/{id}/invigilators — authorization', () => {
-    it('rejects unauthenticated / non-ADMIN callers', async () => {
+    it('rejects unauthenticated callers, ADMIN (403) and a faculty who does not own the session (404)', async () => {
       const { sessionId, roomId } = await buildSessionWithAllocatedRoom();
 
       await request(app.getHttpServer())
@@ -272,9 +300,15 @@ describe('Invigilation (e2e) — Phase 16', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${invigilatorToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({ room_id: roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(403);
+
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${sessionId}/invigilators`)
+        .set('Authorization', `Bearer ${invigilatorToken}`)
+        .send({ room_id: roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
+        .expect(404);
     });
 
     it('422s (validation) for an invalid role value', async () => {
@@ -282,7 +316,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, faculty_id: facultyBId, role: 'NOT_A_REAL_ROLE' })
         .expect(400);
     });
@@ -292,7 +326,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, faculty_id: '00000000-0000-0000-0000-000000000000', role: 'LEAD_INVIGILATOR' })
         .expect(404);
     });
@@ -303,7 +337,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: unallocatedRoom, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(404);
     });
@@ -315,7 +349,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(201);
 
@@ -327,13 +361,13 @@ describe('Invigilation (e2e) — Phase 16', () => {
       const { sessionId, roomId } = await buildSessionWithAllocatedRoom();
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(201);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, faculty_id: facultyBId, role: 'ASSISTANT_INVIGILATOR' })
         .expect(409);
     });
@@ -342,13 +376,13 @@ describe('Invigilation (e2e) — Phase 16', () => {
       const { sessionId, roomId } = await buildSessionWithAllocatedRoom();
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(201);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, faculty_id: facultyAId, role: 'ASSISTANT_INVIGILATOR' })
         .expect(201);
     });
@@ -362,7 +396,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
       const first = await buildSessionWithAllocatedRoom({ session_date: sharedDate, start_time: '09:00', end_time: '10:30' });
       await request(app.getHttpServer())
         .post(`/exam-sessions/${first.sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: first.roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(201);
 
@@ -370,7 +404,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${second.sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: second.roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(409);
 
@@ -382,7 +416,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
       const first = await buildSessionWithAllocatedRoom({ session_date: sharedDate, start_time: '09:00', end_time: '10:00' });
       await request(app.getHttpServer())
         .post(`/exam-sessions/${first.sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: first.roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(201);
 
@@ -390,22 +424,18 @@ describe('Invigilation (e2e) — Phase 16', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${second.sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: second.roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(201);
     });
 
     it('rejects assigning to a CANCELLED session', async () => {
       const { sessionId, roomId } = await buildSessionWithAllocatedRoom();
-      await request(app.getHttpServer())
-        .post(`/exam-sessions/${sessionId}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'Test cancellation' })
-        .expect(201);
+      await cancelViaSuspension(sessionId);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(409);
     });
@@ -420,7 +450,7 @@ describe('Invigilation (e2e) — Phase 16', () => {
       const { sessionId, roomId } = await buildSessionWithAllocatedRoom();
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/invigilators`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
         .expect(201);
 
@@ -458,11 +488,11 @@ describe('Invigilation (e2e) — Phase 16', () => {
       const [resA, resB] = await Promise.all([
         request(app.getHttpServer())
           .post(`/exam-sessions/${first.sessionId}/invigilators`)
-          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Authorization', `Bearer ${facultyToken}`)
           .send({ room_id: first.roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' }),
         request(app.getHttpServer())
           .post(`/exam-sessions/${second.sessionId}/invigilators`)
-          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Authorization', `Bearer ${facultyToken}`)
           .send({ room_id: second.roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' }),
       ]);
 

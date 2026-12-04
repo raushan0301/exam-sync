@@ -82,7 +82,7 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
     facultyAId = facultyARes.body.id;
 
     const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: `facultyA-${suffix}@test.local` } });
-    await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+    await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
     const login = await request(app.getHttpServer())
       .post('/auth/login')
       .send({ email: `facultyA-${suffix}@test.local`, password })
@@ -106,10 +106,12 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
   });
 
   afterAll(async () => {
-    const adminUser = await prisma.user.findUnique({ where: { email: adminEmail } });
-    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSession.deleteMany({ where: { createdByAdminId: adminUser?.id } });
+    // Sessions are created by faculty now (createdByAdminId holds the creating user's id despite its name).
+    const __testUserIds = (await prisma.user.findMany({ where: { OR: [{ email: adminEmail }, { email: { contains: suffix } }] }, select: { id: true } })).map((u) => u.id);
+    await prisma.examSessionSuspensionRequest.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSession.deleteMany({ where: { createdByAdminId: { in: __testUserIds } } });
     await prisma.quizApprovalHistory.deleteMany({ where: { quiz: { subjectId: { in: [dbmsSubjectId, osSubjectId] } } } });
     await prisma.quizBatch.deleteMany({ where: { batch: { program: { code: progCode } } } });
     await prisma.quiz.deleteMany({ where: { subjectId: { in: [dbmsSubjectId, osSubjectId] } } });
@@ -135,6 +137,21 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
   // unrelated prior-test students would show up as real STUDENT_OVERLAP
   // conflicts too — a real correctness signal from the new engine, not a
   // flake, but not what each test means to isolate).
+
+  /** There is no direct cancel: the owning faculty asks for a suspension, an ADMIN approves it. */
+  async function cancelViaSuspension(sessionId: string) {
+    const requested = await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/suspension-request`)
+      .set('Authorization', `Bearer ${facultyAToken}`)
+      .send({ reason: 'Cancelled for an e2e scenario' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/suspension-requests/${requested.body.id}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({})
+      .expect(200);
+  }
+
   async function createIsolatedBatch() {
     const batch = await prisma.batch.create({ data: { programId, year: '2026', section: `P10-${Date.now()}-${Math.random()}`, subsection: `P10-${Date.now()}-${Math.random()}` } });
     for (const subjectId of [dbmsSubjectId, osSubjectId]) {
@@ -227,7 +244,7 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
   async function createSession(overrides: { session_date: string; start_time: string; end_time: string }) {
     const res = await request(app.getHttpServer())
       .post('/exam-sessions')
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyAToken}`)
       .send({ name: `Session ${suffix}-${Date.now()}-${Math.random()}`, ...overrides })
       .expect(201);
     return res.body as { id: string };
@@ -236,12 +253,12 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
   async function attachAndAssign(sessionId: string, quizId: string) {
     await request(app.getHttpServer())
       .patch(`/exam-sessions/${sessionId}/quizzes`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyAToken}`)
       .send({ add: [quizId], remove: [] })
       .expect(200);
     return request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/assign-students`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyAToken}`)
       .send();
   }
 
@@ -262,24 +279,24 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
       // roster check finds nothing to conflict with at this point).
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${sessionA.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [dbmsQuiz.id], remove: [] })
         .expect(200);
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${sessionB.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [osQuiz.id], remove: [] })
         .expect(200);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionA.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send()
         .expect(202);
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionB.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send()
         .expect(202);
 
@@ -337,11 +354,7 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
       const dbmsQuiz = await createApprovedQuiz(dbmsSubjectId, batchId);
       const sessionA = await createSession({ session_date: '2026-06-04', start_time: '10:00', end_time: '11:00' });
       await attachAndAssign(sessionA.id, dbmsQuiz.id).then((r) => expect(r.status).toBe(202));
-      await request(app.getHttpServer())
-        .post(`/exam-sessions/${sessionA.id}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'Room unavailable' })
-        .expect(201);
+      await cancelViaSuspension(sessionA.id);
 
       const osQuiz = await createApprovedQuiz(osSubjectId, batchId);
       const sessionB = await createSession({ session_date: '2026-06-04', start_time: '10:00', end_time: '11:00' }); // exact same window as the now-cancelled A
@@ -368,14 +381,14 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
       const sessionB = await createSession({ session_date: '2026-06-05', start_time: '14:00', end_time: '15:00' });
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${sessionB.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [osQuiz.id], remove: [] })
         .expect(200);
 
       // Now try to reschedule B into A's window — should be blocked.
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionB.id}/reschedule`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ session_date: '2026-06-05', start_time: '10:30', end_time: '11:30' })
         .expect(409);
 
@@ -399,24 +412,24 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
       // creating the real conflict AFTER B's attach already went through.
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${sessionA.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [dbmsQuiz.id], remove: [] })
         .expect(200);
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${sessionB.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [osQuiz.id], remove: [] })
         .expect(200);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionA.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send()
         .expect(202);
 
       // Manually try to add the now-already-assigned-elsewhere student directly to sessionB's quiz.
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionB.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: osQuiz.id })
         .expect(409);
     });
@@ -439,17 +452,17 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
       // conflict that exists NOW, created after B's own attach.
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${sessionA.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [dbmsQuiz.id], remove: [] })
         .expect(200);
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${sessionB.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [osQuiz.id], remove: [] })
         .expect(200);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionA.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send()
         .expect(202);
 
@@ -488,12 +501,12 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
 
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${sessionA.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [dbmsQuiz.id], remove: [] })
         .expect(200);
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${sessionB.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [osQuiz.id], remove: [] })
         .expect(200);
 
@@ -504,11 +517,11 @@ describe('Conflict Engine (e2e) — Phase 10 (real BR-019 student-overlap detect
       const [resA, resB] = await Promise.all([
         request(app.getHttpServer())
           .post(`/exam-sessions/${sessionA.id}/assign-students`)
-          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Authorization', `Bearer ${facultyAToken}`)
           .send(),
         request(app.getHttpServer())
           .post(`/exam-sessions/${sessionB.id}/assign-students`)
-          .set('Authorization', `Bearer ${adminToken}`)
+          .set('Authorization', `Bearer ${facultyAToken}`)
           .send(),
       ]);
 

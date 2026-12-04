@@ -97,7 +97,7 @@ describe('Quiz Management (e2e) — Phase 6', () => {
       [`facultyB-${suffix}@test.local`, (t: string) => (facultyBToken = t)],
     ] as const) {
       const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: userEmail } });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
       const login = await request(app.getHttpServer())
         .post('/auth/login')
         .send({ email: userEmail, password })
@@ -146,13 +146,13 @@ describe('Quiz Management (e2e) — Phase 6', () => {
     it('rejects unauthenticated / non-FACULTY creation', async () => {
       await request(app.getHttpServer())
         .post('/quizzes')
-        .send({ title: 'X', subject_id: dbmsSubjectId, batch_ids: [batchAId], academic_year: '2026', semester: 1 })
+        .send({ title: 'X', subject_id: dbmsSubjectId, batch_ids: [batchAId], academic_year: '2026', semester: 1, student_count: 60, preferred_date: '2026-05-01', preferred_time: '10:00' })
         .expect(401);
 
       await request(app.getHttpServer())
         .post('/quizzes')
         .set('Authorization', `Bearer ${adminToken}`)
-        .send({ title: 'X', subject_id: dbmsSubjectId, batch_ids: [batchAId], academic_year: '2026', semester: 1 })
+        .send({ title: 'X', subject_id: dbmsSubjectId, batch_ids: [batchAId], academic_year: '2026', semester: 1, student_count: 60, preferred_date: '2026-05-01', preferred_time: '10:00' })
         .expect(403); // ADMIN cannot create quizzes — this is a FACULTY-only action
     });
 
@@ -160,7 +160,7 @@ describe('Quiz Management (e2e) — Phase 6', () => {
       await request(app.getHttpServer())
         .post('/quizzes')
         .set('Authorization', `Bearer ${facultyBToken}`)
-        .send({ title: 'Unauthorized Quiz', subject_id: dbmsSubjectId, batch_ids: [batchAId], academic_year: '2026', semester: 1 })
+        .send({ title: 'Unauthorized Quiz', subject_id: dbmsSubjectId, batch_ids: [batchAId], academic_year: '2026', semester: 1, student_count: 60, preferred_date: '2026-05-01', preferred_time: '10:00' })
         .expect(403);
     });
 
@@ -168,7 +168,7 @@ describe('Quiz Management (e2e) — Phase 6', () => {
       await request(app.getHttpServer())
         .post('/quizzes')
         .set('Authorization', `Bearer ${facultyAToken}`)
-        .send({ title: 'Wrong Batch', subject_id: dbmsSubjectId, batch_ids: [batchBId], academic_year: '2026', semester: 1 })
+        .send({ title: 'Wrong Batch', subject_id: dbmsSubjectId, batch_ids: [batchBId], academic_year: '2026', semester: 1, student_count: 60, preferred_date: '2026-05-01', preferred_time: '10:00' })
         .expect(403);
     });
 
@@ -176,7 +176,7 @@ describe('Quiz Management (e2e) — Phase 6', () => {
       await request(app.getHttpServer())
         .post('/quizzes')
         .set('Authorization', `Bearer ${facultyAToken}`)
-        .send({ title: 'Wrong Subject', subject_id: osSubjectId, batch_ids: [batchAId], academic_year: '2026', semester: 1 })
+        .send({ title: 'Wrong Subject', subject_id: osSubjectId, batch_ids: [batchAId], academic_year: '2026', semester: 1, student_count: 60, preferred_date: '2026-05-01', preferred_time: '10:00' })
         .expect(403);
     });
 
@@ -212,6 +212,9 @@ describe('Quiz Management (e2e) — Phase 6', () => {
           batch_ids: [batchAId],
           academic_year: '2026',
           semester: 1,
+          student_count: 60,
+          preferred_date: '2026-05-01',
+          preferred_time: '10:00',
         })
         .expect(404);
     });

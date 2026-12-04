@@ -8,6 +8,7 @@ const CONFLICT_LABELS: Record<ConflictDetail['type'], string> = {
   ROOM_OVERLAP: 'Room schedule overlap',
   ROOM_UNAVAILABLE: 'Room unavailable',
   FACULTY_OVERLAP: 'Faculty schedule overlap',
+  QUIZ_TOO_LONG: 'Quiz longer than the session',
 };
 
 function ConflictList({ items }: { items: ConflictDetail[] }) {

@@ -129,6 +129,26 @@ describe('ConflictEngineService — Phase 10 (real BR-019 student-overlap detect
     expect(result.warnings).toEqual([]);
   });
 
+  it('reports ONE STUDENT_OVERLAP per pair of quizzes in the same session that share students (they cannot sit both at once)', async () => {
+    quizzesService.findById.mockImplementation((id: string) =>
+      Promise.resolve({ id, title: id === 'quiz-1' ? 'DBMS' : id === 'quiz-2' ? 'Networks' : 'Maths', subjectId: `subj-${id}`, academicYear: '2026', semester: 1 }),
+    );
+    quizzesService.getBatchIds.mockResolvedValue(['batch-A']);
+    enrollmentsService.findEligibleStudentIds.mockImplementation((subjectId: string) =>
+      Promise.resolve(subjectId === 'subj-quiz-1' ? ['s1', 's2', 's3'] : subjectId === 'subj-quiz-2' ? ['s2', 's3'] : ['s9']),
+    );
+    client.quizStudentAssignment.findMany.mockResolvedValue([]);
+
+    const result = await service.checkSessionAssembly(
+      { examSessionId: 's1', quizIds: ['quiz-1', 'quiz-2', 'quiz-3'], sessionDate: SESSION_DATE, startTime: START_10, endTime: END_11 },
+      client,
+    );
+
+    expect(result.hard).toEqual([
+      expect.objectContaining({ type: 'STUDENT_OVERLAP', quizId: 'quiz-2', message: expect.stringContaining('2 student(s) take both "DBMS" and "Networks"') }),
+    ]);
+  });
+
   it('is a pure/deterministic function of its inputs — same inputs, same result, across repeated calls', async () => {
     quizzesService.findById.mockResolvedValue({ id: 'quiz-1', subjectId: 'subj-1', academicYear: '2026', semester: 1 });
     quizzesService.getBatchIds.mockResolvedValue(['batch-A']);
@@ -334,7 +354,7 @@ describe('ConflictEngineService.checkInvigilatorAssignment — Phase 16 (BR-020/
         facultyId: 'fac-1',
         NOT: { roomId: 'room-1' },
         examSession: {
-          status: { not: ExamSessionStatus.CANCELLED },
+          status: { notIn: [ExamSessionStatus.CANCELLED, ExamSessionStatus.COMPLETED] },
           sessionDate: SESSION_DATE,
           startTime: { lt: END_11 },
           endTime: { gt: START_10 },
@@ -349,12 +369,12 @@ describe('ConflictEngineService.checkInvigilatorAssignment — Phase 16 (BR-020/
     });
   });
 
-  it('excludes CANCELLED sessions from the overlap check (a cancelled session no longer blocks the faculty)', async () => {
+  it('excludes CANCELLED and COMPLETED sessions from the overlap check (neither still occupies the faculty)', async () => {
     client.examInvigilator.findMany.mockResolvedValue([]);
 
     await service.checkInvigilatorAssignment(input, client);
 
     const where = client.examInvigilator.findMany.mock.calls[0][0].where;
-    expect(where.examSession.status).toEqual({ not: ExamSessionStatus.CANCELLED });
+    expect(where.examSession.status).toEqual({ notIn: [ExamSessionStatus.CANCELLED, ExamSessionStatus.COMPLETED] });
   });
 });

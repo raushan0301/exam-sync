@@ -147,6 +147,22 @@ export class RoomAllocationService {
       throw new NotFoundException('One or more requested rooms do not exist.');
     }
 
+    // Catch an unusable room now (inactive, blocked, or another faculty's exam already in it — this session-level
+    // request has no "agree to share" step) instead of leaving the session waiting for an admin who can only refuse it.
+    const roomCheck = await this.conflictEngine.checkRoomAllocation({
+      examSessionId,
+      roomIds: [...new Set(idsToVerify)],
+      sessionDate: session.sessionDate,
+      startTime: session.startTime,
+      endTime: session.endTime,
+    });
+    if (roomCheck.hard.length > 0) {
+      throw new ConflictException({
+        message: 'One or more requested rooms cannot be used for this session — please pick other rooms.',
+        details: roomCheck.hard,
+      });
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const result = await tx.examSession.update({
         where: { id: examSessionId },
@@ -847,7 +863,19 @@ export class RoomAllocationService {
       start_time: session.startTime.toISOString().slice(11, 16),
       end_time: session.endTime.toISOString().slice(11, 16),
     });
-    return available.map((r) => r.id);
+    // "Available" can still mean another faculty's exam sits in the room with seats to spare — using it needs their
+    // agreement, which auto allocation can't get, so one such room would sink the whole allocation. Leave those out.
+    const ids = available.map((r) => r.id);
+    if (ids.length === 0) return ids;
+    const check = await this.conflictEngine.checkRoomAllocation({
+      examSessionId: session.id,
+      roomIds: ids,
+      sessionDate: session.sessionDate,
+      startTime: session.startTime,
+      endTime: session.endTime,
+    });
+    const refused = new Set(check.hard.map((d) => d.roomId).filter((id): id is string => !!id));
+    return ids.filter((id) => !refused.has(id));
   }
 
   /** `quiz_student_assignment` rows grouped by quiz (== subject), sorted largest-first for Best-Fit Decreasing. */

@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { ExamSessionsAccessRepository } from './exam-sessions-access.repository';
 import { FacultyService } from '../faculty';
+import { ExamSessionOwnershipService } from './exam-session-ownership.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 
 function buildPrismaMock() {
@@ -14,12 +15,18 @@ function buildPrismaMock() {
 describe('ExamSessionsAccessRepository ("scoped" per API_CONTRACT.md)', () => {
   let prisma: ReturnType<typeof buildPrismaMock>;
   let facultyService: { findByUserId: jest.Mock };
+  let ownership: { isOwnerOrCoInstructor: jest.Mock };
   let repo: ExamSessionsAccessRepository;
 
   beforeEach(() => {
     prisma = buildPrismaMock();
     facultyService = { findByUserId: jest.fn() };
-    repo = new ExamSessionsAccessRepository(prisma, facultyService as unknown as FacultyService);
+    ownership = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(false) };
+    repo = new ExamSessionsAccessRepository(
+      prisma,
+      facultyService as unknown as FacultyService,
+      ownership as unknown as ExamSessionOwnershipService,
+    );
   });
 
   it('lets ADMIN view any session', async () => {
@@ -63,6 +70,16 @@ describe('ExamSessionsAccessRepository ("scoped" per API_CONTRACT.md)', () => {
     const faculty: AuthenticatedUser = { id: 'user-2', email: 'f2@b.com', roles: ['FACULTY'], mustChangePassword: false };
 
     await expect(repo.findScoped('s1', faculty)).rejects.toThrow(NotFoundException);
+  });
+
+  it('lets a CO-INSTRUCTOR of an attached quiz view the session (they can already run its lifecycle writes)', async () => {
+    prisma.examSession.findUnique.mockResolvedValue({ id: 's1', createdByAdminId: 'someone-else' });
+    facultyService.findByUserId.mockResolvedValue({ id: 'faculty-5' });
+    ownership.isOwnerOrCoInstructor.mockResolvedValue(true);
+    const faculty: AuthenticatedUser = { id: 'user-5', email: 'f5@b.com', roles: ['FACULTY'], mustChangePassword: false };
+
+    await expect(repo.findScoped('s1', faculty)).resolves.toEqual({ id: 's1', createdByAdminId: 'someone-else' });
+    expect(ownership.isOwnerOrCoInstructor).toHaveBeenCalledWith('s1', faculty);
   });
 
   it('lets the FACULTY member who CREATED the session view it even with no attached quiz yet (e.g. the attach failed and left it an orphan)', async () => {

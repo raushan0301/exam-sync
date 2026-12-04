@@ -19,8 +19,17 @@ import { EnrollmentsService } from '../enrollment';
 import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
 
 function buildPrismaMock() {
+  // The service writes status changes with a guarded `updateMany` + `findUniqueOrThrow`; route both through the
+  // `update` mock so each test's `tx.quiz.update.mockResolvedValue(...)` still decides the returned row.
+  let lastUpdated: unknown;
+  const quizTx: any = { create: jest.fn(), update: jest.fn() };
+  quizTx.updateMany = jest.fn(async ({ where, data }: any) => {
+    lastUpdated = await quizTx.update({ where: { id: where.id }, data });
+    return { count: lastUpdated === null ? 0 : 1 };
+  });
+  quizTx.findUniqueOrThrow = jest.fn(async () => lastUpdated);
   const tx = {
-    quiz: { create: jest.fn(), update: jest.fn() },
+    quiz: quizTx,
     quizBatch: { createMany: jest.fn(), deleteMany: jest.fn(), findMany: jest.fn() },
     user: { findMany: jest.fn().mockResolvedValue([]) },
   };
@@ -214,6 +223,23 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
 
       await expect(service.findByIdScoped('q1', facultyActor)).resolves.toEqual({ id: 'q1', examSession: null, roomHolds: [], roomShares: [] });
       expect(accessRepository.findScoped).toHaveBeenCalledWith('q1', facultyActor);
+    });
+
+    it('shows room shares only while they still apply: all when approved, declines only for a draft, none once suspended/rejected', async () => {
+      prisma.examSessionQuiz.findFirst.mockResolvedValue(null);
+      const shares = [{ id: 's1', status: 'ACCEPTED' }, { id: 's2', status: 'DECLINED' }];
+      roomShares.listForQuiz.mockResolvedValue(shares);
+
+      accessRepository.findScoped.mockResolvedValue({ id: 'q1', status: QuizStatus.APPROVED });
+      expect((await service.findByIdScoped('q1', facultyActor)).roomShares).toEqual(shares);
+
+      accessRepository.findScoped.mockResolvedValue({ id: 'q1', status: QuizStatus.DRAFT });
+      expect((await service.findByIdScoped('q1', facultyActor)).roomShares).toEqual([{ id: 's2', status: 'DECLINED' }]);
+
+      for (const status of [QuizStatus.SUSPENDED, QuizStatus.REJECTED]) {
+        accessRepository.findScoped.mockResolvedValue({ id: 'q1', status });
+        expect((await service.findByIdScoped('q1', facultyActor)).roomShares).toEqual([]);
+      }
     });
 
     it('enriches with the active exam session + its allocated rooms when attached', async () => {
@@ -669,6 +695,19 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       await service.approve('q1', 5, adminActor);
 
       expect(roomHolds.placeForApprovedQuiz).toHaveBeenCalledWith(prisma.__tx, approved);
+    });
+
+    it('a second approval racing the first (row already moved on) gets a 409 and holds no seats', async () => {
+      prisma.quiz.findUnique.mockResolvedValue(submittedQuiz);
+      facultyService.findByUserId.mockResolvedValue(null);
+      prisma.__tx.quiz.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(service.approve('q1', 5, adminActor)).rejects.toThrow('just reviewed by someone else');
+      expect(prisma.__tx.quiz.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'q1', status: { in: [QuizStatus.SUBMITTED] }, version: 5 } }),
+      );
+      expect(roomHolds.placeForApprovedQuiz).not.toHaveBeenCalled();
+      expect(approvalHistoryService.record).not.toHaveBeenCalled();
     });
 
     it('rolls the whole approval back (no history, no notification) when the seats cannot be held', async () => {

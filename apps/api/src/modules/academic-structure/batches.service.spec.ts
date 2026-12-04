@@ -135,7 +135,7 @@ describe('BatchesService', () => {
 
   describe('bulkImport', () => {
     it('resolves program_code to program_id and imports the row', async () => {
-      programsService.findByCode.mockResolvedValue({ id: 'p1', code: 'BTCSE' });
+      programsService.findByCode.mockResolvedValue({ id: '22222222-2222-4222-8222-222222222222', code: 'BTCSE' });
       prisma.batch.findUnique.mockResolvedValue(null);
       prisma.__tx.batch.create.mockResolvedValue({ id: 'b1', year: '2026', section: 'A', subsection: 'A1' });
       const buffer = await buildXlsxBuffer(
@@ -155,7 +155,7 @@ describe('BatchesService', () => {
     });
 
     it('accepts a year span label like "2023-2027" (year is a free-form string, not an integer)', async () => {
-      programsService.findByCode.mockResolvedValue({ id: 'p1', code: 'BTCSE' });
+      programsService.findByCode.mockResolvedValue({ id: '22222222-2222-4222-8222-222222222222', code: 'BTCSE' });
       prisma.batch.findUnique.mockResolvedValue(null);
       prisma.__tx.batch.create.mockResolvedValue({ id: 'b2', year: '2023-2027', section: 'A', subsection: 'A1' });
       const buffer = await buildXlsxBuffer(
@@ -171,7 +171,7 @@ describe('BatchesService', () => {
     });
 
     it('reports an existing (program, year, section, subsection) combination as a per-row FAILURE', async () => {
-      programsService.findByCode.mockResolvedValue({ id: 'p1', code: 'BTCSE' });
+      programsService.findByCode.mockResolvedValue({ id: '22222222-2222-4222-8222-222222222222', code: 'BTCSE' });
       prisma.batch.findUnique.mockResolvedValue({ id: 'existing', year: '2026', section: 'A', subsection: 'A1' });
       const buffer = await buildXlsxBuffer(
         ['program_code', 'year', 'section', 'subsection'],

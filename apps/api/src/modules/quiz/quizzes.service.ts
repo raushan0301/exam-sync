@@ -257,7 +257,12 @@ export class QuizzesService {
       endTime: h.endTime,
     }));
 
-    const roomShares = await this.roomShares.listForQuiz(this.prisma, id);
+    // Share agreements only mean something while the quiz is in review or approved. A DRAFT keeps showing a decline
+    // (that's why it went back to draft); after a rejection or suspension they belong to the old round — a resubmit
+    // asks the other faculty again — so nothing is shown as still agreed.
+    const allShares =
+      quiz.status === QuizStatus.REJECTED || quiz.status === QuizStatus.SUSPENDED ? [] : await this.roomShares.listForQuiz(this.prisma, id);
+    const roomShares = quiz.status === QuizStatus.DRAFT ? allShares.filter((s) => s.status === RoomShareStatus.DECLINED) : allShares;
 
     return { ...quiz, examSession, roomHolds, roomShares };
   }
@@ -410,9 +415,7 @@ export class QuizzesService {
     }
 
     const quiz = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.quiz.update({
-        where: { id },
-        data: {
+      const updated = await this.guardedUpdate(tx, id, { status: RESUBMITTABLE_QUIZ_STATUSES, version: ifMatchVersion }, {
           title: dto.title,
           subjectId: dto.subject_id,
           academicYear: dto.academic_year,
@@ -424,8 +427,7 @@ export class QuizzesService {
           preferredDate: this.toDate(dto.preferred_date),
           preferredTime: this.toTime(dto.preferred_time),
           version: { increment: 1 },
-        },
-      });
+      }, 'Quiz has been modified since it was last read (version mismatch).');
 
       if (dto.batch_ids) {
         await tx.quizBatch.deleteMany({ where: { quizId: id } });
@@ -513,10 +515,13 @@ export class QuizzesService {
     }
 
     const quiz = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.quiz.update({
-        where: { id },
-        data: { status: QuizStatus.SUBMITTED, version: { increment: 1 } },
-      });
+      const updated = await this.guardedUpdate(
+        tx,
+        id,
+        { status: [existing.status], version: existing.version },
+        { status: QuizStatus.SUBMITTED, version: { increment: 1 } },
+        'This quiz was just submitted or changed — refresh and try again.',
+      );
 
       await this.approvalHistoryService.record(
         {
@@ -557,6 +562,22 @@ export class QuizzesService {
   }
 
   /** The admin's note about the room request, saved atomically with the decision; no note given leaves the existing one untouched. */
+  /**
+   * Status/version-guarded write: only changes the quiz if it is still in one of `expect.status` at `expect.version`
+   * when the row is written (Postgres re-checks the WHERE after waiting on a concurrent writer). 409 otherwise.
+   */
+  private async guardedUpdate(
+    tx: Prisma.TransactionClient,
+    id: string,
+    expect: { status: QuizStatus[]; version: number },
+    data: Prisma.QuizUncheckedUpdateManyInput,
+    conflictMessage: string,
+  ): Promise<Quiz> {
+    const { count } = await tx.quiz.updateMany({ where: { id, status: { in: expect.status }, version: expect.version }, data });
+    if (count === 0) throw new ConflictException(conflictMessage);
+    return tx.quiz.findUniqueOrThrow({ where: { id } });
+  }
+
   private roomNoteData(note?: string): { roomAdjustmentNote?: string } {
     const trimmed = note?.trim();
     return trimmed ? { roomAdjustmentNote: trimmed } : {};
@@ -602,10 +623,15 @@ export class QuizzesService {
 
     const quiz = await this.prisma.$transaction(
       async (tx) => {
-        const updated = await tx.quiz.update({
-          where: { id },
-          data: { status: QuizStatus.APPROVED, version: { increment: 1 }, ...this.roomNoteData(roomNote) },
-        });
+        // Guarded on status + version, so two approvals racing (double click, two admins) cannot both go through and
+        // hold the room seats twice: the second one waits for the first, matches nothing, and gets a 409.
+        const updated = await this.guardedUpdate(
+          tx,
+          id,
+          { status: [QuizStatus.SUBMITTED], version: existing.version },
+          { status: QuizStatus.APPROVED, version: { increment: 1 }, ...this.roomNoteData(roomNote) },
+          'This quiz was just reviewed by someone else — refresh to see its status.',
+        );
 
         // Approval keeps the requested rooms' seats free for this quiz's exam window until a session allocates them.
         // If another quiz already holds those seats this throws 409 and the whole approval rolls back — swap a room, then approve.
@@ -684,10 +710,13 @@ export class QuizzesService {
 
     const quiz = await this.prisma.$transaction(
       async (tx) => {
-        const updated = await tx.quiz.update({
-          where: { id },
-          data: { status: QuizStatus.REJECTED, version: { increment: 1 }, ...this.roomNoteData(dto.room_note) },
-        });
+        const updated = await this.guardedUpdate(
+          tx,
+          id,
+          { status: [QuizStatus.SUBMITTED], version: existing.version },
+          { status: QuizStatus.REJECTED, version: { increment: 1 }, ...this.roomNoteData(dto.room_note) },
+          'This quiz was just reviewed by someone else — refresh to see its status.',
+        );
 
         // A rejected quiz no longer asks for (or blocks) a shared room.
         await this.roomShares.cancelPendingFor(tx, [updated.id]);

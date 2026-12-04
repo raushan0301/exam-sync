@@ -2,6 +2,7 @@
 
 import { Modal } from './Modal';
 import { Button } from './Button';
+import { Alert } from './Alert';
 
 export interface ConfirmationDialogProps {
   open: boolean;
@@ -13,6 +14,8 @@ export interface ConfirmationDialogProps {
   destructive?: boolean;
   loading?: boolean;
   onConfirm: () => void;
+  /** Why the action was refused, shown inside the dialog so it can be cancelled or retried. */
+  error?: string | null;
 }
 
 /**
@@ -31,6 +34,7 @@ export function ConfirmationDialog({
   destructive = false,
   loading = false,
   onConfirm,
+  error = null,
 }: ConfirmationDialogProps) {
   return (
     <Modal
@@ -50,7 +54,7 @@ export function ConfirmationDialog({
         </>
       }
     >
-      <></>
+      {error ? <Alert color="danger" title="Couldn't do that">{error}</Alert> : <></>}
     </Modal>
   );
 }

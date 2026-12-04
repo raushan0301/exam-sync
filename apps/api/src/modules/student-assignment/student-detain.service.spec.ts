@@ -32,8 +32,10 @@ function build() {
   const tx = {
     quizStudentAssignment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), groupBy: jest.fn().mockResolvedValue([]) },
     seatingPlan: { count: jest.fn().mockResolvedValue(0), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    examSessionRoomQuiz: { findMany: jest.fn().mockResolvedValue([]) },
-    examSessionRoomStudent: { findMany: jest.fn().mockResolvedValue([]) },
+    examSessionRoom: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
+    examSessionRoomQuiz: { upsert: jest.fn() },
+    examSessionRoomStudent: { create: jest.fn() },
+    examSession: { findUniqueOrThrow: jest.fn().mockResolvedValue({ sessionDate: new Date(), startTime: new Date(), endTime: new Date(), emptyColumnsPlanned: false }) },
   };
   const prisma = {
     quizStudentAssignment: { findMany: jest.fn().mockResolvedValue([row()]) },
@@ -43,8 +45,13 @@ function build() {
   const outbox = { queueMany: jest.fn() };
   const sessions = { findById: jest.fn().mockResolvedValue(session) };
   const ownership = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
-  const service = new StudentDetainService(prisma as any, auditHook as any, outbox as any, sessions as any, ownership as any);
-  return { service, prisma, tx, auditHook, outbox, sessions, ownership };
+  const roomHolds = {
+    usableSeatCounts: jest.fn().mockResolvedValue(new Map([['room-1', 60]])),
+    heldSeatsByRoom: jest.fn().mockResolvedValue(new Map([['room-1', 0]])),
+    sessionQuizIds: jest.fn().mockResolvedValue(['quiz-1']),
+  };
+  const service = new StudentDetainService(prisma as any, auditHook as any, outbox as any, sessions as any, ownership as any, roomHolds as any);
+  return { service, prisma, tx, auditHook, outbox, sessions, ownership, roomHolds };
 }
 
 const entries = [{ student_id: 'stu-1', quiz_id: 'quiz-1' }];
@@ -139,7 +146,7 @@ describe('StudentDetainService', () => {
     it('is refused when the allocated rooms have no space left for the student', async () => {
       const { service, prisma, tx } = build();
       prisma.quizStudentAssignment.findMany.mockResolvedValue([detained]);
-      tx.examSessionRoomQuiz.findMany.mockResolvedValue([{ quizId: 'quiz-1', studentCount: 60 }]);
+      tx.examSessionRoom.findMany.mockResolvedValue([{ id: 'esr-1', roomId: 'room-1', allocatedCapacity: 60, quizBreakdown: [{ quizId: 'quiz-1', studentCount: 60 }], students: [] }]);
       tx.quizStudentAssignment.groupBy.mockResolvedValue([{ quizId: 'quiz-1', _count: { _all: 60 } }]); // rooms already full with the students who sit
       await expect(service.allow('s1', { entries }, faculty)).rejects.toThrow(/Ask for more rooms/);
       expect(tx.quizStudentAssignment.updateMany).not.toHaveBeenCalled();
@@ -148,7 +155,7 @@ describe('StudentDetainService', () => {
     it('fits when the rooms still have space (student was detained after rooms were allocated)', async () => {
       const { service, prisma, tx } = build();
       prisma.quizStudentAssignment.findMany.mockResolvedValue([detained]);
-      tx.examSessionRoomQuiz.findMany.mockResolvedValue([{ quizId: 'quiz-1', studentCount: 60 }]);
+      tx.examSessionRoom.findMany.mockResolvedValue([{ id: 'esr-1', roomId: 'room-1', allocatedCapacity: 60, quizBreakdown: [{ quizId: 'quiz-1', studentCount: 60 }], students: [] }]);
       tx.quizStudentAssignment.groupBy.mockResolvedValue([{ quizId: 'quiz-1', _count: { _all: 59 } }]);
       await expect(service.allow('s1', { entries }, faculty)).resolves.toEqual({ changed: 1, seatingReset: false });
     });

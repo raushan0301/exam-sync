@@ -58,6 +58,14 @@ describe('describeNotification — clear title + sentence for every event', () =
     expect(body).toContain('at 17:10');
   });
 
+  it('SEAT_ASSIGNED reads the ISO time older rows stored (no "1970-")', () => {
+    const { body } = describeNotification('SEAT_ASSIGNED', {
+      room_label: 'B-201', seat_label: 'C1', session_name: 'Finals', session_date: '2026-12-04', start_time: '1970-01-01T03:06:00.000Z',
+    });
+    expect(body).toContain('at 03:06');
+    expect(body).not.toContain('1970');
+  });
+
   it('SEAT_ASSIGNED still works for older rows without the exam details', () => {
     expect(describeNotification('SEAT_ASSIGNED', { room_label: 'B-201', seat_label: 'R3C4' }).body).toBe(
       'You have been assigned room B-201, seat R3C4 for an exam.',
@@ -106,6 +114,9 @@ describe('describeNotification — clear title + sentence for every event', () =
       body: 'Your request to suspend “Finals” was declined: The exam must go ahead. The session stays scheduled.',
     });
     expect(describeNotification('SUSPENSION_APPROVED', { session_name: 'Finals' }).body).not.toContain('Admin note');
+    const auto = describeNotification('SUSPENSION_REJECTED', { session_name: 'Finals', note: 'Closed automatically — the exam started.', auto_closed: true });
+    expect(auto.title).toBe('Suspension request closed');
+    expect(auto.body).not.toMatch(/declined|stays scheduled/);
   });
 
   it('describes invigilator duty notifications in full sentences', () => {

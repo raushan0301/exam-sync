@@ -82,25 +82,27 @@ describe('Incident Management (e2e) — Phase 18', () => {
       [`facultyB-${suffix}@test.local`, (t: string) => (invigilatorToken = t)],
     ] as const) {
       const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: userEmail } });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
       const login = await request(app.getHttpServer()).post('/auth/login').send({ email: userEmail, password }).expect(200);
       setter(login.body.access_token);
     }
   });
 
   afterAll(async () => {
-    const adminUser = await prisma.user.findUnique({ where: { email: adminEmail } });
-    await prisma.incidentHistory.deleteMany({ where: { incident: { examSession: { createdByAdminId: adminUser?.id } } } });
-    await prisma.incident.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
+    // Sessions are created by faculty now (createdByAdminId holds the creating user's id despite its name).
+    const __testUserIds = (await prisma.user.findMany({ where: { OR: [{ email: adminEmail }, { email: { contains: suffix } }] }, select: { id: true } })).map((u) => u.id);
+    await prisma.examSessionSuspensionRequest.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.incidentHistory.deleteMany({ where: { incident: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
+    await prisma.incident.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
     await prisma.notification.deleteMany({ where: { recipientId: adminUserId } });
-    await prisma.examInvigilator.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.seatingAssignment.deleteMany({ where: { seatingPlan: { examSession: { createdByAdminId: adminUser?.id } } } });
-    await prisma.seatingPlan.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: adminUser?.id } } } });
-    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSession.deleteMany({ where: { createdByAdminId: adminUser?.id } });
+    await prisma.examInvigilator.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.seatingAssignment.deleteMany({ where: { seatingPlan: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
+    await prisma.seatingPlan.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
+    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSession.deleteMany({ where: { createdByAdminId: { in: __testUserIds } } });
     await prisma.quizApprovalHistory.deleteMany({ where: { quiz: { subjectId: dbmsSubjectId } } });
     await prisma.quizBatch.deleteMany({ where: { batch: { program: { code: progCode } } } });
     await prisma.quiz.deleteMany({ where: { subjectId: dbmsSubjectId } });
@@ -120,6 +122,31 @@ describe('Incident Management (e2e) — Phase 18', () => {
     await prisma.department.deleteMany({ where: { code: deptCode } });
     await app.close();
   });
+
+
+  /** There is no direct cancel: the owning faculty asks for a suspension, an ADMIN approves it. */
+
+  /** Faculty step: ask for rooms (ASSIGNING_STUDENTS -> ROOM_ALLOCATION). The ADMIN then allocates (approves). */
+  async function requestRooms(sessionId: string, roomIds: string[]) {
+    await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/rooms/request`)
+      .set('Authorization', `Bearer ${facultyToken}`)
+      .send({ room_ids: roomIds })
+      .expect(201);
+  }
+
+  async function cancelViaSuspension(sessionId: string) {
+    const requested = await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/suspension-request`)
+      .set('Authorization', `Bearer ${facultyToken}`)
+      .send({ reason: 'Cancelled for an e2e scenario' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/suspension-requests/${requested.body.id}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({})
+      .expect(200);
+  }
 
   async function createIsolatedBatch() {
     const batch = await prisma.batch.create({ data: { programId, year: '2026', section: `P18-${Date.now()}-${Math.random()}`, subsection: `P18-${Date.now()}-${Math.random()}` } });
@@ -210,23 +237,24 @@ describe('Incident Management (e2e) — Phase 18', () => {
 
     const session = await request(app.getHttpServer())
       .post('/exam-sessions')
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ name: `P18 Session ${suffix}-${Date.now()}-${Math.random()}`, session_date: sessionDate, start_time: '10:00', end_time: '11:00' })
       .expect(201);
     const sessionId = session.body.id as string;
 
     await request(app.getHttpServer())
       .patch(`/exam-sessions/${sessionId}/quizzes`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ add: [quizId], remove: [] })
       .expect(200);
     await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/assign-students`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send()
       .expect(202);
 
     const roomId = await createRoom();
+    await requestRooms(sessionId, [roomId]);
     await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/rooms/allocate`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -235,7 +263,7 @@ describe('Incident Management (e2e) — Phase 18', () => {
 
     await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/invigilators`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ room_id: roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
       .expect(201);
 
@@ -309,19 +337,25 @@ describe('Incident Management (e2e) — Phase 18', () => {
         .expect(201);
     });
 
-    it('does not gate creation on exam session status (EC-029) — allowed even after cancellation', async () => {
-      const { sessionId } = await buildSessionWithInvigilator();
+    it('does not gate creation on exam session status (EC-029) — allowed before the session has started', async () => {
+      const { sessionId } = await buildSessionWithInvigilator(); // still ROOM/seating stage, never started
+
       await request(app.getHttpServer())
-        .post(`/exam-sessions/${sessionId}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'test' })
+        .post('/incidents')
+        .set('Authorization', `Bearer ${invigilatorToken}`)
+        .send({ exam_session_id: sessionId, incident_type: 'OTHER', severity: 'LOW', description: 'Early note' })
         .expect(201);
+    });
+
+    it('cancelling a session releases its invigilators, so a former invigilator can no longer file on it (BR-037)', async () => {
+      const { sessionId } = await buildSessionWithInvigilator();
+      await cancelViaSuspension(sessionId);
 
       await request(app.getHttpServer())
         .post('/incidents')
         .set('Authorization', `Bearer ${invigilatorToken}`)
         .send({ exam_session_id: sessionId, incident_type: 'OTHER', severity: 'LOW', description: 'Retroactive note' })
-        .expect(201);
+        .expect(403);
     });
 
     it('BR-038: CRITICAL severity queues an immediate Admin notification', async () => {

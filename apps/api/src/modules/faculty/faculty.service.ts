@@ -19,6 +19,7 @@ import { PasswordService } from '../auth';
 import { FacultyAccessRepository } from './faculty-access.repository';
 import { CreateFacultyDto } from './dto/create-faculty.dto';
 import { UpdateFacultyDto } from './dto/update-faculty.dto';
+import { assertValidImportRow } from '../../common/bulk-import/validate-row';
 
 export interface ListFacultyParams {
   cursor?: string;
@@ -265,6 +266,7 @@ export class FacultyService {
           department_id: department.id,
           employee_code: record.employee_code,
         };
+        await assertValidImportRow(CreateFacultyDto, dto);
         const faculty = await this.create(dto, actor);
         results.push({ row: rowNumber, status: 'SUCCESS', id: faculty.id });
         successCount++;

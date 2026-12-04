@@ -175,6 +175,25 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       });
     });
 
+    it('auto mode leaves out "available" rooms the conflict check refuses (e.g. another faculty\'s exam is in it)', async () => {
+      examSessionsService.findById.mockResolvedValue(draftLikeSession);
+      mockGroups([{ quizId: 'quiz-1', count: 10 }]);
+      roomsService.findAvailable.mockResolvedValue([{ id: 'room-1' }, { id: 'room-2' }]);
+      conflictEngine.checkRoomAllocation
+        .mockResolvedValueOnce({ hard: [{ type: 'ROOM_OVERLAP', roomId: 'room-1', message: 'used by another exam' }], warnings: [] })
+        .mockResolvedValue({ hard: [], warnings: [] });
+      mockLockedRooms(['room-2']);
+      mockSeatCounts({ 'room-2': 20 });
+      prisma.__tx.examSession.update.mockResolvedValue({ ...draftLikeSession, status: ExamSessionStatus.SEATING_GENERATION, version: 2 });
+
+      await service.allocate('s1', { auto: true }, admin);
+
+      expect(conflictEngine.checkRoomAllocation).toHaveBeenLastCalledWith(
+        expect.objectContaining({ roomIds: ['room-2'] }),
+        expect.anything(),
+      );
+    });
+
     it('auto mode with candidate_room_ids uses them directly, without calling findAvailable', async () => {
       examSessionsService.findById.mockResolvedValue(draftLikeSession);
       mockGroups([{ quizId: 'quiz-1', count: 10 }]);
@@ -645,6 +664,18 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       await expect(
         service.request('s1', { room_ids: ['room-1', 'ghost-room'] }, faculty),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('409s up front, writing nothing, when a requested room is unusable (inactive, blocked, or another faculty\'s exam)', async () => {
+      examSessionsService.findById.mockResolvedValue(assigningSession);
+      prisma.room.findMany.mockResolvedValue([{ id: 'room-1' }]);
+      conflictEngine.checkRoomAllocation.mockResolvedValue({
+        hard: [{ type: 'ROOM_UNAVAILABLE', roomId: 'room-1', message: 'Room is not ACTIVE' }],
+        warnings: [],
+      });
+
+      await expect(service.request('s1', { room_ids: ['room-1'] }, faculty)).rejects.toThrow(ConflictException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('moves the session to ROOM_ALLOCATION and stores the request + backup room + strategy', async () => {

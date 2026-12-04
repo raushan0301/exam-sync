@@ -16,6 +16,7 @@ import { generateExcelTemplate } from '../../common/bulk-import/generate-templat
 import { ProgramsService } from './programs.service';
 import { CreateBatchDto } from './dto/create-batch.dto';
 import { UpdateBatchDto } from './dto/update-batch.dto';
+import { assertValidImportRow } from '../../common/bulk-import/validate-row';
 
 export interface ListBatchesParams {
   cursor?: string;
@@ -228,6 +229,7 @@ export class BatchesService {
           section: record.section,
           subsection: record.subsection,
         };
+        await assertValidImportRow(CreateBatchDto, dto);
         const batch = await this.create(dto, actor);
         results.push({ row: rowNumber, status: 'SUCCESS', id: batch.id });
         successCount++;

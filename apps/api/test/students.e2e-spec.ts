@@ -4,6 +4,7 @@ import request from 'supertest';
 import * as argon2 from 'argon2';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/common/prisma/prisma.service';
+import { buildXlsxBuffer } from '../src/common/bulk-import/test-utils';
 
 describe('Students (e2e) — Phase 3', () => {
   let app: INestApplication;
@@ -161,7 +162,7 @@ describe('Students (e2e) — Phase 3', () => {
       // We don't know the random temp password, so forge a session the
       // same way any e2e fixture does: set a known password directly.
       const knownHash = await argon2.hash(password, { type: argon2.argon2id });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash: knownHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash: knownHash, mustChangePassword: false } });
       studentToken = (
         await request(app.getHttpServer())
           .post('/auth/login')
@@ -227,11 +228,15 @@ describe('Students (e2e) — Phase 3', () => {
     });
   });
 
-  describe('GET /students (list) — ADMIN only', () => {
-    it('rejects a non-ADMIN', async () => {
+  describe('GET /students (list) — ADMIN and FACULTY', () => {
+    it('lets FACULTY list (to build rosters) but rejects a STUDENT', async () => {
       await request(app.getHttpServer())
         .get('/students')
         .set('Authorization', `Bearer ${facultyToken}`)
+        .expect(200);
+      await request(app.getHttpServer())
+        .get('/students')
+        .set('Authorization', `Bearer ${studentToken}`)
         .expect(403);
     });
 
@@ -283,24 +288,36 @@ describe('Students (e2e) — Phase 3', () => {
   });
 
   describe('POST /students/bulk-import (EC-044 partial failure)', () => {
+    const HEADERS = ['name', 'email', 'program_code', 'batch_year', 'batch_section', 'batch_subsection', 'roll_number'];
+    const XLSX = 'students.xlsx';
+
     it('rejects a non-ADMIN', async () => {
       await request(app.getHttpServer())
         .post('/students/bulk-import')
         .set('Authorization', `Bearer ${facultyToken}`)
-        .attach('file', Buffer.from('name,email,program_id,batch_id,roll_number\n'), 'students.csv')
+        .attach('file', await buildXlsxBuffer(HEADERS, []), XLSX)
         .expect(403);
     });
 
+    it('rejects a non-.xlsx upload with 400', async () => {
+      await request(app.getHttpServer())
+        .post('/students/bulk-import')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .attach('file', Buffer.from('name,email\n'), 'students.csv')
+        .expect(400);
+    });
+
     it('processes valid rows and reports invalid rows individually, never all-or-nothing', async () => {
-      const csv =
-        'name,email,program_id,batch_id,roll_number\n' +
-        `Bulk One,bulk1-${suffix}@test.local,${programId},${batchId},BULK1-${suffix}\n` +
-        `Bulk Two,bulk2-${suffix}@test.local,00000000-0000-0000-0000-000000000000,${batchId},BULK2-${suffix}\n`;
+      const file = await buildXlsxBuffer(HEADERS, [
+        ['Bulk One', `bulk1-${suffix}@test.local`, progCode, '2026', 'A', 'A', `BULK1-${suffix}`],
+        ['Bulk Two', `bulk2-${suffix}@test.local`, 'NO-SUCH-PROGRAM', '2026', 'A', 'A', `BULK2-${suffix}`],
+        ['Bulk Three', 'not-an-email', progCode, '2026', 'A', 'A', `BULK3-${suffix}`],
+      ]);
 
       const res = await request(app.getHttpServer())
         .post('/students/bulk-import')
         .set('Authorization', `Bearer ${adminToken}`)
-        .attach('file', Buffer.from(csv), 'students.csv')
+        .attach('file', file, XLSX)
         .expect(202);
 
       expect(res.body.job_id).toEqual(expect.any(String));
@@ -310,24 +327,23 @@ describe('Students (e2e) — Phase 3', () => {
         .set('Authorization', `Bearer ${adminToken}`)
         .expect(200);
 
-      expect(jobRes.body.totalRows).toBe(2);
+      expect(jobRes.body.totalRows).toBe(3);
       expect(jobRes.body.successCount).toBe(1);
-      expect(jobRes.body.failureCount).toBe(1);
-      expect(jobRes.body.results).toHaveLength(2);
+      expect(jobRes.body.failureCount).toBe(2);
+      expect(jobRes.body.results).toHaveLength(3);
 
-      // The valid row's student must actually exist now.
-      const created = await prisma.student.findUnique({ where: { rollNumber: `BULK1-${suffix}` } });
-      expect(created).not.toBeNull();
-      const failed = await prisma.student.findUnique({ where: { rollNumber: `BULK2-${suffix}` } });
-      expect(failed).toBeNull();
+      // The valid row's student must actually exist now; the bad program and the bad email (row validation) must not.
+      expect(await prisma.student.findUnique({ where: { rollNumber: `BULK1-${suffix}` } })).not.toBeNull();
+      expect(await prisma.student.findUnique({ where: { rollNumber: `BULK2-${suffix}` } })).toBeNull();
+      expect(await prisma.student.findUnique({ where: { rollNumber: `BULK3-${suffix}` } })).toBeNull();
     });
 
     it('a non-ADMIN cannot poll an import job', async () => {
-      const csv = `name,email,program_id,batch_id,roll_number\nX,x3-${suffix}@test.local,${programId},${batchId},X3-${suffix}\n`;
+      const file = await buildXlsxBuffer(HEADERS, [['X', `x3-${suffix}@test.local`, progCode, '2026', 'A', 'A', `X3-${suffix}`]]);
       const res = await request(app.getHttpServer())
         .post('/students/bulk-import')
         .set('Authorization', `Bearer ${adminToken}`)
-        .attach('file', Buffer.from(csv), 'students.csv')
+        .attach('file', file, XLSX)
         .expect(202);
 
       await request(app.getHttpServer())

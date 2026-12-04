@@ -4,6 +4,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { ScopedRepository } from '../../common/authorization/scoped-repository';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
 import { FacultyService } from '../faculty';
+import { ExamSessionOwnershipService } from './exam-session-ownership.service';
 
 /**
  * Resource-level authorization for `GET /exam-sessions/{id}`
@@ -16,17 +17,18 @@ import { FacultyService } from '../faculty';
  * (`app/faculty/exam-sessions/[id]/attendance/page.tsx`) is actually
  * reachable by the invigilator physically in the room, not just the
  * session's creator; that page's own header comment previously disclosed
- * this exact gap as blocking it. Co-instructor visibility into the
- * *session* level (as opposed to invigilator) still isn't specified
- * anywhere and stays out of scope. STUDENT has no access at all in Phase
- * 8 (no student-facing schedule exists yet — that's a much later phase
- * once seating/assignment exist).
+ * this exact gap as blocking it. A co-instructor of an attached quiz
+ * (`ExamSessionOwnershipService`) can see it too — they can already run
+ * the session's lifecycle writes and see it in `GET /exam-sessions`, so the
+ * detail page must not 404 for them. STUDENT has no access here (students
+ * get their own schedule from `GET /me/exam-schedule`).
  */
 @Injectable()
 export class ExamSessionsAccessRepository extends ScopedRepository<ExamSession> {
   constructor(
     private readonly prisma: PrismaService,
     private readonly facultyService: FacultyService,
+    private readonly ownershipService: ExamSessionOwnershipService,
   ) {
     super();
   }
@@ -62,7 +64,11 @@ export class ExamSessionsAccessRepository extends ScopedRepository<ExamSession> 
         where: { examSessionId: entity.id, facultyId: actingFaculty.id },
       }),
     ]);
-    return quizCount > 0 || invigilatorCount > 0;
+    if (quizCount > 0 || invigilatorCount > 0) {
+      return true;
+    }
+    // Co-instructor of an attached quiz — the same rule that lets them run the session's lifecycle writes.
+    return this.ownershipService.isOwnerOrCoInstructor(entity.id, actor);
   }
 
   protected isAdminBypass(actor: AuthenticatedUser): boolean {

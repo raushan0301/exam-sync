@@ -116,7 +116,7 @@ describe('RoomHoldsService.placeForApprovedQuiz', () => {
       ...Array.from({ length: 20 }, (_, i) => ({ roomId: 'r2', colIndex: i % 4 })),
     ]);
 
-    await expect(service.placeForApprovedQuiz(tx, quiz({ studentCount: 30, emptyColumnsPlanned: true }))).rejects.toThrow(/Only 20 free seats/);
+    await expect(service.placeForApprovedQuiz(tx, quiz({ studentCount: 30, emptyColumnsPlanned: true }))).rejects.toThrow(/only 20 usable seats for 30 students/);
   });
 
   it('refuses (409) when other quizzes already hold the seats, saying how many are free', async () => {

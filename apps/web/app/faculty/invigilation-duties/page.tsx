@@ -141,13 +141,18 @@ export default function FacultyInvigilationDutiesPage() {
             emptyTitle="No invigilation duties yet"
             emptyDescription="Rooms you've been assigned to invigilate will appear here."
             renderActions={(g) => (
-              <div className="flex flex-col items-end gap-1">
-                {g.duties.map((d) => (
-                  <Button key={d.id} size="sm" onClick={() => router.push(`/faculty/exam-sessions/${d.examSessionId}/attendance`)}>
-                    {g.duties.length > 1 ? `Mark Attendance — ${d.quizzes?.[0]?.title ?? d.examSession.name}` : 'Mark Attendance'}
-                  </Button>
-                ))}
-              </div>
+              // A shared room is one attendance page: it shows every running exam in the room on one grid, so one button.
+              // Open the exam that is already running (the page says "not started" for one that isn't).
+              <Button
+                size="sm"
+                title={g.duties.length > 1 ? g.duties.map((d) => d.quizzes?.[0]?.title ?? d.examSession.name).join(' + ') : undefined}
+                onClick={() => {
+                  const target = g.duties.find((d) => d.examSession.status === 'IN_PROGRESS') ?? g.duties[0];
+                  router.push(`/faculty/exam-sessions/${target.examSessionId}/attendance`);
+                }}
+              >
+                {g.duties.length > 1 ? `Mark Attendance · ${g.duties.length} exams` : 'Mark Attendance'}
+              </Button>
             )}
           />
 

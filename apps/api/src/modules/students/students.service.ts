@@ -19,6 +19,7 @@ import { PasswordService } from '../auth';
 import { StudentsAccessRepository } from './students-access.repository';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { UpdateStudentDto } from './dto/update-student.dto';
+import { assertValidImportRow } from '../../common/bulk-import/validate-row';
 
 export interface ListStudentsParams {
   cursor?: string;
@@ -308,6 +309,7 @@ export class StudentsService {
           batch_id: batch.id,
           roll_number: record.roll_number,
         };
+        await assertValidImportRow(CreateStudentDto, dto);
         const student = await this.create(dto, actor);
         results.push({ row: rowNumber, status: 'SUCCESS', id: student.id });
         successCount++;

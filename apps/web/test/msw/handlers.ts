@@ -204,6 +204,12 @@ export function setMockNotifications(items: MockNotification[]) {
   NOTIFICATIONS = items;
 }
 
+/** Rows for `GET /me/exam-schedule` (STUDENT only). Tests that need it set it; default empty. */
+export let MY_EXAM_SCHEDULE: unknown[] = [];
+export function setMockMyExamSchedule(items: unknown[]) {
+  MY_EXAM_SCHEDULE = items;
+}
+
 // -- Milestone 11: Reports / Audit Log ----------------------------------
 
 export interface MockReportJob {
@@ -1286,6 +1292,14 @@ export const handlers = [
     NAV_SEEN_CALLS.push(body.key);
     NAV_COUNTS[body.key] = 0;
     return new HttpResponse(null, { status: 204 });
+  }),
+
+  // GET /me/exam-schedule — the student's own exams (STUDENT only).
+  http.get(`${API_BASE_URL}/me/exam-schedule`, ({ request }) => {
+    const user = userFromAuthHeader(request);
+    if (!user) return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
+    if (!user.roles.includes('STUDENT')) return HttpResponse.json({ message: 'Forbidden' }, { status: 403 });
+    return HttpResponse.json(MY_EXAM_SCHEDULE);
   }),
 
   // GET /me/notifications — self-scoped to the caller, all roles.

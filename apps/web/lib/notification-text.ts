@@ -14,6 +14,16 @@ function str(value: unknown): string {
   return typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
 }
 
+/**
+ * "HH:MM" from a time payload field. Accepts "10:00", "10:00:00" and the
+ * ISO form ("1970-01-01T10:00:00.000Z") older seat notifications stored.
+ */
+function hhmm(value: unknown): string {
+  const s = str(value);
+  const iso = /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.exec(s);
+  return iso ? iso[1] : s.slice(0, 5);
+}
+
 /** "CHEATING_SUSPICION" -> "Cheating suspicion". */
 function humanizeEnum(value: string): string {
   const lower = value.toLowerCase().replace(/_/g, ' ');
@@ -64,7 +74,7 @@ export function describeNotification(eventType: string, payload: Record<string, 
       const seat = str(p.seat_label);
       const session = str(p.session_name);
       const date = str(p.session_date);
-      const time = str(p.start_time).slice(0, 5);
+      const time = hhmm(p.start_time);
       const where = [room && `room ${room}`, seat && `seat ${seat}`].filter(Boolean).join(', ');
       const when = date ? ` on ${formatDate(date)}${time ? ` at ${time}` : ''}` : '';
       return {
@@ -75,8 +85,8 @@ export function describeNotification(eventType: string, payload: Record<string, 
     case 'EXAM_SESSION_RESCHEDULED': {
       const session = str(p.session_name);
       const date = str(p.session_date);
-      const start = str(p.start_time).slice(0, 5);
-      const end = str(p.end_time).slice(0, 5);
+      const start = hhmm(p.start_time);
+      const end = hhmm(p.end_time);
       const when = date ? ` to ${formatDate(date)}${start ? `, ${start}${end ? `–${end}` : ''}` : ''}` : '';
       if (p.as_invigilator) {
         const room = str(p.room_label);
@@ -111,6 +121,12 @@ export function describeNotification(eventType: string, payload: Record<string, 
     }
     case 'SUSPENSION_REJECTED': {
       const note = str(p.note);
+      if (p.auto_closed) {
+        return {
+          title: 'Suspension request closed',
+          body: `Your request to suspend ${quoted(str(p.session_name))} was closed without a review${note ? `: ${note}` : '.'}`,
+        };
+      }
       return {
         title: 'Suspension declined',
         body: `Your request to suspend ${quoted(str(p.session_name))} was declined${note ? `: ${note}` : '.'} The session stays scheduled.`,
@@ -124,8 +140,8 @@ export function describeNotification(eventType: string, payload: Record<string, 
     case 'INVIGILATOR_ASSIGNED': {
       const room = str(p.room_label);
       const date = str(p.session_date);
-      const start = str(p.start_time).slice(0, 5);
-      const end = str(p.end_time).slice(0, 5);
+      const start = hhmm(p.start_time);
+      const end = hhmm(p.end_time);
       const role = p.role === 'LEAD_INVIGILATOR' ? 'lead invigilator' : p.role === 'ASSISTANT_INVIGILATOR' ? 'assistant invigilator' : 'an invigilator';
       const when = date ? ` on ${formatDate(date)}${start ? ` at ${start}${end ? `–${end}` : ''}` : ''}` : '';
       return {
@@ -135,7 +151,7 @@ export function describeNotification(eventType: string, payload: Record<string, 
     }
     case 'ROOM_HOLD_RELEASED': {
       const date = str(p.hold_date);
-      const start = str(p.start_time).slice(0, 5);
+      const start = hhmm(p.start_time);
       const reason =
         p.reason === 'SESSION_CANCELLED'
           ? 'the exam session was cancelled'

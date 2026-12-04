@@ -8,6 +8,7 @@ import {
   QuizStatus,
   QuizStudentAssignmentStatus,
   SeatingPlanStatus,
+  SuspensionRequestStatus,
 } from '@exam-sync/db';
 import { MIN_EXAM_MINUTES } from '../../common/exam-clock';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -254,7 +255,7 @@ export class ExamSessionsService {
     const [attachments, roomAllocations] = await Promise.all([
       this.prisma.examSessionQuiz.findMany({
         where: { examSessionId: id, isActiveAttachment: true },
-        include: { quiz: true },
+        include: { quiz: { include: { batches: { select: { batchId: true } } } } },
       }),
       this.prisma.examSessionRoom.findMany({
         where: { examSessionId: id },
@@ -287,7 +288,8 @@ export class ExamSessionsService {
 
     return {
       ...session,
-      quizzes: attachments.map((a) => a.quiz),
+      // Each quiz's sections, so the roster's "add student" picker can offer just those.
+      quizzes: attachments.map(({ quiz: { batches, ...quiz } }) => ({ ...quiz, batchIds: batches.map((b) => b.batchId) })),
       rooms: roomAllocations.map((a) => ({ ...a.room, allocatedCapacity: a.allocatedCapacity })),
       seatingReady,
     };
@@ -385,6 +387,12 @@ export class ExamSessionsService {
           quizId,
           message: `Quiz "${quiz.title}" is in status "${quiz.status}", not APPROVED, and cannot be attached (BR-011/BR-017).`,
         });
+        continue;
+      }
+
+      const tooLong = this.quizTooLong(quiz, session.startTime, session.endTime);
+      if (tooLong) {
+        hardConflicts.push(tooLong);
         continue;
       }
 
@@ -556,6 +564,13 @@ export class ExamSessionsService {
         },
         tx,
       );
+      if (attachedQuizIds.length > 0) {
+        const attached = await tx.quiz.findMany({ where: { id: { in: attachedQuizIds } }, select: { id: true, title: true, durationMinutes: true } });
+        for (const q of attached) {
+          const tooLong = this.quizTooLong(q, newStartTime, newEndTime);
+          if (tooLong) result.hard.push(tooLong);
+        }
+      }
       if (result.hard.length > 0) {
         throw new ConflictException({
           message: 'Rescheduling would introduce hard conflicts.',
@@ -754,10 +769,15 @@ export class ExamSessionsService {
         data: { status: SeatingPlanStatus.SUPERSEDED, version: { increment: 1 } },
       });
 
-      const cancelled = await tx.examSession.update({
-        where: { id },
+      // Guarded: if the session was started (or cancelled) meanwhile, roll the whole cancellation back.
+      const { count: cancelledCount } = await tx.examSession.updateMany({
+        where: { id, status: { notIn: NON_CANCELLABLE_STATUSES } },
         data: { status: ExamSessionStatus.CANCELLED, version: { increment: 1 } },
       });
+      if (cancelledCount === 0) {
+        throw new ConflictException('This exam session was just started or cancelled, so it can no longer be cancelled — refresh to see its status.');
+      }
+      const cancelled = await tx.examSession.findUniqueOrThrow({ where: { id } });
 
       // Anyone waiting for this session's faculty to agree to share a room no longer needs to.
       await this.roomShares.resyncRequestersOf(tx, attachedQuizIds);
@@ -806,11 +826,55 @@ export class ExamSessionsService {
       );
 
       if (withinTransaction) await withinTransaction(tx);
+      // Any other suspension request still waiting is moot once the session is cancelled (the approved one, if this
+      // came from a suspension approval, was already marked by the callback above).
+      await this.closePendingSuspensions(tx, id, 'Closed automatically — the exam session was cancelled.', actor);
 
       return cancelled;
     }, CANCEL_TRANSACTION_OPTIONS);
 
     return updated;
+  }
+
+  /**
+   * Closes every suspension request still PENDING for a session that can no longer be suspended (it started or was
+   * cancelled), so it doesn't sit in the admin queue where approving it can only fail. Marked REJECTED with an
+   * explanatory note and no reviewing admin; the filing faculty is notified and the change is audited. Runs in the
+   * caller's transaction.
+   */
+  async closePendingSuspensions(tx: Prisma.TransactionClient, examSessionId: string, note: string, actor: AuthenticatedUser): Promise<number> {
+    const pending = await tx.examSessionSuspensionRequest.findMany({
+      where: { examSessionId, status: SuspensionRequestStatus.PENDING },
+      include: { examSession: { select: { name: true } }, requestedByFaculty: { select: { userId: true } } },
+    });
+    if (pending.length === 0) return 0;
+    const { count } = await tx.examSessionSuspensionRequest.updateMany({
+      where: { id: { in: pending.map((r) => r.id) }, status: SuspensionRequestStatus.PENDING },
+      data: { status: SuspensionRequestStatus.REJECTED, reviewNote: note, reviewedAt: new Date() },
+    });
+    for (const request of pending) {
+      await this.notificationsOutbox.queue(tx, {
+        recipientType: NotificationRecipientType.FACULTY,
+        recipientId: request.requestedByFaculty.userId,
+        eventType: NotificationEventType.SUSPENSION_REJECTED,
+        entityId: request.id,
+        entityVersion: SuspensionRequestStatus.REJECTED,
+        payload: { request_id: request.id, session_id: examSessionId, session_name: request.examSession.name, note, auto_closed: true },
+      });
+      await this.auditHook.record(
+        {
+          actor,
+          action: 'UPDATE',
+          entityType: 'ExamSessionSuspensionRequest',
+          entityId: request.id,
+          oldValue: { status: SuspensionRequestStatus.PENDING },
+          newValue: { status: SuspensionRequestStatus.REJECTED },
+          reason: note,
+        },
+        tx,
+      );
+    }
+    return count;
   }
 
   /** `GET /exam-sessions/{id}/conflicts` — dry-run, no commit. Scoped identically to `GET /exam-sessions/{id}` (ADMIN unscoped, FACULTY owner/co-instructor only) — previously ADMIN-only with no scoping check at all. */
@@ -889,6 +953,21 @@ export class ExamSessionsService {
     if (!(minutes >= MIN_EXAM_MINUTES)) {
       throw new BadRequestException(`End time must be at least ${MIN_EXAM_MINUTES} minutes after the start time.`);
     }
+  }
+
+  /** A quiz whose duration does not fit inside the session's time window (the students could not finish it). */
+  private quizTooLong(
+    quiz: { id: string; title: string; durationMinutes: number | null },
+    start: Date,
+    end: Date,
+  ): ConflictDetail | null {
+    const sessionMinutes = Math.round((end.getTime() - start.getTime()) / 60_000);
+    if (!quiz.durationMinutes || quiz.durationMinutes <= sessionMinutes) return null;
+    return {
+      type: 'QUIZ_TOO_LONG',
+      quizId: quiz.id,
+      message: `Quiz "${quiz.title}" lasts ${quiz.durationMinutes} minutes but this session is only ${sessionMinutes} minutes long — make the session longer or shorten the quiz.`,
+    };
   }
 
   private toTime(timeStr: string): Date {

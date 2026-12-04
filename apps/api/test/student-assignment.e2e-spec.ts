@@ -91,7 +91,7 @@ describe('Student Assignment (e2e) — Phase 9', () => {
       [`facultyB-${suffix}@test.local`, (t: string) => (facultyBToken = t)],
     ] as const) {
       const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: userEmail } });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
       const login = await request(app.getHttpServer())
         .post('/auth/login')
         .send({ email: userEmail, password })
@@ -114,15 +114,16 @@ describe('Student Assignment (e2e) — Phase 9', () => {
   });
 
   afterAll(async () => {
-    const adminUser = await prisma.user.findUnique({ where: { email: adminEmail } });
-    // Scoped by the admin's OWN exam sessions (not just this run's quiz
-    // subject) so cleanup is robust even if a prior run's `afterAll`
-    // never completed (e.g. crashed mid-suite) — an orphaned session from
-    // an earlier suffix would otherwise still hold an FK reference and
-    // block this run's own deletes.
-    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSession.deleteMany({ where: { createdByAdminId: adminUser?.id } });
+    // Sessions are created by the faculty now (createdByAdminId holds the creating user's id despite its name).
+    const testEmails = [adminEmail, `facultyA-${suffix}@test.local`, `facultyB-${suffix}@test.local`];
+    const testUserIds = (await prisma.user.findMany({ where: { email: { in: testEmails } }, select: { id: true } })).map((u) => u.id);
+    const mine = { createdByAdminId: { in: testUserIds } };
+    await prisma.examSessionSuspensionRequest.deleteMany({ where: { examSession: mine } });
+    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: mine } });
+    await prisma.examSessionQuiz.deleteMany({ where: { examSession: mine } });
+    await prisma.examSession.deleteMany({ where: mine });
+    await prisma.notification.deleteMany({ where: { recipientId: { in: testUserIds } } });
+    await prisma.roomHold.deleteMany({ where: { quiz: { subjectId: dbmsSubjectId } } });
     await prisma.quizApprovalHistory.deleteMany({ where: { quiz: { subjectId: dbmsSubjectId } } });
     await prisma.quizBatch.deleteMany({ where: { batch: { program: { code: progCode } } } });
     await prisma.quiz.deleteMany({ where: { subjectId: dbmsSubjectId } });
@@ -130,7 +131,6 @@ describe('Student Assignment (e2e) — Phase 9', () => {
     await prisma.student.deleteMany({ where: { program: { code: progCode } } });
     await prisma.facultySubjectBatchAssignment.deleteMany({ where: { subjectId: dbmsSubjectId } });
     await prisma.faculty.deleteMany({ where: { department: { code: deptCode } } });
-    const testEmails = [adminEmail, `facultyA-${suffix}@test.local`, `facultyB-${suffix}@test.local`];
     await prisma.userRole.deleteMany({ where: { user: { email: { in: testEmails } } } });
     await prisma.user.deleteMany({ where: { email: { in: testEmails } } }).catch(() => undefined);
     await prisma.subject.deleteMany({ where: { code: `DBMS-${suffix}` } });
@@ -139,6 +139,20 @@ describe('Student Assignment (e2e) — Phase 9', () => {
     await prisma.department.deleteMany({ where: { code: deptCode } });
     await app.close();
   });
+
+  /** There is no direct cancel: the owning faculty asks for a suspension, an ADMIN approves it. */
+  async function cancelViaSuspension(sessionId: string) {
+    const requested = await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/suspension-request`)
+      .set('Authorization', `Bearer ${facultyAToken}`)
+      .send({ reason: 'Testing invalid transition' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/suspension-requests/${requested.body.id}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({})
+      .expect(200);
+  }
 
   let studentCounter = 0;
   async function createStudent(batchId: string) {
@@ -223,29 +237,33 @@ describe('Student Assignment (e2e) — Phase 9', () => {
     const sessionDate = `2026-05-${String(sessionDayCounter).padStart(2, '0')}`;
     const session = await request(app.getHttpServer())
       .post('/exam-sessions')
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyAToken}`)
       .send({ name: `Session ${suffix}-${Date.now()}-${Math.random()}`, session_date: sessionDate, start_time: '10:00', end_time: '11:00' })
       .expect(201);
 
     await request(app.getHttpServer())
       .patch(`/exam-sessions/${session.body.id}/quizzes`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyAToken}`)
       .send({ add: [quizId], remove: [] })
       .expect(200);
 
     return session.body as { id: string; status: string };
   }
 
-  describe('POST /exam-sessions/:id/assign-students — BR-005 eligibility derivation, DRAFT-only, ADMIN-only', () => {
-    it('rejects unauthenticated / non-ADMIN callers', async () => {
+  describe('POST /exam-sessions/:id/assign-students — BR-005 eligibility derivation, DRAFT-only, owning faculty only', () => {
+    it('rejects unauthenticated callers, ADMIN (403) and an unrelated faculty (404)', async () => {
       const quiz = await createApprovedQuiz([batchAId]);
       const session = await createSessionWithQuiz(quiz.id);
 
       await request(app.getHttpServer()).post(`/exam-sessions/${session.id}/assign-students`).expect(401);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/assign-students`)
-        .set('Authorization', `Bearer ${facultyAToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .expect(403);
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/assign-students`)
+        .set('Authorization', `Bearer ${facultyBToken}`)
+        .expect(404);
     });
 
     it('creates ASSIGNED rows only for ENROLLED students; excludes a DROPPED enrollment and an unenrolled-but-same-batch student', async () => {
@@ -275,7 +293,7 @@ describe('Student Assignment (e2e) — Phase 9', () => {
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .expect(202);
 
       expect(res.body.job_id).toBeDefined();
@@ -292,13 +310,13 @@ describe('Student Assignment (e2e) — Phase 9', () => {
     it('rejects a session with no attached quizzes', async () => {
       const session = await request(app.getHttpServer())
         .post('/exam-sessions')
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ name: `Empty ${suffix}-${Date.now()}`, session_date: '2026-05-01', start_time: '10:00', end_time: '11:00' })
         .expect(201);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.body.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .expect(409);
     });
 
@@ -310,12 +328,12 @@ describe('Student Assignment (e2e) — Phase 9', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .expect(202);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .expect(409);
 
       // Still exactly one assignment row — no duplicate created by the rejected second call.
@@ -326,15 +344,11 @@ describe('Student Assignment (e2e) — Phase 9', () => {
     it('rejects assigning students on a CANCELLED session', async () => {
       const quiz = await createApprovedQuiz([batchAId]);
       const session = await createSessionWithQuiz(quiz.id);
-      await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'Testing invalid transition' })
-        .expect(201);
+      await cancelViaSuspension(session.id);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .expect(409);
     });
   });
@@ -365,7 +379,7 @@ describe('Student Assignment (e2e) — Phase 9', () => {
       const session = await createSessionWithQuiz(quiz.id);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/assign-students`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .expect(202);
 
       const res = await request(app.getHttpServer())
@@ -406,7 +420,7 @@ describe('Student Assignment (e2e) — Phase 9', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${ineligible.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id })
         .expect(409);
     });
@@ -420,7 +434,7 @@ describe('Student Assignment (e2e) — Phase 9', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: unattachedQuiz.id })
         .expect(404);
     });
@@ -433,7 +447,7 @@ describe('Student Assignment (e2e) — Phase 9', () => {
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id })
         .expect(201);
 
@@ -448,13 +462,13 @@ describe('Student Assignment (e2e) — Phase 9', () => {
 
       const first = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id })
         .expect(201);
 
       const second = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id })
         .expect(201);
 
@@ -463,16 +477,21 @@ describe('Student Assignment (e2e) — Phase 9', () => {
       expect(rows).toHaveLength(1);
     });
 
-    it('rejects a non-ADMIN caller', async () => {
+    it('rejects ADMIN (403) and an unrelated faculty (404)', async () => {
       const student = await createStudent(batchAId);
       const quiz = await createApprovedQuiz([batchAId]);
       const session = await createSessionWithQuiz(quiz.id);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${facultyAToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({ quiz_id: quiz.id })
         .expect(403);
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/roster/${student.id}`)
+        .set('Authorization', `Bearer ${facultyBToken}`)
+        .send({ quiz_id: quiz.id })
+        .expect(404);
     });
   });
 
@@ -484,7 +503,7 @@ describe('Student Assignment (e2e) — Phase 9', () => {
 
       await request(app.getHttpServer())
         .delete(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id, reason: 'Withdrew' })
         .expect(404);
     });
@@ -496,13 +515,13 @@ describe('Student Assignment (e2e) — Phase 9', () => {
       const session = await createSessionWithQuiz(quiz.id);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id })
         .expect(201);
 
       await request(app.getHttpServer())
         .delete(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id, reason: '' })
         .expect(400);
     });
@@ -514,13 +533,13 @@ describe('Student Assignment (e2e) — Phase 9', () => {
       const session = await createSessionWithQuiz(quiz.id);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id })
         .expect(201);
 
       const res = await request(app.getHttpServer())
         .delete(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id, reason: 'Student withdrew' })
         .expect(200);
 
@@ -539,18 +558,18 @@ describe('Student Assignment (e2e) — Phase 9', () => {
       const session = await createSessionWithQuiz(quiz.id);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id })
         .expect(201);
       await request(app.getHttpServer())
         .delete(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id, reason: 'First cancel' })
         .expect(200);
 
       await request(app.getHttpServer())
         .delete(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id, reason: 'Second cancel' })
         .expect(409);
     });
@@ -562,18 +581,18 @@ describe('Student Assignment (e2e) — Phase 9', () => {
       const session = await createSessionWithQuiz(quiz.id);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id })
         .expect(201);
       await request(app.getHttpServer())
         .delete(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id, reason: 'Withdrew' })
         .expect(200);
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ quiz_id: quiz.id })
         .expect(201);
 
@@ -582,16 +601,21 @@ describe('Student Assignment (e2e) — Phase 9', () => {
       expect(rows).toHaveLength(1); // reactivated the same row, not a new one
     });
 
-    it('rejects a non-ADMIN caller', async () => {
+    it('rejects ADMIN (403) and an unrelated faculty (404)', async () => {
       const student = await createStudent(batchAId);
       const quiz = await createApprovedQuiz([batchAId]);
       const session = await createSessionWithQuiz(quiz.id);
 
       await request(app.getHttpServer())
         .delete(`/exam-sessions/${session.id}/roster/${student.id}`)
-        .set('Authorization', `Bearer ${facultyAToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({ quiz_id: quiz.id, reason: 'x' })
         .expect(403);
+      await request(app.getHttpServer())
+        .delete(`/exam-sessions/${session.id}/roster/${student.id}`)
+        .set('Authorization', `Bearer ${facultyBToken}`)
+        .send({ quiz_id: quiz.id, reason: 'x' })
+        .expect(404);
     });
   });
 });

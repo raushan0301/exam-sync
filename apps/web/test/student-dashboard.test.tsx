@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
 import { server } from './msw/server';
-import { API_BASE_URL, STUDENT_ACCESS_TOKEN, STUDENT_REFRESH_TOKEN, setMockNotifications } from './msw/handlers';
+import { API_BASE_URL, STUDENT_ACCESS_TOKEN, STUDENT_REFRESH_TOKEN, setMockMyExamSchedule, setMockNotifications } from './msw/handlers';
 import StudentDashboardPage from '@/app/student/dashboard/page';
 
 vi.mock('next/navigation', () => ({
@@ -17,14 +17,60 @@ function signInAsStudent() {
 }
 
 describe('Student dashboard', () => {
-  it('always renders the honest "My Schedule" empty state (no backend data source exists)', async () => {
+  const exam = (overrides: Record<string, unknown> = {}) => ({
+    examSessionId: 'sess-1',
+    sessionName: 'Midterm',
+    sessionDate: '2026-12-20',
+    startTime: '10:00',
+    endTime: '11:00',
+    sessionStatus: 'NOTIFIED',
+    quiz: { id: 'quiz-1', title: 'DBMS Quiz', durationMinutes: 60, subjectCode: 'CS301', subjectName: 'DBMS' },
+    assignmentStatus: 'ASSIGNED',
+    room: { building: 'A', roomNumber: '101', floor: 1 },
+    seatLabel: 'C4',
+    attendanceStatus: null,
+    detained: null,
+    ...overrides,
+  });
+
+  it('says there are no exams yet when the student has none', async () => {
     signInAsStudent();
     setMockNotifications([]);
+    setMockMyExamSchedule([]);
 
     renderWithProviders(<StudentDashboardPage />);
 
     expect(screen.getByText('Student Dashboard')).toBeInTheDocument();
-    expect(await screen.findByText('Exam schedule coming soon')).toBeInTheDocument();
+    expect(await screen.findByText('No exams scheduled')).toBeInTheDocument();
+  });
+
+  it('lists upcoming exams with room and seat, and past ones with attendance', async () => {
+    signInAsStudent();
+    setMockNotifications([]);
+    setMockMyExamSchedule([
+      exam({ examSessionId: 'sess-2', quiz: { id: 'quiz-2', title: 'OS Quiz', durationMinutes: 45, subjectCode: 'CS302', subjectName: 'OS' }, room: null, seatLabel: null, sessionStatus: 'SEATING_GENERATION' }),
+      exam(),
+      exam({ examSessionId: 'sess-0', quiz: { id: 'quiz-0', title: 'Maths Quiz', durationMinutes: 30, subjectCode: 'MA101', subjectName: 'Maths' }, sessionStatus: 'COMPLETED', attendanceStatus: 'PRESENT' }),
+    ]);
+
+    renderWithProviders(<StudentDashboardPage />);
+
+    const upcoming = await screen.findByRole('region', { name: 'Upcoming exams' });
+    expect(within(upcoming).getByText(/Room A-101 \(floor 1\) · Seat C4/)).toBeInTheDocument();
+    expect(within(upcoming).getByText(/room and seat not assigned yet/i)).toBeInTheDocument();
+    const past = screen.getByRole('region', { name: 'Past exams' });
+    expect(within(past).getByText('Maths Quiz')).toBeInTheDocument();
+    expect(within(past).getByText('Present')).toBeInTheDocument();
+  });
+
+  it('tells a detained student they may not sit the exam, and why', async () => {
+    signInAsStudent();
+    setMockNotifications([]);
+    setMockMyExamSchedule([exam({ detained: { reason: 'ATTENDANCE_SHORTAGE', note: null }, room: null, seatLabel: null })]);
+
+    renderWithProviders(<StudentDashboardPage />);
+
+    expect(await screen.findByText(/not permitted to sit this exam — Attendance shortage/)).toBeInTheDocument();
   });
 
   it('loading state renders a skeleton for the notifications panel', () => {

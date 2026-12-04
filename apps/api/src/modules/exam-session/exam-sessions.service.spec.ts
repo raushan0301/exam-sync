@@ -11,17 +11,31 @@ import { AuthenticatedUser } from '../../common/auth/auth.types';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
 
+function guardedMock(base: Record<string, jest.Mock>) {
+  // The services write status changes with a guarded `updateMany` + `findUniqueOrThrow`; route both through `update`
+  // so each test's `update.mockResolvedValue(...)` still decides the returned row.
+  let last: unknown;
+  const m: any = { ...base };
+  m.updateMany = jest.fn(async ({ where, data }: any) => {
+    last = await m.update({ where: { id: where.id }, data });
+    return { count: last === null ? 0 : 1 };
+  });
+  m.findUniqueOrThrow = jest.fn(async () => last);
+  return m;
+}
+
 function buildPrismaMock() {
   const tx = {
     examSessionQuiz: { update: jest.fn(), upsert: jest.fn(), updateMany: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     examSessionRoomRequest: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
-    examSession: { create: jest.fn(), update: jest.fn() },
+    examSession: guardedMock({ create: jest.fn(), update: jest.fn() }),
     quizStudentAssignment: { findMany: jest.fn().mockResolvedValue([]) },
     student: { findMany: jest.fn().mockResolvedValue([]) },
     examSessionRoom: { findMany: jest.fn().mockResolvedValue([]), deleteMany: jest.fn() },
     examSessionRoomQuiz: { deleteMany: jest.fn() },
     examInvigilator: { findMany: jest.fn().mockResolvedValue([]), deleteMany: jest.fn() },
     seatingPlan: { updateMany: jest.fn() },
+    examSessionSuspensionRequest: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
   return {
     examSession: { create: jest.fn(), findUnique: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
@@ -161,6 +175,22 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
       expect(error).toBeInstanceOf(ConflictException);
       expect(error.getResponse().details).toEqual([
         expect.objectContaining({ type: 'UNAPPROVED_QUIZ', quizId: 'quiz-1' }),
+      ]);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('collects a QUIZ_TOO_LONG hard conflict when the quiz lasts longer than the session window — never attaches it', async () => {
+      prisma.examSession.findUnique.mockResolvedValue(draftSession); // 10:00-11:00
+      prisma.examSessionQuiz.findMany.mockResolvedValue([]);
+      quizzesService.findById.mockResolvedValue({ id: 'quiz-1', title: 'Quiz One', status: QuizStatus.APPROVED, durationMinutes: 90 });
+
+      const error = await service
+        .attachAndDetachQuizzes('s1', { add: ['quiz-1'], remove: [] }, admin)
+        .catch((e) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(error.getResponse().details).toEqual([
+        expect.objectContaining({ type: 'QUIZ_TOO_LONG', quizId: 'quiz-1', message: expect.stringContaining('lasts 90 minutes but this session is only 60') }),
       ]);
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
@@ -517,6 +547,30 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
       expect(auditHook.record).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'DEACTIVATE', entityType: 'ExamSession', reason: 'Room unavailable' }),
         expect.anything(),
+      );
+    });
+
+    it('closes any other suspension request still waiting (REJECTED, no reviewer), tells its faculty, and audits it', async () => {
+      prisma.examSession.findUnique.mockResolvedValue(draftSession);
+      prisma.__tx.examSession.update.mockResolvedValue({ ...draftSession, status: ExamSessionStatus.CANCELLED, version: 2 });
+      prisma.__tx.examSessionSuspensionRequest.findMany.mockResolvedValue([
+        { id: 'req-1', examSessionId: 's1', examSession: { name: 'Midterm' }, requestedByFaculty: { userId: 'fu-1' } },
+      ]);
+      prisma.__tx.examSessionSuspensionRequest.updateMany.mockResolvedValue({ count: 1 });
+
+      await service.cancelSession('s1', 'Room unavailable', admin);
+
+      expect(prisma.__tx.examSessionSuspensionRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['req-1'] }, status: 'PENDING' },
+        data: { status: 'REJECTED', reviewNote: expect.stringMatching(/cancelled/), reviewedAt: expect.any(Date) },
+      });
+      expect(notificationsOutbox.queue).toHaveBeenCalledWith(
+        prisma.__tx,
+        expect.objectContaining({ eventType: 'SUSPENSION_REJECTED', recipientId: 'fu-1', payload: expect.objectContaining({ auto_closed: true }) }),
+      );
+      expect(auditHook.record).toHaveBeenCalledWith(
+        expect.objectContaining({ entityType: 'ExamSessionSuspensionRequest', entityId: 'req-1' }),
+        prisma.__tx,
       );
     });
 

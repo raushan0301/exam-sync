@@ -119,7 +119,7 @@ describe('Faculty (e2e) — Phase 4', () => {
       expect(roles.map((r) => r.role.name)).toContain('FACULTY');
 
       const knownHash = await argon2.hash(password, { type: argon2.argon2id });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash: knownHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash: knownHash, mustChangePassword: false } });
       facultyToken = (
         await request(app.getHttpServer())
           .post('/auth/login')
@@ -170,11 +170,15 @@ describe('Faculty (e2e) — Phase 4', () => {
     });
   });
 
-  describe('GET /faculty (list) — ADMIN only', () => {
-    it('rejects a non-ADMIN', async () => {
+  describe('GET /faculty (list) — ADMIN and FACULTY', () => {
+    it('lets FACULTY list (to pick invigilators / co-instructors) but rejects a STUDENT', async () => {
       await request(app.getHttpServer())
         .get('/faculty')
         .set('Authorization', `Bearer ${facultyToken}`)
+        .expect(200);
+      await request(app.getHttpServer())
+        .get('/faculty')
+        .set('Authorization', `Bearer ${studentToken}`)
         .expect(403);
     });
 

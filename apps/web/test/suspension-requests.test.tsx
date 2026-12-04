@@ -152,13 +152,24 @@ describe('Faculty: request a session suspension (replaces direct cancel)', () =>
 
   it('shows the declined request with the admin\'s reason, and lets the faculty ask again', async () => {
     seedSession(makeSession(), [
-      makeRequest({ status: 'REJECTED', reviewNote: 'The exam must go ahead as planned.', reviewedAt: NOW }),
+      makeRequest({ status: 'REJECTED', reviewNote: 'The exam must go ahead as planned.', reviewedAt: NOW, reviewedByAdminId: 'admin-1' }),
     ]);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
     expect(await screen.findByText(/the suspension request was declined/i)).toBeInTheDocument();
     expect(screen.getByText(/the exam must go ahead as planned/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /request suspension/i })).toBeEnabled();
+  });
+
+  it('a request closed automatically (exam started) names no admin', async () => {
+    seedSession(makeSession({ status: 'IN_PROGRESS' }), [
+      makeRequest({ status: 'REJECTED', reviewNote: 'Closed automatically — the exam started before an admin reviewed this request.', reviewedAt: NOW }),
+    ]);
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    expect(await screen.findByText(/the suspension request was closed/i)).toBeInTheDocument();
+    expect(screen.getByText(/the exam started before an admin reviewed/i)).toBeInTheDocument();
+    expect(screen.queryByText(/admin declined/i)).not.toBeInTheDocument();
   });
 
   it('says a session was suspended once an admin approved it', async () => {
@@ -309,7 +320,7 @@ describe('Admin: suspension request review queue', () => {
 
   it('a reviewed request is read-only: shows the decision and note, with no approve/decline buttons', async () => {
     twoSessions();
-    setMockSuspensionRequests([makeRequest({ status: 'REJECTED', reviewNote: 'Exam must go ahead.', reviewedAt: NOW })]);
+    setMockSuspensionRequests([makeRequest({ status: 'REJECTED', reviewNote: 'Exam must go ahead.', reviewedAt: NOW, reviewedByAdminId: 'admin-1' })]);
     renderWithProviders(<AdminSuspensionRequestsPage />);
 
     await userEvent.click(await screen.findByRole('tab', { name: /^rejected$/i }));

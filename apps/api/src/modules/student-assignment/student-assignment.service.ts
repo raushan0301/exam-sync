@@ -20,6 +20,8 @@ import { QuizzesService } from '../quiz';
 import { StudentsService } from '../students';
 import { EnrollmentsService } from '../enrollment';
 import { AddRosterEntryDto } from './dto/add-roster-entry.dto';
+import { ROSTER_CHANGEABLE_STATUSES, assertNoFinalizedSeating, clearGeneratedSeating, releaseListedPlace, reserveRoomSpace } from './roster-seating-guards';
+import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
 import { RemoveRosterEntryDto } from './dto/remove-roster-entry.dto';
 
 /** Either the top-level PrismaService or an interactive-transaction client. */
@@ -63,6 +65,7 @@ export class StudentAssignmentService {
     private readonly studentsService: StudentsService,
     private readonly enrollmentsService: EnrollmentsService,
     private readonly examSessionOwnershipService: ExamSessionOwnershipService,
+    private readonly roomHolds: RoomHoldsService,
   ) {}
 
   /**
@@ -109,15 +112,44 @@ export class StudentAssignmentService {
     let failureCount = 0;
     let rowNumber = 0;
 
+    // BR-019 inside this session: a student already sitting one of its quizzes can't also sit another one at the
+    // same time (enrolments can change after the quizzes were attached). First quiz wins; the rest are reported.
+    const existingInSession = await this.prisma.quizStudentAssignment.findMany({
+      where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED },
+      select: { studentId: true, quizId: true },
+    });
+    const sittingQuizByStudent = new Map<string, { quizId: string; title: string }>();
+    for (const row of existingInSession ?? []) {
+      sittingQuizByStudent.set(row.studentId, { quizId: row.quizId, title: '' });
+    }
+
     for (const { quizId } of attachments) {
       const quiz = await this.quizzesService.findById(quizId);
       const batchIds = await this.quizzesService.getBatchIds(quizId);
-      const eligibleStudentIds = await this.enrollmentsService.findEligibleStudentIds(
+      const allEligibleStudentIds = await this.enrollmentsService.findEligibleStudentIds(
         quiz.subjectId,
         batchIds,
         quiz.academicYear,
         quiz.semester,
       );
+      const eligibleStudentIds: string[] = [];
+      for (const studentId of allEligibleStudentIds) {
+        const sitting = sittingQuizByStudent.get(studentId);
+        if (sitting && sitting.quizId !== quizId) {
+          const other = sitting.title || (await this.quizzesService.findById(sitting.quizId)).title;
+          sitting.title = other;
+          rowNumber += 1;
+          failureCount++;
+          results.push({
+            row: rowNumber,
+            status: 'FAILURE',
+            error: `Student already sits "${other}" in this exam session and cannot also sit "${quiz.title}" at the same time (BR-019).`,
+          });
+          continue;
+        }
+        eligibleStudentIds.push(studentId);
+        sittingQuizByStudent.set(studentId, { quizId, title: quiz.title });
+      }
 
       // Check-then-write, atomically, per quiz: the real BR-019 check
       // (against this quiz's whole eligible roster) and every one of that
@@ -341,6 +373,10 @@ export class StudentAssignmentService {
     if (session.status === ExamSessionStatus.CANCELLED) {
       throw new ConflictException('Exam session is CANCELLED and its roster cannot be modified.');
     }
+    // A student added once seating is finalized (or the exam has started) would have no seat.
+    if (!ROSTER_CHANGEABLE_STATUSES.includes(session.status)) {
+      throw new ConflictException('Students can only be added before seating is finalized. This session is already past that step.');
+    }
 
     const activeAttachment = await this.prisma.examSessionQuiz.findFirst({
       where: { examSessionId, quizId: dto.quiz_id, isActiveAttachment: true },
@@ -392,8 +428,23 @@ export class StudentAssignmentService {
       if (conflicted) {
         throw new ConflictException({ message: conflicted.message, details: [conflicted] });
       }
+      // BR-019 inside this session: they can't also sit another of its quizzes at the same time.
+      const otherQuizHere = await tx.quizStudentAssignment.findFirst({
+        where: { examSessionId, studentId: student.id, status: QuizStudentAssignmentStatus.ASSIGNED, quizId: { not: dto.quiz_id } },
+        select: { quiz: { select: { title: true } } },
+      });
+      if (otherQuizHere) {
+        throw new ConflictException(
+          `${student.name} (${student.rollNumber}) already sits "${otherQuizHere.quiz.title}" in this exam session and cannot also sit "${quiz.title}" at the same time (BR-019).`,
+        );
+      }
+      // Rooms already allocated are sized for who sits: the new student needs space for this quiz, and seating that
+      // was generated without them is cleared so it is generated again.
+      await assertNoFinalizedSeating(tx, examSessionId, 'students can no longer be added');
+      await reserveRoomSpace(tx, this.roomHolds, examSessionId, [{ quizId: dto.quiz_id, studentId: student.id }], 'added');
 
       const created = await this.upsertAssignment(dto.quiz_id, examSessionId, student.id, tx);
+      await clearGeneratedSeating(tx, examSessionId);
 
       await this.auditHook.record(
         {
@@ -441,10 +492,14 @@ export class StudentAssignmentService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      // A finalized seat cannot silently lose its student; seating not yet finalized is cleared and generated again.
+      await assertNoFinalizedSeating(tx, examSessionId, 'students can no longer be removed');
       const changed = await tx.quizStudentAssignment.update({
         where: { id: existing.id },
         data: { status: QuizStudentAssignmentStatus.CANCELLED, cancelledAt: new Date() },
       });
+      await releaseListedPlace(tx, examSessionId, dto.quiz_id, studentId);
+      await clearGeneratedSeating(tx, examSessionId);
 
       await this.auditHook.record(
         {

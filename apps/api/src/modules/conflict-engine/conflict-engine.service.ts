@@ -82,7 +82,22 @@ export class ConflictEngineService {
   ): Promise<ConflictCheckResult> {
     const hard: ConflictDetail[] = [];
 
-    const eligibleStudentIds = await this.collectEligibleStudentIds(input.quizIds);
+    const perQuiz = await this.collectEligibleStudentsPerQuiz(input.quizIds);
+    const eligibleStudentIds = new Set(perQuiz.flatMap((q) => [...q.studentIds]));
+
+    // BR-019 inside ONE session: a student eligible for two of its quizzes would have to sit both at the same time
+    // (and would be given two seats). One message per pair of quizzes, not one per student.
+    for (let i = 0; i < perQuiz.length; i++) {
+      for (let j = i + 1; j < perQuiz.length; j++) {
+        const shared = [...perQuiz[i].studentIds].filter((sid) => perQuiz[j].studentIds.has(sid));
+        if (shared.length === 0) continue;
+        hard.push({
+          type: 'STUDENT_OVERLAP',
+          quizId: perQuiz[j].quizId,
+          message: `${shared.length} student(s) take both "${perQuiz[i].title}" and "${perQuiz[j].title}" — a student cannot sit two quizzes at the same time, so these quizzes need separate exam sessions (BR-019).`,
+        });
+      }
+    }
 
     if (eligibleStudentIds.size > 0) {
       const overlaps = await client.quizStudentAssignment.findMany({
@@ -246,7 +261,8 @@ export class ConflictEngineService {
         // Watching the same room for two exams that share it is one duty, not a double booking.
         NOT: { roomId: input.roomId },
         examSession: {
-          status: { not: ExamSessionStatus.CANCELLED },
+          // Like students: an exam that is already COMPLETED (possibly before its scheduled end) frees its invigilators.
+          status: { notIn: [ExamSessionStatus.CANCELLED, ExamSessionStatus.COMPLETED] },
           sessionDate: input.sessionDate,
           startTime: { lt: input.endTime },
           endTime: { gt: input.startTime },
@@ -286,8 +302,10 @@ export class ConflictEngineService {
   }
 
   /** Union of each quiz's eligible roster (BR-005), derived from enrollment — not from any existing assignment rows. */
-  private async collectEligibleStudentIds(quizIds: string[]): Promise<Set<string>> {
-    const ids = new Set<string>();
+  private async collectEligibleStudentsPerQuiz(
+    quizIds: string[],
+  ): Promise<{ quizId: string; title: string; studentIds: Set<string> }[]> {
+    const result: { quizId: string; title: string; studentIds: Set<string> }[] = [];
     for (const quizId of quizIds) {
       const quiz = await this.quizzesService.findById(quizId);
       const batchIds = await this.quizzesService.getBatchIds(quizId);
@@ -297,8 +315,8 @@ export class ConflictEngineService {
         quiz.academicYear,
         quiz.semester,
       );
-      eligible.forEach((studentId) => ids.add(studentId));
+      result.push({ quizId, title: quiz.title, studentIds: new Set(eligible) });
     }
-    return ids;
+    return result;
   }
 }

@@ -34,9 +34,7 @@ export function useAddRosterEntry(examSessionId: string) {
         method: 'POST',
         body: { quiz_id },
       }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'roster', examSessionId] });
-    },
+    onSuccess: () => invalidateAfterRosterChange(queryClient, examSessionId),
   });
 }
 
@@ -49,9 +47,7 @@ export function useRemoveRosterEntry(examSessionId: string) {
         method: 'DELETE',
         body: { quiz_id, reason },
       }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'roster', examSessionId] });
-    },
+    onSuccess: () => invalidateAfterRosterChange(queryClient, examSessionId),
   });
 }
 
@@ -66,7 +62,11 @@ export interface DetainResult {
   seatingReset: boolean;
 }
 
-function invalidateAfterDetain(queryClient: ReturnType<typeof useQueryClient>, examSessionId: string) {
+/**
+ * Who sits changed: the roster, the session's room shares (an add can take a free seat in a room) and any seating that
+ * was generated but not finalized (the server clears it) must all be read again.
+ */
+function invalidateAfterRosterChange(queryClient: ReturnType<typeof useQueryClient>, examSessionId: string) {
   queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'roster', examSessionId] });
   queryClient.invalidateQueries({ queryKey: queryKeys.examSession(examSessionId) });
   queryClient.invalidateQueries({ queryKey: ['seating-plans'] });
@@ -78,7 +78,7 @@ export function useDetainStudents(examSessionId: string) {
   return useMutation({
     mutationFn: (input: { entries: RosterEntryRef[]; reason: DetainReason; note?: string }) =>
       apiFetch<DetainResult>(`/exam-sessions/${examSessionId}/roster/detain`, { method: 'POST', body: input }),
-    onSuccess: () => invalidateAfterDetain(queryClient, examSessionId),
+    onSuccess: () => invalidateAfterRosterChange(queryClient, examSessionId),
   });
 }
 
@@ -88,6 +88,6 @@ export function useAllowStudents(examSessionId: string) {
   return useMutation({
     mutationFn: (input: { entries: RosterEntryRef[] }) =>
       apiFetch<DetainResult>(`/exam-sessions/${examSessionId}/roster/allow`, { method: 'POST', body: input }),
-    onSuccess: () => invalidateAfterDetain(queryClient, examSessionId),
+    onSuccess: () => invalidateAfterRosterChange(queryClient, examSessionId),
   });
 }

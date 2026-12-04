@@ -5,7 +5,12 @@ import * as argon2 from 'argon2';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 
-describe('Exam Sessions (e2e) — Phase 8', () => {
+/**
+ * Exam sessions under the faculty-led lifecycle: FACULTY create sessions and attach their own (or co-instructed)
+ * APPROVED quizzes; ADMIN can read every session but no longer creates or changes them. There is no direct cancel —
+ * a faculty files a suspension request and an ADMIN approving it cancels the session (its quizzes become SUSPENDED).
+ */
+describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let adminToken: string;
@@ -15,32 +20,30 @@ describe('Exam Sessions (e2e) — Phase 8', () => {
   const suffix = Date.now().toString(36);
   const deptCode = `CSE-P8-${suffix}`;
   const progCode = `BTCSE-P8-${suffix}`;
+  const emailA = `facultyA-${suffix}@test.local`;
+  const emailB = `facultyB-${suffix}@test.local`;
+  const emailC = `facultyC-${suffix}@test.local`;
 
   let departmentId: string;
   let batchAId: string;
   let dbmsSubjectId: string;
 
-  let facultyAId: string;
-  let facultyAToken: string;
-  let facultyBToken: string;
+  let facultyAToken: string; // owns the quizzes
+  let facultyBToken: string; // unrelated faculty
+  let facultyCToken: string; // CO_INSTRUCTOR of DBMS / batch A
+
+  const http = () => request(app.getHttpServer());
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
+    const moduleFixture: TestingModule = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
-    );
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
     await app.init();
-
     prisma = app.get(PrismaService);
 
     for (const name of ['ADMIN', 'FACULTY', 'STUDENT', 'INVIGILATOR']) {
       await prisma.role.upsert({ where: { name }, create: { name }, update: {} });
     }
-
     const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
     const adminRole = await prisma.role.findUniqueOrThrow({ where: { name: 'ADMIN' } });
     const admin = await prisma.user.upsert({
@@ -53,72 +56,54 @@ describe('Exam Sessions (e2e) — Phase 8', () => {
       create: { userId: admin.id, roleId: adminRole.id },
       update: {},
     });
-
-    adminToken = (
-      await request(app.getHttpServer()).post('/auth/login').send({ email: adminEmail, password }).expect(200)
-    ).body.access_token;
+    adminToken = (await http().post('/auth/login').send({ email: adminEmail, password }).expect(200)).body.access_token;
 
     const dept = await prisma.department.create({ data: { name: 'CSE', code: deptCode } });
     departmentId = dept.id;
     const prog = await prisma.program.create({ data: { departmentId, name: 'B.Tech CSE', code: progCode } });
-    const batchA = await prisma.batch.create({ data: { programId: prog.id, year: '2026', section: 'A', subsection: 'A' } });
-    batchAId = batchA.id;
-    const dbms = await prisma.subject.create({
-      data: { departmentId, code: `DBMS-${suffix}`, name: 'Database Management Systems' },
-    });
-    dbmsSubjectId = dbms.id;
+    batchAId = (await prisma.batch.create({ data: { programId: prog.id, year: '2026', section: 'A', subsection: 'A' } })).id;
+    dbmsSubjectId = (await prisma.subject.create({ data: { departmentId, code: `DBMS-${suffix}`, name: 'DBMS' } })).id;
 
-    const facultyARes = await request(app.getHttpServer())
-      .post('/faculty')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ name: 'Faculty A', email: `facultyA-${suffix}@test.local`, department_id: departmentId, employee_code: `FACA-${suffix}` })
-      .expect(201);
-    facultyAId = facultyARes.body.id;
-
-    await request(app.getHttpServer())
-      .post('/faculty')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ name: 'Faculty B', email: `facultyB-${suffix}@test.local`, department_id: departmentId, employee_code: `FACB-${suffix}` })
-      .expect(201);
-
-    for (const [userEmail, setter] of [
-      [`facultyA-${suffix}@test.local`, (t: string) => (facultyAToken = t)],
-      [`facultyB-${suffix}@test.local`, (t: string) => (facultyBToken = t)],
-    ] as const) {
-      const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: userEmail } });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
-      const login = await request(app.getHttpServer())
-        .post('/auth/login')
-        .send({ email: userEmail, password })
-        .expect(200);
-      setter(login.body.access_token);
+    const facultyIds: Record<string, string> = {};
+    for (const [label, email] of [['A', emailA], ['B', emailB], ['C', emailC]] as const) {
+      const res = await http()
+        .post('/faculty')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ name: `Faculty ${label}`, email, department_id: departmentId, employee_code: `FAC${label}-${suffix}` })
+        .expect(201);
+      facultyIds[label] = res.body.id;
+      await prisma.user.update({ where: { email }, data: { passwordHash, mustChangePassword: false } });
     }
+    facultyAToken = (await http().post('/auth/login').send({ email: emailA, password }).expect(200)).body.access_token;
+    facultyBToken = (await http().post('/auth/login').send({ email: emailB, password }).expect(200)).body.access_token;
+    facultyCToken = (await http().post('/auth/login').send({ email: emailC, password }).expect(200)).body.access_token;
 
-    await request(app.getHttpServer())
-      .post('/faculty-assignments')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        faculty_id: facultyAId,
-        subject_id: dbmsSubjectId,
-        batch_id: batchAId,
-        academic_year: '2026',
-        semester: 1,
-        role: 'PRIMARY_INSTRUCTOR',
-      })
-      .expect(201);
+    for (const [facultyId, role] of [[facultyIds.A, 'PRIMARY_INSTRUCTOR'], [facultyIds.C, 'CO_INSTRUCTOR']]) {
+      await http()
+        .post('/faculty-assignments')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ faculty_id: facultyId, subject_id: dbmsSubjectId, batch_id: batchAId, academic_year: '2026', semester: 1, role })
+        .expect(201);
+    }
   });
 
   afterAll(async () => {
+    const users = await prisma.user.findMany({ where: { email: { in: [adminEmail, emailA, emailB, emailC] } }, select: { id: true } });
+    const userIds = users.map((u) => u.id);
+    const sessionWhere = { createdByAdminId: { in: userIds } };
+    await prisma.examSessionSuspensionRequest.deleteMany({ where: { examSession: sessionWhere } });
+    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: sessionWhere } });
     await prisma.examSessionQuiz.deleteMany({ where: { quiz: { subjectId: dbmsSubjectId } } });
-    await prisma.examSession.deleteMany({ where: { createdByAdminId: (await prisma.user.findUnique({ where: { email: adminEmail } }))?.id } });
+    await prisma.examSession.deleteMany({ where: sessionWhere });
+    await prisma.roomHold.deleteMany({ where: { quiz: { subjectId: dbmsSubjectId } } });
     await prisma.quizApprovalHistory.deleteMany({ where: { quiz: { subjectId: dbmsSubjectId } } });
     await prisma.quizBatch.deleteMany({ where: { batch: { program: { code: progCode } } } });
     await prisma.quiz.deleteMany({ where: { subjectId: dbmsSubjectId } });
     await prisma.facultySubjectBatchAssignment.deleteMany({ where: { subjectId: dbmsSubjectId } });
     await prisma.faculty.deleteMany({ where: { department: { code: deptCode } } });
-    const testEmails = [adminEmail, `facultyA-${suffix}@test.local`, `facultyB-${suffix}@test.local`];
-    await prisma.userRole.deleteMany({ where: { user: { email: { in: testEmails } } } });
-    await prisma.user.deleteMany({ where: { email: { in: testEmails } } }).catch(() => undefined);
+    await prisma.notification.deleteMany({ where: { recipientId: { in: userIds } } });
+    await prisma.userRole.deleteMany({ where: { userId: { in: userIds } } });
+    await prisma.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => undefined);
     await prisma.subject.deleteMany({ where: { code: `DBMS-${suffix}` } });
     await prisma.batch.deleteMany({ where: { program: { code: progCode } } });
     await prisma.program.deleteMany({ where: { code: progCode } });
@@ -127,9 +112,9 @@ describe('Exam Sessions (e2e) — Phase 8', () => {
   });
 
   let quizCounter = 0;
-  async function createApprovedQuiz() {
+  async function createDraftQuiz() {
     quizCounter += 1;
-    const created = await request(app.getHttpServer())
+    const created = await http()
       .post('/quizzes')
       .set('Authorization', `Bearer ${facultyAToken}`)
       .send({
@@ -143,420 +128,297 @@ describe('Exam Sessions (e2e) — Phase 8', () => {
         preferred_time: '10:00',
       })
       .expect(201);
-
-    await request(app.getHttpServer())
+    const edited = await http()
       .patch(`/quizzes/${created.body.id}`)
       .set('Authorization', `Bearer ${facultyAToken}`)
       .set('If-Match', String(created.body.version))
-      .send({
-        duration_minutes: 60,
-        student_count: 60,
-        quiz_type: 'QUIZ',
-        preferred_date: '2026-05-01',
-        preferred_time: '10:00',
-      })
+      .send({ duration_minutes: 60, quiz_type: 'QUIZ' })
       .expect(200);
+    return edited.body as { id: string; version: number };
+  }
 
-    const submitted = await request(app.getHttpServer())
-      .post(`/quizzes/${created.body.id}/submit`)
-      .set('Authorization', `Bearer ${facultyAToken}`)
-      .expect(201);
-
-    const approved = await request(app.getHttpServer())
-      .post(`/quizzes/${submitted.body.id}/approve`)
+  async function submitAndApprove(quizId: string) {
+    const submitted = await http().post(`/quizzes/${quizId}/submit`).set('Authorization', `Bearer ${facultyAToken}`).expect(201);
+    const approved = await http()
+      .post(`/quizzes/${quizId}/approve`)
       .set('Authorization', `Bearer ${adminToken}`)
       .set('If-Match', String(submitted.body.version))
       .expect(201);
-
-    return approved.body as { id: string; version: number };
+    return approved.body as { id: string; version: number; status: string };
   }
 
-  async function createDraftQuiz() {
-    quizCounter += 1;
-    const created = await request(app.getHttpServer())
-      .post('/quizzes')
-      .set('Authorization', `Bearer ${facultyAToken}`)
-      .send({
-        title: `P8 Draft Quiz ${suffix}-${quizCounter}`,
-        subject_id: dbmsSubjectId,
-        batch_ids: [batchAId],
-        academic_year: '2026',
-        semester: 1,
-        student_count: 60,
-        preferred_date: '2026-05-01',
-        preferred_time: '10:00',
-      })
-      .expect(201);
-    return created.body as { id: string };
+  async function createApprovedQuiz() {
+    return submitAndApprove((await createDraftQuiz()).id);
   }
 
-  async function createSession(overrides: Partial<{ name: string; session_date: string; start_time: string; end_time: string }> = {}) {
-    const res = await request(app.getHttpServer())
+  async function createSession(
+    token = facultyAToken,
+    overrides: Partial<{ name: string; session_date: string; start_time: string; end_time: string }> = {},
+  ) {
+    const res = await http()
       .post('/exam-sessions')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        name: `Session ${suffix}-${Date.now()}`,
-        session_date: '2026-05-01',
-        start_time: '10:00',
-        end_time: '11:00',
-        ...overrides,
-      })
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: `Session ${suffix}-${Date.now()}-${Math.random()}`, session_date: '2026-05-01', start_time: '10:00', end_time: '11:00', ...overrides })
       .expect(201);
     return res.body as { id: string; status: string; version: number };
   }
 
-  describe('POST /exam-sessions — ADMIN-only (BR-016)', () => {
-    it('rejects unauthenticated / non-ADMIN callers', async () => {
-      await request(app.getHttpServer())
-        .post('/exam-sessions')
-        .send({ name: 'X', session_date: '2026-05-01', start_time: '10:00', end_time: '11:00' })
-        .expect(401);
+  async function attach(sessionId: string, quizIds: string[], token = facultyAToken) {
+    return http().patch(`/exam-sessions/${sessionId}/quizzes`).set('Authorization', `Bearer ${token}`).send({ add: quizIds, remove: [] });
+  }
 
-      await request(app.getHttpServer())
-        .post('/exam-sessions')
-        .set('Authorization', `Bearer ${facultyAToken}`)
-        .send({ name: 'X', session_date: '2026-05-01', start_time: '10:00', end_time: '11:00' })
-        .expect(403);
+  /** There is no direct cancel: the owning faculty asks, an ADMIN approves. */
+  async function cancelViaSuspension(sessionId: string) {
+    const requested = await http()
+      .post(`/exam-sessions/${sessionId}/suspension-request`)
+      .set('Authorization', `Bearer ${facultyAToken}`)
+      .send({ reason: 'Venue unavailable on that day' })
+      .expect(201);
+    await http().post(`/suspension-requests/${requested.body.id}/approve`).set('Authorization', `Bearer ${adminToken}`).send({}).expect(200);
+  }
+
+  describe('POST /exam-sessions — FACULTY only', () => {
+    it('rejects unauthenticated callers and ADMIN (admins no longer create sessions)', async () => {
+      const body = { name: 'X', session_date: '2026-05-01', start_time: '10:00', end_time: '11:00' };
+      await http().post('/exam-sessions').send(body).expect(401);
+      await http().post('/exam-sessions').set('Authorization', `Bearer ${adminToken}`).send(body).expect(403);
     });
 
-    it('creates a DRAFT session', async () => {
+    it('creates a DRAFT session for a faculty member', async () => {
       const session = await createSession();
       expect(session.status).toBe('DRAFT');
       expect(session.version).toBe(1);
+    });
+
+    it('rejects a session shorter than the minimum exam length (400)', async () => {
+      await http()
+        .post('/exam-sessions')
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ name: 'Too short', session_date: '2026-05-01', start_time: '10:00', end_time: '10:05' })
+        .expect(400);
+    });
+
+    it('rejects an end time before the start time (400)', async () => {
+      await http()
+        .post('/exam-sessions')
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ name: 'Backwards', session_date: '2026-05-01', start_time: '11:00', end_time: '10:00' })
+        .expect(400);
     });
   });
 
   describe('GET /exam-sessions/:id — scoped access', () => {
     it('lets ADMIN view any session', async () => {
       const session = await createSession();
-      await request(app.getHttpServer())
-        .get(`/exam-sessions/${session.id}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
+      await http().get(`/exam-sessions/${session.id}`).set('Authorization', `Bearer ${adminToken}`).expect(200);
     });
 
-    it('blocks an unrelated faculty (no attached quiz) with 404, not 403', async () => {
+    it('lets the faculty who created it view it even before any quiz is attached', async () => {
       const session = await createSession();
-      await request(app.getHttpServer())
-        .get(`/exam-sessions/${session.id}`)
-        .set('Authorization', `Bearer ${facultyBToken}`)
-        .expect(404);
+      await http().get(`/exam-sessions/${session.id}`).set('Authorization', `Bearer ${facultyAToken}`).expect(200);
     });
 
-    it('lets a faculty who owns an actively-attached quiz view the session', async () => {
+    it('blocks an unrelated faculty with 404, not 403', async () => {
       const session = await createSession();
-      const quiz = await createApprovedQuiz();
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${session.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
+      await attach(session.id, [(await createApprovedQuiz()).id]).then((r) => expect(r.status).toBe(200));
+      await http().get(`/exam-sessions/${session.id}`).set('Authorization', `Bearer ${facultyBToken}`).expect(404);
+    });
 
-      await request(app.getHttpServer())
-        .get(`/exam-sessions/${session.id}`)
-        .set('Authorization', `Bearer ${facultyAToken}`)
-        .expect(200);
+    it('lets a CO-INSTRUCTOR of an attached quiz view the session', async () => {
+      const session = await createSession();
+      await attach(session.id, [(await createApprovedQuiz()).id]).then((r) => expect(r.status).toBe(200));
+      await http().get(`/exam-sessions/${session.id}`).set('Authorization', `Bearer ${facultyCToken}`).expect(200);
+      const list = await http().get('/exam-sessions?limit=100').set('Authorization', `Bearer ${facultyCToken}`).expect(200);
+      expect(list.body.items.map((s: { id: string }) => s.id)).toContain(session.id);
     });
 
     it('404s for a non-existent session', async () => {
-      await request(app.getHttpServer())
-        .get('/exam-sessions/00000000-0000-0000-0000-000000000000')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(404);
+      await http().get('/exam-sessions/00000000-0000-0000-0000-000000000000').set('Authorization', `Bearer ${adminToken}`).expect(404);
     });
   });
 
-  describe('PATCH /exam-sessions/:id/quizzes — BR-011/017 (approved-only) and BR-053 (single active session)', () => {
+  describe('PATCH /exam-sessions/:id/quizzes — approved-only (BR-011/017), one active session per quiz (BR-053), ownership', () => {
     it('rejects attaching a DRAFT (non-approved) quiz — 409 with structured details', async () => {
       const session = await createSession();
-      const draftQuiz = await createDraftQuiz();
-
-      const res = await request(app.getHttpServer())
-        .patch(`/exam-sessions/${session.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [draftQuiz.id], remove: [] })
-        .expect(409);
-
-      expect(res.body.details).toEqual([
-        expect.objectContaining({ type: 'UNAPPROVED_QUIZ', quizId: draftQuiz.id }),
-      ]);
+      const draft = await createDraftQuiz();
+      const res = await attach(session.id, [draft.id]);
+      expect(res.status).toBe(409);
+      expect(res.body.details).toEqual([expect.objectContaining({ type: 'UNAPPROVED_QUIZ', quizId: draft.id })]);
     });
 
     it('collects multiple hard conflicts in one 409 rather than failing fast', async () => {
       const session = await createSession();
-      const draftQuiz = await createDraftQuiz();
-      const approvedQuizElsewhere = await createApprovedQuiz();
-      const otherSession = await createSession();
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${otherSession.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [approvedQuizElsewhere.id], remove: [] })
-        .expect(200);
+      const draft = await createDraftQuiz();
+      const elsewhere = await createApprovedQuiz();
+      const other = await createSession();
+      expect((await attach(other.id, [elsewhere.id])).status).toBe(200);
 
-      const res = await request(app.getHttpServer())
-        .patch(`/exam-sessions/${session.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [draftQuiz.id, approvedQuizElsewhere.id], remove: [] })
-        .expect(409);
-
-      expect(res.body.details).toHaveLength(2);
-      expect(res.body.details.map((d: any) => d.type).sort()).toEqual(
-        ['QUIZ_ALREADY_ATTACHED_ELSEWHERE', 'UNAPPROVED_QUIZ'].sort(),
-      );
+      const res = await attach(session.id, [draft.id, elsewhere.id]);
+      expect(res.status).toBe(409);
+      expect(res.body.details.map((d: { type: string }) => d.type).sort()).toEqual(['QUIZ_ALREADY_ATTACHED_ELSEWHERE', 'UNAPPROVED_QUIZ']);
     });
 
     it('attaches an approved quiz successfully', async () => {
       const session = await createSession();
-      const quiz = await createApprovedQuiz();
-
-      const res = await request(app.getHttpServer())
-        .patch(`/exam-sessions/${session.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
-
+      const res = await attach(session.id, [(await createApprovedQuiz()).id]);
+      expect(res.status).toBe(200);
       expect(res.body.version).toBe(2);
     });
 
+    it('ADMIN cannot attach (403); an unrelated faculty cannot attach someone else\'s quiz (403)', async () => {
+      const quiz = await createApprovedQuiz();
+      const session = await createSession();
+      expect((await attach(session.id, [quiz.id], adminToken)).status).toBe(403);
+      const bSession = await createSession(facultyBToken);
+      expect((await attach(bSession.id, [quiz.id], facultyBToken)).status).toBe(403);
+    });
+
+    it('an unrelated faculty cannot change a session that already has another faculty\'s quiz (404)', async () => {
+      const session = await createSession();
+      expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
+      const res = await http()
+        .patch(`/exam-sessions/${session.id}/quizzes`)
+        .set('Authorization', `Bearer ${facultyBToken}`)
+        .send({ add: [], remove: [] });
+      expect(res.status).toBe(404);
+    });
+
     it('BR-053: rejects attaching a quiz already actively attached to a DIFFERENT session', async () => {
-      const sessionOne = await createSession();
-      const sessionTwo = await createSession();
+      const one = await createSession();
+      const two = await createSession();
       const quiz = await createApprovedQuiz();
-
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${sessionOne.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
-
-      const res = await request(app.getHttpServer())
-        .patch(`/exam-sessions/${sessionTwo.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(409);
-
-      expect(res.body.details).toEqual([
-        expect.objectContaining({ type: 'QUIZ_ALREADY_ATTACHED_ELSEWHERE', quizId: quiz.id }),
-      ]);
+      expect((await attach(one.id, [quiz.id])).status).toBe(200);
+      const res = await attach(two.id, [quiz.id]);
+      expect(res.status).toBe(409);
+      expect(res.body.details).toEqual([expect.objectContaining({ type: 'QUIZ_ALREADY_ATTACHED_ELSEWHERE', quizId: quiz.id })]);
     });
 
-    it('BR-053 concurrency: the DB partial unique index rejects a genuine race — two concurrent attaches of the same quiz to two different sessions, only one wins', async () => {
-      const sessionOne = await createSession();
-      const sessionTwo = await createSession();
+    it('BR-053 concurrency: two concurrent attaches of the same quiz to two sessions — exactly one wins', async () => {
+      const one = await createSession();
+      const two = await createSession();
       const quiz = await createApprovedQuiz();
-
-      // App-level pre-check can't observe the other request mid-flight, so
-      // fire both requests concurrently to force the DB constraint itself
-      // (exam_session_quizzes_quiz_id_active_key, WHERE is_active_attachment)
-      // to be the actual arbiter, per ADR-006's required concurrency test.
-      const [resOne, resTwo] = await Promise.all([
-        request(app.getHttpServer())
-          .patch(`/exam-sessions/${sessionOne.id}/quizzes`)
-          .set('Authorization', `Bearer ${adminToken}`)
-          .send({ add: [quiz.id], remove: [] }),
-        request(app.getHttpServer())
-          .patch(`/exam-sessions/${sessionTwo.id}/quizzes`)
-          .set('Authorization', `Bearer ${adminToken}`)
-          .send({ add: [quiz.id], remove: [] }),
-      ]);
-
-      const statuses = [resOne.status, resTwo.status];
-      // Exactly one request may succeed (200); the other must be rejected
-      // — either the app-level pre-check catches it (409, if the two
-      // requests happen to resolve sequentially in this single process) or,
-      // in a genuine race where both pre-checks pass before either commits,
-      // the DB's partial unique index rejects the losing INSERT (surfaced
-      // as a 500, since a raw constraint violation isn't mapped to a 409
-      // here). Either way, never both succeeding.
-      expect(statuses.filter((s) => s === 200)).toHaveLength(1);
-
-      const activeAttachments = await prisma.examSessionQuiz.findMany({
-        where: { quizId: quiz.id, isActiveAttachment: true },
-      });
-      expect(activeAttachments).toHaveLength(1);
+      const [r1, r2] = await Promise.all([attach(one.id, [quiz.id]), attach(two.id, [quiz.id])]);
+      expect([r1.status, r2.status].filter((s) => s === 200)).toHaveLength(1);
+      expect(await prisma.examSessionQuiz.count({ where: { quizId: quiz.id, isActiveAttachment: true } })).toBe(1);
     });
 
-    it('re-adding an already-actively-attached quiz to the SAME session is an idempotent no-op', async () => {
+    it('re-adding an already-attached quiz to the SAME session is an idempotent no-op', async () => {
       const session = await createSession();
       const quiz = await createApprovedQuiz();
-
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${session.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
-
-      const before = await prisma.examSessionQuiz.findUniqueOrThrow({
-        where: { examSessionId_quizId: { examSessionId: session.id, quizId: quiz.id } },
-      });
-
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${session.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
-
-      // The idempotent no-op never re-touches the attachment row itself.
-      const after = await prisma.examSessionQuiz.findUniqueOrThrow({
-        where: { examSessionId_quizId: { examSessionId: session.id, quizId: quiz.id } },
-      });
+      expect((await attach(session.id, [quiz.id])).status).toBe(200);
+      const key = { examSessionId_quizId: { examSessionId: session.id, quizId: quiz.id } };
+      const before = await prisma.examSessionQuiz.findUniqueOrThrow({ where: key });
+      expect((await attach(session.id, [quiz.id])).status).toBe(200);
+      const after = await prisma.examSessionQuiz.findUniqueOrThrow({ where: key });
       expect(after.attachedAt).toEqual(before.attachedAt);
     });
 
-    it('detaches a quiz, then allows re-attaching it to a DIFFERENT session (legitimate rescheduling per ADR-006)', async () => {
-      const sessionOne = await createSession();
-      const sessionTwo = await createSession();
+    it('detaches a quiz, then allows re-attaching it to a DIFFERENT session (ADR-006)', async () => {
+      const one = await createSession();
+      const two = await createSession();
       const quiz = await createApprovedQuiz();
-
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${sessionOne.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
-
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${sessionOne.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+      expect((await attach(one.id, [quiz.id])).status).toBe(200);
+      await http()
+        .patch(`/exam-sessions/${one.id}/quizzes`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ add: [], remove: [quiz.id] })
         .expect(200);
-
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${sessionTwo.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
-
+      expect((await attach(two.id, [quiz.id])).status).toBe(200);
       const active = await prisma.examSessionQuiz.findMany({ where: { quizId: quiz.id, isActiveAttachment: true } });
-      expect(active).toHaveLength(1);
-      expect(active[0].examSessionId).toBe(sessionTwo.id);
+      expect(active.map((a) => a.examSessionId)).toEqual([two.id]);
     });
 
-    it('rejects modifying quizzes on a CANCELLED session with 409', async () => {
+    it('rejects changing quizzes on a CANCELLED session with 409', async () => {
       const session = await createSession();
-      await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'Testing invalid transition' })
-        .expect(201);
-
-      const quiz = await createApprovedQuiz();
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${session.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(409);
+      await cancelViaSuspension(session.id);
+      expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(409);
     });
   });
 
   describe('POST /exam-sessions/:id/reschedule', () => {
-    it('reschedules a DRAFT session', async () => {
+    it('reschedules a DRAFT session (owner only — others get 404)', async () => {
       const session = await createSession();
-      const res = await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/reschedule`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ session_date: '2026-06-15', start_time: '09:00', end_time: '10:30' })
-        .expect(201);
-
+      const body = { session_date: '2026-06-15', start_time: '09:00', end_time: '10:30' };
+      await http().post(`/exam-sessions/${session.id}/reschedule`).set('Authorization', `Bearer ${facultyBToken}`).send(body).expect(404);
+      const res = await http().post(`/exam-sessions/${session.id}/reschedule`).set('Authorization', `Bearer ${facultyAToken}`).send(body).expect(201);
       expect(res.body.version).toBe(2);
     });
 
     it('rejects rescheduling a CANCELLED session with 409', async () => {
       const session = await createSession();
-      await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'Testing invalid transition' })
-        .expect(201);
-
-      await request(app.getHttpServer())
+      await cancelViaSuspension(session.id);
+      await http()
         .post(`/exam-sessions/${session.id}/reschedule`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
         .send({ session_date: '2026-06-15', start_time: '09:00', end_time: '10:30' })
         .expect(409);
     });
   });
 
-  describe('POST /exam-sessions/:id/cancel — cascades isActiveAttachment=false', () => {
-    it('requires a non-empty reason', async () => {
+  describe('Cancelling = an approved suspension request', () => {
+    it('there is no direct cancel endpoint any more', async () => {
       const session = await createSession();
-      await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: '' })
+      await http().post(`/exam-sessions/${session.id}/cancel`).set('Authorization', `Bearer ${facultyAToken}`).send({ reason: 'x' }).expect(404);
+    });
+
+    it('a suspension request needs a real reason (400)', async () => {
+      const session = await createSession();
+      await http()
+        .post(`/exam-sessions/${session.id}/suspension-request`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ reason: 'short' })
         .expect(400);
     });
 
-    it('cancels a DRAFT session and releases all its active quiz attachments', async () => {
+    it('approval cancels the session, releases its quizzes, and marks them SUSPENDED until resubmitted and re-approved', async () => {
       const session = await createSession();
       const quiz = await createApprovedQuiz();
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${session.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
+      expect((await attach(session.id, [quiz.id])).status).toBe(200);
 
-      const res = await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'Room unavailable' })
-        .expect(201);
+      await cancelViaSuspension(session.id);
 
-      expect(res.body.status).toBe('CANCELLED');
+      const cancelled = await http().get(`/exam-sessions/${session.id}`).set('Authorization', `Bearer ${adminToken}`).expect(200);
+      expect(cancelled.body.status).toBe('CANCELLED');
       const attachment = await prisma.examSessionQuiz.findUniqueOrThrow({
         where: { examSessionId_quizId: { examSessionId: session.id, quizId: quiz.id } },
       });
       expect(attachment.isActiveAttachment).toBe(false);
       expect(attachment.detachedAt).not.toBeNull();
+      expect((await prisma.quiz.findUniqueOrThrow({ where: { id: quiz.id } })).status).toBe('SUSPENDED');
 
-      // The quiz is now free to be attached to a fresh session (BR-053 allows re-scheduling after cancellation).
-      const freshSession = await createSession();
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${freshSession.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
+      // A suspended quiz can't be scheduled again as-is…
+      const fresh = await createSession();
+      expect((await attach(fresh.id, [quiz.id])).status).toBe(409);
+      // …but once resubmitted and re-approved it can.
+      await submitAndApprove(quiz.id);
+      expect((await attach(fresh.id, [quiz.id])).status).toBe(200);
     });
 
-    it('rejects cancelling an already-CANCELLED session with 409', async () => {
+    it('a second suspension request on an already-CANCELLED session is refused (409)', async () => {
       const session = await createSession();
-      await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'First cancel' })
-        .expect(201);
-
-      await request(app.getHttpServer())
-        .post(`/exam-sessions/${session.id}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'Second cancel' })
+      await cancelViaSuspension(session.id);
+      await http()
+        .post(`/exam-sessions/${session.id}/suspension-request`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ reason: 'Asking again after cancellation' })
         .expect(409);
     });
   });
 
-  describe('GET /exam-sessions/:id/conflicts — ADMIN dry-run (Conflict Engine STUB always returns empty)', () => {
-    it('returns an empty hard/warnings result for the Phase 8 stub', async () => {
+  describe('GET /exam-sessions/:id/conflicts — dry run', () => {
+    it('returns an empty hard/warnings result for a clean session (ADMIN and the owning faculty)', async () => {
       const session = await createSession();
-      const quiz = await createApprovedQuiz();
-      await request(app.getHttpServer())
-        .patch(`/exam-sessions/${session.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ add: [quiz.id], remove: [] })
-        .expect(200);
-
-      const res = await request(app.getHttpServer())
-        .get(`/exam-sessions/${session.id}/conflicts`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
-
-      expect(res.body).toEqual({ hard: [], warnings: [] });
+      expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
+      for (const token of [adminToken, facultyAToken]) {
+        const res = await http().get(`/exam-sessions/${session.id}/conflicts`).set('Authorization', `Bearer ${token}`).expect(200);
+        expect(res.body).toEqual({ hard: [], warnings: [] });
+      }
     });
 
-    it('rejects non-ADMIN callers', async () => {
+    it('hides another faculty\'s session (404)', async () => {
       const session = await createSession();
-      await request(app.getHttpServer())
-        .get(`/exam-sessions/${session.id}/conflicts`)
-        .set('Authorization', `Bearer ${facultyAToken}`)
-        .expect(403);
+      expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
+      await http().get(`/exam-sessions/${session.id}/conflicts`).set('Authorization', `Bearer ${facultyBToken}`).expect(404);
     });
   });
 });

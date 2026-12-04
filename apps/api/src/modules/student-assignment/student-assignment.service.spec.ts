@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ExamSessionStatus, Prisma, QuizStatus, QuizStudentAssignmentStatus } from '@exam-sync/db';
+import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
 import { StudentAssignmentService } from './student-assignment.service';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { ConflictEngineService } from '../conflict-engine';
@@ -17,14 +18,29 @@ function buildPrismaMock() {
   // service always writes assignments via `tx`, never `this.prisma`
   // directly, now that Phase 10 wraps every assignment write in
   // `runSerializable`.
-  const quizStudentAssignment = { upsert: jest.fn(), findUnique: jest.fn(), update: jest.fn(), findMany: jest.fn() };
+  const quizStudentAssignment = {
+    upsert: jest.fn(),
+    findUnique: jest.fn(),
+    update: jest.fn(),
+    findMany: jest.fn(),
+    findFirst: jest.fn().mockResolvedValue(null),
+    groupBy: jest.fn().mockResolvedValue([]),
+  };
   // `examSession` is likewise shared between the top-level mock and `tx` —
   // Phase 20 now wraps `assignStudents`'s session status update in its own
   // `$transaction`, writing via `tx.examSession.update`, so assertions
   // against `prisma.examSession.update` must see calls made through that
   // transaction client too.
-  const examSession = { update: jest.fn() };
-  const tx = { quizStudentAssignment, examSession };
+  const examSession = {
+    update: jest.fn(),
+    findUniqueOrThrow: jest.fn().mockResolvedValue({ sessionDate: new Date(), startTime: new Date(), endTime: new Date(), emptyColumnsPlanned: false }),
+  };
+  // Roster adds check seating/room space through the same transaction (see roster-seating-guards.ts).
+  const seatingPlan = { count: jest.fn().mockResolvedValue(0), updateMany: jest.fn().mockResolvedValue({ count: 0 }) };
+  const examSessionRoom = { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() };
+  const examSessionRoomQuiz = { upsert: jest.fn(), updateMany: jest.fn() };
+  const examSessionRoomStudent = { findMany: jest.fn().mockResolvedValue([]), create: jest.fn(), delete: jest.fn() };
+  const tx = { quizStudentAssignment, examSession, seatingPlan, examSessionRoom, examSessionRoomQuiz, examSessionRoomStudent };
   return {
     examSessionQuiz: { findMany: jest.fn(), findFirst: jest.fn() },
     examSession,
@@ -41,6 +57,11 @@ function p2002(): Prisma.PrismaClientKnownRequestError {
   });
 }
 
+/** An allocated room whose 9 places all go to quiz-1. */
+function fullRoom() {
+  return { id: 'esr-1', roomId: 'room-1', allocatedCapacity: 9, quizBreakdown: [{ quizId: 'quiz-1', studentCount: 9 }], students: [] as { quizId: string; studentId: string }[] };
+}
+
 const admin: AuthenticatedUser = { id: 'admin-1', email: 'admin@example.com', roles: ['ADMIN'], mustChangePassword: false };
 
 describe('StudentAssignmentService — eligibility-derived assignment, roster add/remove, real BR-019 conflict-checking (Phase 10)', () => {
@@ -53,6 +74,7 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
   let studentsService: { findById: jest.Mock };
   let enrollmentsService: { findEligibleStudentIds: jest.Mock };
   let examSessionOwnershipService: { isOwnerOrCoInstructor: jest.Mock };
+  let roomHolds: { usableSeatCounts: jest.Mock; heldSeatsByRoom: jest.Mock; sessionQuizIds: jest.Mock };
   let service: StudentAssignmentService;
 
   beforeEach(() => {
@@ -65,6 +87,11 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
     studentsService = { findById: jest.fn() };
     enrollmentsService = { findEligibleStudentIds: jest.fn() };
     examSessionOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
+    roomHolds = {
+      usableSeatCounts: jest.fn().mockResolvedValue(new Map([['room-1', 9]])),
+      heldSeatsByRoom: jest.fn().mockResolvedValue(new Map([['room-1', 0]])),
+      sessionQuizIds: jest.fn().mockResolvedValue(['quiz-1']),
+    };
 
     service = new StudentAssignmentService(
       prisma,
@@ -76,6 +103,7 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
       studentsService as unknown as StudentsService,
       enrollmentsService as unknown as EnrollmentsService,
       examSessionOwnershipService as unknown as ExamSessionOwnershipService,
+      roomHolds as unknown as RoomHoldsService,
     );
   });
 
@@ -105,7 +133,7 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
       expect(prisma.examSession.update).not.toHaveBeenCalled();
     });
 
-    it('derives eligible students per attached quiz, upserts one assignment per (quiz, student), and transitions DRAFT -> ASSIGNING_STUDENTS', async () => {
+    it('derives eligible students per attached quiz, upserts one assignment per (quiz, student), never seats a student in two quizzes of one session, and transitions DRAFT -> ASSIGNING_STUDENTS', async () => {
       examSessionsService.findById.mockResolvedValue(draftSession);
       prisma.examSessionQuiz.findMany.mockResolvedValue([{ quizId: 'quiz-1' }, { quizId: 'quiz-2' }]);
       quizzesService.findById.mockImplementation((id: string) =>
@@ -129,13 +157,17 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
 
       const result = await service.assignStudents('s1', admin);
 
-      expect(prisma.quizStudentAssignment.upsert).toHaveBeenCalledTimes(3); // (quiz-1,student-1), (quiz-1,student-2), (quiz-2,student-2)
+      // (quiz-1,student-1), (quiz-1,student-2) — student-2 is NOT also put in quiz-2: same session, same time (BR-019).
+      expect(prisma.quizStudentAssignment.upsert).toHaveBeenCalledTimes(2);
+      expect(prisma.quizStudentAssignment.upsert).not.toHaveBeenCalledWith(
+        expect.objectContaining({ create: expect.objectContaining({ quizId: 'quiz-2', studentId: 'student-2' }) }),
+      );
       expect(prisma.examSession.update).toHaveBeenCalledWith({
         where: { id: 's1' },
         data: { status: ExamSessionStatus.ASSIGNING_STUDENTS, version: { increment: 1 } },
       });
       expect(importJobsService.create).toHaveBeenCalledWith(
-        expect.objectContaining({ resourceType: 'quiz_student_assignments', totalRows: 3, successCount: 3, failureCount: 0 }),
+        expect.objectContaining({ resourceType: 'quiz_student_assignments', totalRows: 3, successCount: 2, failureCount: 1 }),
       );
       expect(result.examSession.status).toBe(ExamSessionStatus.ASSIGNING_STUDENTS);
       expect(result.importJob.id).toBe('job-1');
@@ -311,6 +343,85 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
       );
     });
 
+    function mockEligibleAdd() {
+      prisma.examSessionQuiz.findFirst.mockResolvedValue({ examSessionId: 's1', quizId: 'quiz-1' });
+      studentsService.findById.mockResolvedValue({ id: 'student-1', name: 'Asha', rollNumber: 'R1' });
+      quizzesService.findById.mockResolvedValue({ id: 'quiz-1', title: 'DBMS', subjectId: 'subj-1', academicYear: '2026', semester: 1 });
+      quizzesService.getBatchIds.mockResolvedValue(['batch-A']);
+      enrollmentsService.findEligibleStudentIds.mockResolvedValue(['student-1']);
+      prisma.quizStudentAssignment.findUnique.mockResolvedValue(null);
+    }
+
+    it('refuses once the session is past seating (a late student would have no seat)', async () => {
+      examSessionsService.findById.mockResolvedValue({ ...activeSession, status: ExamSessionStatus.READY_FOR_FINALIZATION });
+      mockEligibleAdd();
+
+      await expect(service.addRosterEntry('s1', 'student-1', { quiz_id: 'quiz-1' }, admin)).rejects.toThrow(/before seating is finalized/);
+      expect(prisma.quizStudentAssignment.upsert).not.toHaveBeenCalled();
+    });
+
+    it('refuses when the student already sits another quiz of this session (same time)', async () => {
+      examSessionsService.findById.mockResolvedValue(activeSession);
+      mockEligibleAdd();
+      prisma.quizStudentAssignment.findFirst.mockResolvedValue({ quiz: { title: 'Networks' } });
+
+      await expect(service.addRosterEntry('s1', 'student-1', { quiz_id: 'quiz-1' }, admin)).rejects.toThrow(/already sits "Networks"/);
+      expect(prisma.quizStudentAssignment.upsert).not.toHaveBeenCalled();
+    });
+
+    it('refuses when the allocated rooms have no space left for this quiz', async () => {
+      examSessionsService.findById.mockResolvedValue({ ...activeSession, status: ExamSessionStatus.SEATING_GENERATION });
+      mockEligibleAdd();
+      prisma.__tx.examSessionRoom.findMany.mockResolvedValue([fullRoom()]);
+      prisma.quizStudentAssignment.groupBy.mockResolvedValue([{ quizId: 'quiz-1', _count: { _all: 9 } }]);
+
+      await expect(service.addRosterEntry('s1', 'student-1', { quiz_id: 'quiz-1' }, admin)).rejects.toThrow(/cannot be added\. Ask for more rooms/);
+      expect(prisma.quizStudentAssignment.upsert).not.toHaveBeenCalled();
+    });
+
+    it('takes a physically free seat in an allocated room (e.g. one more seat than the share) and reserves it', async () => {
+      examSessionsService.findById.mockResolvedValue({ ...activeSession, status: ExamSessionStatus.SEATING_GENERATION });
+      mockEligibleAdd();
+      prisma.__tx.examSessionRoom.findMany.mockResolvedValue([fullRoom()]);
+      roomHolds.usableSeatCounts.mockResolvedValue(new Map([['room-1', 12]]));
+      roomHolds.heldSeatsByRoom.mockResolvedValue(new Map([['room-1', 2]])); // another exam holds 2: 12 - 2 - 9 = 1 free
+      prisma.quizStudentAssignment.groupBy.mockResolvedValue([{ quizId: 'quiz-1', _count: { _all: 9 } }]);
+      prisma.quizStudentAssignment.upsert.mockResolvedValue({ id: 'a1', quizId: 'quiz-1', studentId: 'student-1', status: QuizStudentAssignmentStatus.ASSIGNED });
+
+      await service.addRosterEntry('s1', 'student-1', { quiz_id: 'quiz-1' }, admin);
+
+      expect(prisma.__tx.examSessionRoom.update).toHaveBeenCalledWith({ where: { id: 'esr-1' }, data: { allocatedCapacity: { increment: 1 } } });
+      expect(prisma.__tx.examSessionRoomQuiz.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { studentCount: { increment: 1 } } }));
+    });
+
+    it('puts a new student on a room list (rooms with recorded students) into the free seat', async () => {
+      examSessionsService.findById.mockResolvedValue({ ...activeSession, status: ExamSessionStatus.SEATING_GENERATION });
+      mockEligibleAdd();
+      prisma.__tx.examSessionRoom.findMany.mockResolvedValue([
+        { ...fullRoom(), students: Array.from({ length: 9 }, (_, i) => ({ quizId: 'quiz-1', studentId: `s-${i}` })) },
+      ]);
+      roomHolds.usableSeatCounts.mockResolvedValue(new Map([['room-1', 10]]));
+      prisma.quizStudentAssignment.upsert.mockResolvedValue({ id: 'a1', quizId: 'quiz-1', studentId: 'student-1', status: QuizStudentAssignmentStatus.ASSIGNED });
+
+      await service.addRosterEntry('s1', 'student-1', { quiz_id: 'quiz-1' }, admin);
+
+      expect(prisma.__tx.examSessionRoomStudent.create).toHaveBeenCalledWith({ data: { examSessionRoomId: 'esr-1', quizId: 'quiz-1', studentId: 'student-1' } });
+    });
+
+    it('clears generated-but-unfinalized seating after adding a student into a room with space', async () => {
+      examSessionsService.findById.mockResolvedValue({ ...activeSession, status: ExamSessionStatus.SEATING_GENERATION });
+      mockEligibleAdd();
+      prisma.__tx.examSessionRoom.findMany.mockResolvedValue([{ ...fullRoom(), allocatedCapacity: 10, quizBreakdown: [{ quizId: 'quiz-1', studentCount: 10 }] }]);
+      prisma.quizStudentAssignment.groupBy.mockResolvedValue([{ quizId: 'quiz-1', _count: { _all: 9 } }]);
+      prisma.quizStudentAssignment.upsert.mockResolvedValue({ id: 'a1', quizId: 'quiz-1', studentId: 'student-1', status: QuizStudentAssignmentStatus.ASSIGNED });
+
+      await service.addRosterEntry('s1', 'student-1', { quiz_id: 'quiz-1' }, admin);
+
+      expect(prisma.__tx.seatingPlan.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: 'SUPERSEDED' }) }),
+      );
+    });
+
     it('is idempotent: re-adding an already-ASSIGNED student is a no-op, no upsert call', async () => {
       examSessionsService.findById.mockResolvedValue(activeSession);
       prisma.examSessionQuiz.findFirst.mockResolvedValue({ examSessionId: 's1', quizId: 'quiz-1' });
@@ -471,6 +582,32 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
         expect.objectContaining({ action: 'DEACTIVATE', entityType: 'QuizStudentAssignment', reason: 'Dropped subject' }),
         expect.anything(),
       );
+    });
+    it('refuses once seating is finalized (the student already has a fixed seat)', async () => {
+      examSessionsService.findById.mockResolvedValue({ id: 's1', status: ExamSessionStatus.SEATING_GENERATION });
+      prisma.quizStudentAssignment.findUnique.mockResolvedValue({ id: 'a1', examSessionId: 's1', quizId: 'quiz-1', studentId: 'student-1', status: QuizStudentAssignmentStatus.ASSIGNED });
+      prisma.__tx.seatingPlan.count.mockResolvedValue(1);
+
+      await expect(
+        service.removeRosterEntry('s1', 'student-1', { quiz_id: 'quiz-1', reason: 'Withdrew' }, admin),
+      ).rejects.toThrow(/students can no longer be removed/);
+      expect(prisma.quizStudentAssignment.update).not.toHaveBeenCalled();
+    });
+
+    it('frees the student\'s listed place in a room and clears generated seating', async () => {
+      examSessionsService.findById.mockResolvedValue({ id: 's1', status: ExamSessionStatus.SEATING_GENERATION });
+      const existing = { id: 'a1', examSessionId: 's1', quizId: 'quiz-1', studentId: 'student-1', status: QuizStudentAssignmentStatus.ASSIGNED };
+      prisma.quizStudentAssignment.findUnique.mockResolvedValue(existing);
+      prisma.quizStudentAssignment.update.mockResolvedValue({ ...existing, status: QuizStudentAssignmentStatus.CANCELLED });
+      prisma.__tx.examSessionRoomStudent.findMany.mockResolvedValue([{ examSessionRoomId: 'esr-1', quizId: 'quiz-1', studentId: 'student-1' }]);
+
+      await service.removeRosterEntry('s1', 'student-1', { quiz_id: 'quiz-1', reason: 'Withdrew' }, admin);
+
+      expect(prisma.__tx.examSessionRoomStudent.delete).toHaveBeenCalled();
+      expect(prisma.__tx.examSessionRoomQuiz.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ examSessionRoomId: 'esr-1', quizId: 'quiz-1' }), data: { studentCount: { decrement: 1 } } }),
+      );
+      expect(prisma.__tx.seatingPlan.updateMany).toHaveBeenCalled();
     });
   });
 

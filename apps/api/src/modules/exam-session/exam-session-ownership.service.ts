@@ -15,13 +15,10 @@ import { QuizOwnershipService } from '../quiz';
  * generate/finalize, invigilator assignment) — introduced when the
  * lifecycle was flipped from admin-only to faculty-driven.
  *
- * Deliberately narrower than `ExamSessionsAccessRepository`'s own
- * `isOwnedByActor` (which only checks `createdByFacultyId` directly on the
- * quiz, not co-instructor assignments) — that repository predates this
- * service and backs the read-only `GET /exam-sessions/{id}` scoping only;
- * this service is the one new call sites should use for anything ownership
- * related going forward, including a stricter co-instructor-aware read
- * path if one is ever needed.
+ * `ExamSessionsAccessRepository` (read-only `GET /exam-sessions/{id}`)
+ * falls back to this rule too, on top of letting invigilators read the
+ * session; this service is the one new call sites should use for anything
+ * ownership related.
  */
 @Injectable()
 export class ExamSessionOwnershipService {

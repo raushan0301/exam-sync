@@ -110,7 +110,7 @@ describe('Notifications (e2e) — Phase 15', () => {
       [`facultyB-${suffix}@test.local`, (t: string) => (facultyBToken = t)],
     ] as const) {
       const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: userEmail } });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
       const login = await request(app.getHttpServer())
         .post('/auth/login')
         .send({ email: userEmail, password })
@@ -345,6 +345,17 @@ describe('Notifications (e2e) — Phase 15', () => {
       });
       expect(pendingRows.length).toBeGreaterThanOrEqual(2);
       const pendingIds = new Set(pendingRows.map((r) => r.id));
+
+      // The relay takes the OLDEST due rows first, a batch at a time. Rows other spec files (or earlier runs) left
+      // PENDING — nothing drains them in e2e, since no worker runs — would sit ahead of ours and outlast this test's
+      // wait. Push their next attempt out of reach so only this test's rows are due now.
+      await prisma.notification.updateMany({
+        where: {
+          status: { in: [NotificationStatus.PENDING, NotificationStatus.RETRYING] },
+          id: { notIn: [...pendingIds] },
+        },
+        data: { nextAttemptAt: new Date(Date.now() + 60 * 60 * 1000) },
+      });
 
       // Drive the relay directly (real service, real Postgres, real Redis).
       const relay = app.get(NotificationRelayService);

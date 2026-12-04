@@ -340,7 +340,8 @@ export interface ExamSessionRoom {
 }
 
 export interface ExamSessionDetail extends ExamSession {
-  quizzes: Quiz[];
+  /** `batchIds`: the quiz's sections (absent from older API builds). */
+  quizzes: (Quiz & { batchIds?: string[] })[];
   rooms: ExamSessionRoom[];
   backupRoom: ExamSessionRoom | null;
   /** True once every allocated room has a VALIDATED/FINALIZED seating plan — the real `status` enum can't express "seating done, just waiting on invigilators" (SEATING_GENERATION covers both), so the progress stepper uses this to show "Seating Generation" as complete and "Assign Invigilator" as the actual next step. */
@@ -359,7 +360,8 @@ export interface ConflictDetail {
     | 'STUDENT_OVERLAP'
     | 'ROOM_OVERLAP'
     | 'ROOM_UNAVAILABLE'
-    | 'FACULTY_OVERLAP';
+    | 'FACULTY_OVERLAP'
+    | 'QUIZ_TOO_LONG';
   quizId?: string;
   /** Set for STUDENT_OVERLAP (BR-019) — the student with the conflicting assignment. */
   studentId?: string;
@@ -991,4 +993,24 @@ export interface ExtraRoomsState {
   rooms: SessionRoomView[];
   suggestion: { rooms: SuggestedRoom[]; location: string; spansBuildings: boolean };
   allRooms: AvailableRoomOption[];
+}
+
+/** One row of `GET /me/exam-schedule` — the logged-in student's own exam. */
+export interface StudentScheduleEntry {
+  examSessionId: string;
+  sessionName: string;
+  /** "YYYY-MM-DD" */
+  sessionDate: string;
+  /** "HH:MM" */
+  startTime: string;
+  /** "HH:MM" */
+  endTime: string;
+  sessionStatus: ExamSessionStatus;
+  quiz: { id: string; title: string; durationMinutes: number | null; subjectCode: string; subjectName: string };
+  assignmentStatus: QuizStudentAssignmentStatus;
+  /** Only once the seating plan is finalized. */
+  room: { building: string; roomNumber: string; floor: number } | null;
+  seatLabel: string | null;
+  attendanceStatus: AttendanceStatus | null;
+  detained: { reason: DetainReason | null; note: string | null } | null;
 }

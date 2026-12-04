@@ -73,7 +73,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
     facultyAId = facultyARes.body.id;
 
     const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: `facultyA-${suffix}@test.local` } });
-    await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+    await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
     facultyToken = (
       await request(app.getHttpServer()).post('/auth/login').send({ email: `facultyA-${suffix}@test.local`, password }).expect(200)
     ).body.access_token;
@@ -81,13 +81,17 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
   afterAll(async () => {
     const adminUser = await prisma.user.findUnique({ where: { email: adminEmail } });
-    await prisma.seatingAssignment.deleteMany({ where: { seatingPlan: { examSession: { createdByAdminId: adminUser?.id } } } });
-    await prisma.seatingPlan.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: adminUser?.id } } } });
-    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSession.deleteMany({ where: { createdByAdminId: adminUser?.id } });
+    // Sessions are created by faculty now (createdByAdminId holds the creating user's id despite its name).
+    const __testUserIds = (await prisma.user.findMany({ where: { OR: [{ email: adminEmail }, { email: { contains: suffix } }] }, select: { id: true } })).map((u) => u.id);
+    await prisma.examSessionSuspensionRequest.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examInvigilator.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.seatingAssignment.deleteMany({ where: { seatingPlan: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
+    await prisma.seatingPlan.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
+    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSession.deleteMany({ where: { createdByAdminId: { in: __testUserIds } } });
     await prisma.quizApprovalHistory.deleteMany({ where: { actorId: adminUser?.id } });
     await prisma.quizApprovalHistory.deleteMany({ where: { quiz: { subjectId: { in: [dbmsSubjectId, osSubjectId] } } } });
     await prisma.quizBatch.deleteMany({ where: { batch: { program: { code: progCode } } } });
@@ -104,7 +108,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
     await prisma.student.deleteMany({ where: { program: { code: progCode } } });
     await prisma.facultySubjectBatchAssignment.deleteMany({ where: { subjectId: { in: [dbmsSubjectId, osSubjectId] } } });
     await prisma.faculty.deleteMany({ where: { department: { code: deptCode } } });
-    const testEmails = [adminEmail, `facultyA-${suffix}@test.local`];
+    const testEmails = [adminEmail, `facultyA-${suffix}@test.local`, `facultyB-${suffix}@test.local`];
     const testUsers = await prisma.user.findMany({ where: { email: { in: testEmails } }, select: { id: true } });
     await prisma.notification.deleteMany({ where: { recipientId: { in: testUsers.map((u) => u.id) } } });
     await prisma.userRole.deleteMany({ where: { user: { email: { in: testEmails } } } });
@@ -118,6 +122,16 @@ describe('Seating Engine (e2e) — Phase 13', () => {
     await prisma.department.deleteMany({ where: { code: deptCode } });
     await app.close();
   });
+
+
+  /** Faculty step: ask for rooms (ASSIGNING_STUDENTS -> ROOM_ALLOCATION). The ADMIN then allocates (approves). */
+  async function requestRooms(sessionId: string, roomIds: string[]) {
+    await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/rooms/request`)
+      .set('Authorization', `Bearer ${facultyToken}`)
+      .send({ room_ids: roomIds })
+      .expect(201);
+  }
 
   async function createIsolatedBatch() {
     const batch = await prisma.batch.create({ data: { programId, year: '2026', section: `P13-${Date.now()}-${Math.random()}`, subsection: `P13-${Date.now()}-${Math.random()}` } });
@@ -202,21 +216,21 @@ describe('Seating Engine (e2e) — Phase 13', () => {
     const sessionDate = `2026-06-${String(sessionDayCounter).padStart(2, '0')}`;
     const session = await request(app.getHttpServer())
       .post('/exam-sessions')
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ name: `Session ${suffix}-${Date.now()}-${Math.random()}`, session_date: sessionDate, start_time: '10:00', end_time: '11:00' })
       .expect(201);
 
     for (const quizId of quizIds) {
       await request(app.getHttpServer())
         .patch(`/exam-sessions/${session.body.id}/quizzes`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ add: [quizId], remove: [] })
         .expect(200);
     }
 
     await request(app.getHttpServer())
       .post(`/exam-sessions/${session.body.id}/assign-students`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send()
       .expect(202);
 
@@ -242,6 +256,8 @@ describe('Seating Engine (e2e) — Phase 13', () => {
     const sessionId = await createSessionAssigningStudents([quiz.id]);
     const room = await createRoom(roomCapacity, 1, roomCapacity);
 
+    await requestRooms(sessionId, [room.id]);
+
     await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/rooms/allocate`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -251,8 +267,16 @@ describe('Seating Engine (e2e) — Phase 13', () => {
     return { sessionId, roomId: room.id, quizId: quiz.id };
   }
 
+  async function assignInvigilator(sessionId: string, roomId: string, facultyId = facultyAId) {
+    await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/invigilators`)
+      .set('Authorization', `Bearer ${facultyToken}`)
+      .send({ room_id: roomId, faculty_id: facultyId, role: 'LEAD_INVIGILATOR' })
+      .expect(201);
+  }
+
   describe('POST /exam-sessions/:id/seating/generate — authorization and preconditions', () => {
-    it('rejects unauthenticated / non-ADMIN callers', async () => {
+    it('rejects unauthenticated callers and ADMIN (seating is a faculty step)', async () => {
       const { sessionId, roomId } = await setupSingleRoomSession(3, 10);
 
       await request(app.getHttpServer())
@@ -261,7 +285,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
         .expect(401);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${facultyToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(403);
     });
@@ -271,7 +295,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'NOT_A_REAL_STRATEGY' })
         .expect(400);
     });
@@ -281,7 +305,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy })
         .expect(400);
     });
@@ -296,7 +320,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: room.id, strategy: 'SEQUENTIAL' })
         .expect(409);
     });
@@ -307,7 +331,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: unallocatedRoom.id, strategy: 'SEQUENTIAL' })
         .expect(404);
     });
@@ -316,10 +340,11 @@ describe('Seating Engine (e2e) — Phase 13', () => {
   describe('successful generation — VALIDATED, correct assignments, session transition, reads', () => {
     it('generates a complete, valid SEQUENTIAL plan and advances the session to READY_FOR_FINALIZATION (single room)', async () => {
       const { sessionId, roomId } = await setupSingleRoomSession(6, 10);
+      await assignInvigilator(sessionId, roomId); // READY_FOR_FINALIZATION also needs an invigilator
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(202);
 
@@ -344,13 +369,13 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       const first = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(202);
 
       const second = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'ALTERNATE_BATCH' }) // even with a DIFFERENT strategy — still short-circuited
         .expect(202);
 
@@ -359,11 +384,11 @@ describe('Seating Engine (e2e) — Phase 13', () => {
       expect(assignmentCount).toBe(3); // never duplicated
     });
 
-    it('GET /seating-jobs/:id returns the plan status (ADMIN-only)', async () => {
+    it('GET /seating-jobs/:id returns the plan status to ADMIN and the owning FACULTY', async () => {
       const { sessionId, roomId } = await setupSingleRoomSession(2, 10);
       const gen = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(202);
 
@@ -376,14 +401,15 @@ describe('Seating Engine (e2e) — Phase 13', () => {
       await request(app.getHttpServer())
         .get(`/seating-jobs/${gen.body.job_id}`)
         .set('Authorization', `Bearer ${facultyToken}`)
-        .expect(403);
+        .expect(200);
+      await request(app.getHttpServer()).get(`/seating-jobs/${gen.body.job_id}`).expect(401);
     });
 
     it('GET /seating-plans/:id — ADMIN and the owning FACULTY can view; an unrelated caller cannot', async () => {
       const { sessionId, roomId } = await setupSingleRoomSession(2, 10);
       const gen = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(202);
 
@@ -428,7 +454,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(202);
 
@@ -458,7 +484,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(202);
 
@@ -467,17 +493,17 @@ describe('Seating Engine (e2e) — Phase 13', () => {
   });
 
   describe('POST /seating-plans/:id/finalize', () => {
-    it('rejects a non-ADMIN caller', async () => {
+    it('rejects ADMIN (finalizing is a faculty step)', async () => {
       const { sessionId, roomId } = await setupSingleRoomSession(2, 10);
       const gen = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(202);
 
       await request(app.getHttpServer())
         .post(`/seating-plans/${gen.body.seating_plan_id}/finalize`)
-        .set('Authorization', `Bearer ${facultyToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .expect(403);
     });
 
@@ -485,19 +511,19 @@ describe('Seating Engine (e2e) — Phase 13', () => {
       const { sessionId, roomId } = await setupSingleRoomSession(2, 10);
       const gen = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(202);
 
       const finalized = await request(app.getHttpServer())
         .post(`/seating-plans/${gen.body.seating_plan_id}/finalize`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .expect(201);
       expect(finalized.body.status).toBe('FINALIZED');
 
       await request(app.getHttpServer())
         .post(`/seating-plans/${gen.body.seating_plan_id}/finalize`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .expect(409);
     });
 
@@ -517,14 +543,14 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       const gen = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
         .expect(202);
       expect(gen.body.status).toBe('FAILED');
 
       await request(app.getHttpServer())
         .post(`/seating-plans/${gen.body.seating_plan_id}/finalize`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .expect(409);
     });
   });
@@ -538,15 +564,25 @@ describe('Seating Engine (e2e) — Phase 13', () => {
       const roomA = await createRoom(8, 2, 4);
       const roomB = await createRoom(8, 2, 4);
 
+      await requestRooms(sessionId, [roomA.id, roomB.id]);
+
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/rooms/allocate`)
         .set('Authorization', `Bearer ${adminToken}`)
         .send({ room_ids: [roomA.id, roomB.id] })
         .expect(201);
+      // READY_FOR_FINALIZATION also needs an invigilator in EVERY room; one faculty can't cover two rooms at once.
+      await assignInvigilator(sessionId, roomA.id);
+      const secondInvigilator = await request(app.getHttpServer())
+        .post('/faculty')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ name: 'Faculty B', email: `facultyB-${suffix}@test.local`, department_id: departmentId, employee_code: `FACB-${suffix}` })
+        .expect(201);
+      await assignInvigilator(sessionId, roomB.id, secondInvigilator.body.id);
 
       const genA = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomA.id, strategy: 'SEQUENTIAL' })
         .expect(202);
       expect(genA.body.status).toBe('VALIDATED');
@@ -560,7 +596,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       const genB = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomB.id, strategy: 'SEQUENTIAL' })
         .expect(202);
       expect(genB.body.status).toBe('VALIDATED');
@@ -588,6 +624,8 @@ describe('Seating Engine (e2e) — Phase 13', () => {
       const sessionId = await createSessionAssigningStudents([dbmsQuiz.id, osQuiz.id]);
       const room = await createRoom(20, 4, 5);
 
+      await requestRooms(sessionId, [room.id]);
+
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/rooms/allocate`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -596,7 +634,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       const gen = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: room.id, strategy: 'ALTERNATE_SUBJECT' })
         .expect(202);
 
@@ -616,7 +654,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
 
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/seating/generate`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ room_id: roomId, strategy })
         .expect(202);
 

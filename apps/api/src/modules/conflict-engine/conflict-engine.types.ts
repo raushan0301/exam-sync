@@ -5,7 +5,8 @@ export interface ConflictDetail {
     | 'STUDENT_OVERLAP'
     | 'ROOM_OVERLAP'
     | 'ROOM_UNAVAILABLE'
-    | 'FACULTY_OVERLAP';
+    | 'FACULTY_OVERLAP'
+    | 'QUIZ_TOO_LONG';
   quizId?: string;
   /** Set for STUDENT_OVERLAP (BR-019) — the student with the conflicting assignment. */
   studentId?: string;

@@ -4,7 +4,9 @@ import { useState } from 'react';
 import { Button, Select, Alert } from '@/components/ui';
 import { useQuizzes } from '@/lib/queries/useQuizzes';
 import { mapError } from '@/lib/error-mapping';
-import type { ExamSessionDetail } from '@/lib/queries/types';
+import type { ConflictDetail, ExamSessionDetail } from '@/lib/queries/types';
+import { ApiError } from '@/lib/api-client';
+import { ConflictResultDisplay } from './ConflictResultDisplay';
 import { useUpdateSessionQuizzes } from '@/lib/mutations/useExamSessionMutations';
 
 export interface QuizAttachPanelProps {
@@ -25,6 +27,10 @@ export function QuizAttachPanel({ session, readOnly = false }: QuizAttachPanelPr
   const approvedQuizzesQuery = useQuizzes({ status: 'APPROVED', all: true });
   const updateQuizzesMutation = useUpdateSessionQuizzes(session.id);
   const [selectedQuizId, setSelectedQuizId] = useState('');
+
+  const attachError = updateQuizzesMutation.error;
+  const attachConflicts =
+    attachError instanceof ApiError && attachError.status === 409 ? ((attachError.details as ConflictDetail[] | undefined) ?? []) : [];
 
   const attachedIds = new Set(session.quizzes.map((q) => q.id));
   const attachableOptions = (approvedQuizzesQuery.data?.items ?? [])
@@ -56,6 +62,8 @@ export function QuizAttachPanel({ session, readOnly = false }: QuizAttachPanelPr
           {mapError(updateQuizzesMutation.error).description}
         </Alert>
       )}
+      {/* A refused attach says why: each blocking conflict (quiz too long, students in two quizzes, attached elsewhere…). */}
+      {attachConflicts.length > 0 && <ConflictResultDisplay hard={attachConflicts} warnings={[]} />}
 
       {session.quizzes.length === 0 ? (
         <p className="text-sm text-text-muted">No quizzes attached yet.</p>

@@ -5,9 +5,22 @@ import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-sessio
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
 
+function guardedMock(base: Record<string, jest.Mock>) {
+  // The services write status changes with a guarded `updateMany` + `findUniqueOrThrow`; route both through `update`
+  // so each test's `update.mockResolvedValue(...)` still decides the returned row.
+  let last: unknown;
+  const m: any = { ...base };
+  m.updateMany = jest.fn(async ({ where, data }: any) => {
+    last = await m.update({ where: { id: where.id }, data });
+    return { count: last === null ? 0 : 1 };
+  });
+  m.findUniqueOrThrow = jest.fn(async () => last);
+  return m;
+}
+
 function buildPrismaMock() {
   const tx = {
-    examSession: { update: jest.fn() },
+    examSession: guardedMock({ update: jest.fn() }),
     attendance: { updateMany: jest.fn() },
   };
   return {
@@ -26,14 +39,14 @@ const scheduledInPast = { id: 's1', sessionDate: new Date('2026-01-01T00:00:00Z'
 describe('ExamSessionLifecycleService', () => {
   let prisma: ReturnType<typeof buildPrismaMock>;
   let auditHook: { record: jest.Mock };
-  let examSessionsService: { findById: jest.Mock };
+  let examSessionsService: { findById: jest.Mock; closePendingSuspensions: jest.Mock };
   let examSessionOwnershipService: { isOwnerOrCoInstructor: jest.Mock };
   let service: ExamSessionLifecycleService;
 
   beforeEach(() => {
     prisma = buildPrismaMock();
     auditHook = { record: jest.fn() };
-    examSessionsService = { findById: jest.fn() };
+    examSessionsService = { findById: jest.fn(), closePendingSuspensions: jest.fn().mockResolvedValue(0) };
     examSessionOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
     service = new ExamSessionLifecycleService(
       prisma,
@@ -125,6 +138,17 @@ describe('ExamSessionLifecycleService', () => {
       );
     });
 
+    it('closes any suspension request still waiting, in the same transaction (a running exam cannot be suspended)', async () => {
+      examSessionsService.findById.mockResolvedValue({ ...scheduledInPast, status: ExamSessionStatus.READY_FOR_FINALIZATION });
+      prisma.examSessionRoom.findMany.mockResolvedValue([{ roomId: 'room-1' }]);
+      prisma.seatingPlan.findMany.mockResolvedValue([{ roomId: 'room-1', status: SeatingPlanStatus.FINALIZED }]);
+      prisma.__tx.examSession.update.mockResolvedValue({ id: 's1', status: ExamSessionStatus.IN_PROGRESS, version: 2 });
+
+      await service.start('s1', faculty);
+
+      expect(examSessionsService.closePendingSuspensions).toHaveBeenCalledWith(prisma.__tx, 's1', expect.stringMatching(/exam started/), faculty);
+    });
+
     it('propagates the 404 a non-owning faculty member would get (IDOR-safe — faculty-lifecycle-ownership fix)', async () => {
       examSessionsService.findById.mockResolvedValue({ ...scheduledInPast, status: ExamSessionStatus.READY_FOR_FINALIZATION });
       examSessionOwnershipService.isOwnerOrCoInstructor.mockResolvedValue(false);
@@ -139,6 +163,18 @@ describe('ExamSessionLifecycleService', () => {
       examSessionsService.findById.mockResolvedValue({ id: 's1', status: ExamSessionStatus.NOTIFIED });
 
       await expect(service.complete('s1', faculty)).rejects.toThrow(ConflictException);
+    });
+
+    it('a second "complete" racing the first gets a 409 and writes nothing else', async () => {
+      examSessionsService.findById.mockResolvedValue({ id: 's1', status: ExamSessionStatus.IN_PROGRESS });
+      prisma.__tx.examSession.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(service.complete('s1', faculty)).rejects.toThrow('just completed by someone else');
+      expect(prisma.__tx.examSession.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 's1', status: ExamSessionStatus.IN_PROGRESS } }),
+      );
+      expect(prisma.__tx.attendance.updateMany).not.toHaveBeenCalled();
+      expect(auditHook.record).not.toHaveBeenCalled();
     });
 
     it('transitions to COMPLETED and locks every attendance row for the session in the same transaction (BR-034)', async () => {

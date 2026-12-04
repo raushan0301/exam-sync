@@ -16,6 +16,7 @@ import { generateExcelTemplate } from '../../common/bulk-import/generate-templat
 import { DepartmentsService } from './departments.service';
 import { CreateProgramDto } from './dto/create-program.dto';
 import { UpdateProgramDto } from './dto/update-program.dto';
+import { assertValidImportRow } from '../../common/bulk-import/validate-row';
 
 export interface ListProgramsParams {
   cursor?: string;
@@ -197,6 +198,7 @@ export class ProgramsService {
           code: record.code,
           name: record.name,
         };
+        await assertValidImportRow(CreateProgramDto, dto);
         const program = await this.create(dto, actor);
         results.push({ row: rowNumber, status: 'SUCCESS', id: program.id });
         successCount++;

@@ -112,7 +112,7 @@ describe('Faculty-Subject-Batch Assignment + Enrollment (e2e) — Phase 5', () =
       [`facultyB-${suffix}@test.local`, (t: string) => (facultyBToken = t)],
     ] as const) {
       const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: userEmail } });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
       const login = await request(app.getHttpServer())
         .post('/auth/login')
         .send({ email: userEmail, password })
@@ -152,7 +152,7 @@ describe('Faculty-Subject-Batch Assignment + Enrollment (e2e) — Phase 5', () =
       [`enrolled-${suffix}@test.local`, (t: string) => (enrolledStudentToken = t)],
     ] as const) {
       const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: userEmail } });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
       const login = await request(app.getHttpServer())
         .post('/auth/login')
         .send({ email: userEmail, password })

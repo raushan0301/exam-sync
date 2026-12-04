@@ -17,6 +17,7 @@ import { DepartmentsService } from './departments.service';
 import { ProgramsService } from './programs.service';
 import { CreateSubjectDto } from './dto/create-subject.dto';
 import { UpdateSubjectDto } from './dto/update-subject.dto';
+import { assertValidImportRow } from '../../common/bulk-import/validate-row';
 
 export interface ListSubjectsParams {
   cursor?: string;
@@ -229,6 +230,7 @@ export class SubjectsService {
           name: record.name,
           credits,
         };
+        await assertValidImportRow(CreateSubjectDto, dto);
         const subject = await this.create(dto, actor);
         results.push({ row: rowNumber, status: 'SUCCESS', id: subject.id });
         successCount++;

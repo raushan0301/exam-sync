@@ -130,7 +130,7 @@ describe('ProgramsService', () => {
 
   describe('bulkImport', () => {
     it('resolves department_code to department_id and imports the row', async () => {
-      departmentsService.findByCode.mockResolvedValue({ id: 'd1', code: 'CSE' });
+      departmentsService.findByCode.mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', code: 'CSE' });
       prisma.program.findUnique.mockResolvedValue(null);
       prisma.__tx.program.create.mockResolvedValue({ id: 'p1', code: 'BTCSE' });
       const buffer = await buildXlsxBuffer(
@@ -150,7 +150,7 @@ describe('ProgramsService', () => {
     });
 
     it('reports a duplicate code as a per-row FAILURE', async () => {
-      departmentsService.findByCode.mockResolvedValue({ id: 'd1', code: 'CSE' });
+      departmentsService.findByCode.mockResolvedValue({ id: '11111111-1111-4111-8111-111111111111', code: 'CSE' });
       prisma.program.findUnique.mockResolvedValue({ id: 'existing', code: 'BTCSE' });
       const buffer = await buildXlsxBuffer(
         ['department_code', 'code', 'name'],

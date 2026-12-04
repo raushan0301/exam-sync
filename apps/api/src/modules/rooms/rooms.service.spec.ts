@@ -22,6 +22,9 @@ function buildPrismaMock() {
     room: { create: jest.fn(), findUnique: jest.fn(), findMany: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
     roomSeat: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn() },
     roomAvailability: { create: jest.fn(), findMany: jest.fn() },
+    // Upcoming exams using the room / seat (none unless a test says so).
+    examSessionRoom: { findMany: jest.fn().mockResolvedValue([]) },
+    seatingAssignment: { findFirst: jest.fn().mockResolvedValue(null) },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
   } as any;
@@ -131,6 +134,16 @@ describe('RoomsService — Phase 11 (rooms, seats, availability calendar)', () =
       expect(auditHook.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'DEACTIVATE' }), expect.anything());
     });
 
+    it('refuses to take a room out of service while upcoming exams are allocated to it', async () => {
+      prisma.room.findUnique.mockResolvedValue({ ...existing, building: 'A', roomNumber: '101' });
+      prisma.examSessionRoom.findMany.mockResolvedValue([
+        { examSession: { name: 'DBMS Mid', sessionDate: new Date('2026-12-20'), startTime: new Date('1970-01-01T10:00:00Z') } },
+      ]);
+
+      await expect(service.update('room-1', { status: RoomStatus.MAINTENANCE }, admin)).rejects.toThrow(/allocated to upcoming exam\(s\): "DBMS Mid" \(2026-12-20 10:00\)/);
+      expect(prisma.__tx.room.update).not.toHaveBeenCalled();
+    });
+
     it('audits a transition OUT OF INACTIVE as REACTIVATE', async () => {
       prisma.room.findUnique.mockResolvedValue({ ...existing, status: RoomStatus.INACTIVE });
       prisma.__tx.room.update.mockResolvedValue({ ...existing, status: RoomStatus.ACTIVE });
@@ -210,6 +223,14 @@ describe('RoomsService — Phase 11 (rooms, seats, availability calendar)', () =
       ).rejects.toThrow(NotFoundException);
     });
 
+    it('refuses to disable a seat a student is seated on for an exam still to run', async () => {
+      prisma.roomSeat.findUnique.mockResolvedValue({ id: 'seat-1', roomId: 'room-1', isActive: true, isAccessible: false });
+      prisma.seatingAssignment.findFirst.mockResolvedValue({ seatingPlan: { examSession: { name: 'OS Final', sessionDate: new Date('2026-12-21') } } });
+
+      await expect(service.updateSeat('room-1', 'seat-1', { is_active: false }, admin)).rejects.toThrow(/used in the seating of "OS Final" \(2026-12-21\)/);
+      expect(prisma.__tx.roomSeat.update).not.toHaveBeenCalled();
+    });
+
     it('disabling a seat (is_active: false) is audited as DEACTIVATE', async () => {
       const existing = { id: 'seat-1', roomId: 'room-1', isActive: true, isAccessible: false };
       prisma.roomSeat.findUnique.mockResolvedValue(existing);
@@ -252,6 +273,18 @@ describe('RoomsService — Phase 11 (rooms, seats, availability calendar)', () =
       await expect(
         service.createAvailabilityBlock('missing', { date: '2026-06-01', start_time: '09:00', end_time: '10:00', reason: 'MAINTENANCE' }, admin),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('refuses a block that overlaps an exam allocated to the room', async () => {
+      prisma.room.findUnique.mockResolvedValue({ id: 'room-1' });
+      prisma.examSessionRoom.findMany.mockResolvedValue([
+        { examSession: { name: 'CN Quiz', sessionDate: new Date('2026-06-01'), startTime: new Date('1970-01-01T09:30:00Z') } },
+      ]);
+
+      await expect(
+        service.createAvailabilityBlock('room-1', { date: '2026-06-01', start_time: '09:00', end_time: '10:00', reason: 'MAINTENANCE' }, admin),
+      ).rejects.toThrow(/allocated to "CN Quiz"/);
+      expect(prisma.__tx.roomAvailability.create).not.toHaveBeenCalled();
     });
 
     it('creates a block and audits CREATE', async () => {

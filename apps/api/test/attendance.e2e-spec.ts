@@ -30,7 +30,8 @@ describe('Attendance (e2e) — Phase 17', () => {
 
     app = moduleFixture.createNestApplication();
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
-    await app.init();
+    // Listen once so supertest reuses one server: per-request ephemeral servers intermittently hit ECONNRESET here.
+    await app.listen(0);
 
     prisma = app.get(PrismaService);
 
@@ -86,25 +87,27 @@ describe('Attendance (e2e) — Phase 17', () => {
       [`facultyC-${suffix}@test.local`, (_t: string) => undefined],
     ] as const) {
       const dbUser = await prisma.user.findUniqueOrThrow({ where: { email: userEmail } });
-      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash } });
+      await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash, mustChangePassword: false } });
       const login = await request(app.getHttpServer()).post('/auth/login').send({ email: userEmail, password }).expect(200);
       setter(login.body.access_token);
     }
   });
 
   afterAll(async () => {
-    const adminUser = await prisma.user.findUnique({ where: { email: adminEmail } });
-    await prisma.attendanceHistory.deleteMany({ where: { attendance: { quizStudentAssignment: { examSession: { createdByAdminId: adminUser?.id } } } } });
-    await prisma.attendance.deleteMany({ where: { quizStudentAssignment: { examSession: { createdByAdminId: adminUser?.id } } } });
+    // Sessions are created by faculty now (createdByAdminId holds the creating user's id despite its name).
+    const __testUserIds = (await prisma.user.findMany({ where: { OR: [{ email: adminEmail }, { email: { contains: suffix } }] }, select: { id: true } })).map((u) => u.id);
+    await prisma.examSessionSuspensionRequest.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.attendanceHistory.deleteMany({ where: { attendance: { quizStudentAssignment: { examSession: { createdByAdminId: { in: __testUserIds } } } } } });
+    await prisma.attendance.deleteMany({ where: { quizStudentAssignment: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
     await prisma.notification.deleteMany({ where: { recipientId: { in: (await prisma.user.findMany({ where: { email: { in: [`facultyA-${suffix}@test.local`, `facultyB-${suffix}@test.local`, `facultyC-${suffix}@test.local`] } }, select: { id: true } })).map((u) => u.id) } } });
-    await prisma.examInvigilator.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.seatingAssignment.deleteMany({ where: { seatingPlan: { examSession: { createdByAdminId: adminUser?.id } } } });
-    await prisma.seatingPlan.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: adminUser?.id } } } });
-    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: adminUser?.id } } });
-    await prisma.examSession.deleteMany({ where: { createdByAdminId: adminUser?.id } });
+    await prisma.examInvigilator.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.seatingAssignment.deleteMany({ where: { seatingPlan: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
+    await prisma.seatingPlan.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionRoomQuiz.deleteMany({ where: { examSessionRoom: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
+    await prisma.examSessionRoom.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.quizStudentAssignment.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSessionQuiz.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
+    await prisma.examSession.deleteMany({ where: { createdByAdminId: { in: __testUserIds } } });
     await prisma.quizApprovalHistory.deleteMany({ where: { quiz: { subjectId: dbmsSubjectId } } });
     await prisma.quizBatch.deleteMany({ where: { batch: { program: { code: progCode } } } });
     await prisma.quiz.deleteMany({ where: { subjectId: dbmsSubjectId } });
@@ -124,6 +127,31 @@ describe('Attendance (e2e) — Phase 17', () => {
     await prisma.department.deleteMany({ where: { code: deptCode } });
     await app.close();
   });
+
+
+  /** There is no direct cancel: the owning faculty asks for a suspension, an ADMIN approves it. */
+
+  /** Faculty step: ask for rooms (ASSIGNING_STUDENTS -> ROOM_ALLOCATION). The ADMIN then allocates (approves). */
+  async function requestRooms(sessionId: string, roomIds: string[]) {
+    await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/rooms/request`)
+      .set('Authorization', `Bearer ${facultyToken}`)
+      .send({ room_ids: roomIds })
+      .expect(201);
+  }
+
+  async function cancelViaSuspension(sessionId: string) {
+    const requested = await request(app.getHttpServer())
+      .post(`/exam-sessions/${sessionId}/suspension-request`)
+      .set('Authorization', `Bearer ${facultyToken}`)
+      .send({ reason: 'Cancelled for an e2e scenario' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/suspension-requests/${requested.body.id}/approve`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({})
+      .expect(200);
+  }
 
   async function createIsolatedBatch() {
     const batch = await prisma.batch.create({ data: { programId, year: '2026', section: `P17-${Date.now()}-${Math.random()}`, subsection: `P17-${Date.now()}-${Math.random()}` } });
@@ -154,7 +182,7 @@ describe('Attendance (e2e) — Phase 17', () => {
 
   async function loginAsStudent(email: string) {
     const dbUser = await prisma.user.findUniqueOrThrow({ where: { email } });
-    await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash: await argon2.hash(password, { type: argon2.argon2id }) } });
+    await prisma.user.update({ where: { id: dbUser.id }, data: { passwordHash: await argon2.hash(password, { type: argon2.argon2id }), mustChangePassword: false } });
     return (await request(app.getHttpServer()).post('/auth/login').send({ email, password }).expect(200)).body.access_token as string;
   }
 
@@ -215,23 +243,24 @@ describe('Attendance (e2e) — Phase 17', () => {
 
     const session = await request(app.getHttpServer())
       .post('/exam-sessions')
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ name: `P17 Session ${suffix}-${Date.now()}-${Math.random()}`, session_date: sessionDate, start_time: '10:00', end_time: '11:00' })
       .expect(201);
     const sessionId = session.body.id as string;
 
     await request(app.getHttpServer())
       .patch(`/exam-sessions/${sessionId}/quizzes`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ add: [quizId], remove: [] })
       .expect(200);
     await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/assign-students`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send()
       .expect(202);
 
     const roomId = await createRoom();
+    await requestRooms(sessionId, [roomId]);
     await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/rooms/allocate`)
       .set('Authorization', `Bearer ${adminToken}`)
@@ -240,18 +269,18 @@ describe('Attendance (e2e) — Phase 17', () => {
 
     const gen = await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/seating/generate`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ room_id: roomId, strategy: 'SEQUENTIAL' })
       .expect(202);
 
     await request(app.getHttpServer())
       .post(`/seating-plans/${gen.body.seating_plan_id}/finalize`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .expect(201);
 
     await request(app.getHttpServer())
       .post(`/exam-sessions/${sessionId}/invigilators`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .send({ room_id: roomId, faculty_id: facultyBId, role: 'LEAD_INVIGILATOR' })
       .expect(201);
 
@@ -262,7 +291,7 @@ describe('Attendance (e2e) — Phase 17', () => {
     const built = await buildFinalizedSession(studentCount);
     await request(app.getHttpServer())
       .post(`/exam-sessions/${built.sessionId}/start`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set('Authorization', `Bearer ${facultyToken}`)
       .expect(201);
     return built;
   }
@@ -271,29 +300,33 @@ describe('Attendance (e2e) — Phase 17', () => {
     it('rejects a session not yet READY_FOR_FINALIZATION', async () => {
       const session = await request(app.getHttpServer())
         .post('/exam-sessions')
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ name: `Draft ${suffix}-${Date.now()}`, session_date: '2026-11-01', start_time: '10:00', end_time: '11:00' })
         .expect(201);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${session.body.id}/start`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .expect(409);
     });
 
-    it('rejects non-ADMIN callers', async () => {
+    it('rejects ADMIN (403) and a faculty who does not own the session, even its invigilator (404)', async () => {
       const { sessionId } = await buildFinalizedSession(1);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/start`)
-        .set('Authorization', `Bearer ${invigilatorToken}`)
+        .set('Authorization', `Bearer ${adminToken}`)
         .expect(403);
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${sessionId}/start`)
+        .set('Authorization', `Bearer ${invigilatorToken}`)
+        .expect(404);
     });
 
     it('starts the session (READY_FOR_FINALIZATION -> IN_PROGRESS) once seating is FINALIZED', async () => {
       const { sessionId } = await buildFinalizedSession(1);
       const res = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/start`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .expect(201);
       expect(res.body.status).toBe('IN_PROGRESS');
     });
@@ -308,7 +341,7 @@ describe('Attendance (e2e) — Phase 17', () => {
         .expect(401);
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/attendance`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .send({ student_id: students[0].id, status: 'PRESENT', method: 'SEAT_BASED' })
         .expect(403); // POST is FACULTY-only, no ADMIN override (API_CONTRACT.md's literal actor set)
     });
@@ -350,11 +383,7 @@ describe('Attendance (e2e) — Phase 17', () => {
 
     it('rejects marking for a CANCELLED session (BR-036)', async () => {
       const { sessionId, students } = await buildFinalizedSession(1);
-      await request(app.getHttpServer())
-        .post(`/exam-sessions/${sessionId}/cancel`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ reason: 'test' })
-        .expect(201);
+      await cancelViaSuspension(sessionId);
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/attendance`)
@@ -417,7 +446,7 @@ describe('Attendance (e2e) — Phase 17', () => {
         .expect(403);
     });
 
-    it('allows a pre-lock change by the invigilator-of-record, no reason required', async () => {
+    it('allows a pre-lock change by the invigilator-of-record, no reason required (only PRESENT/ABSENT are accepted)', async () => {
       const { sessionId, students } = await buildInProgressSession(1);
       const marked = await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/attendance`)
@@ -428,9 +457,15 @@ describe('Attendance (e2e) — Phase 17', () => {
       const res = await request(app.getHttpServer())
         .patch(`/attendance/${marked.body.id}`)
         .set('Authorization', `Bearer ${invigilatorToken}`)
-        .send({ status: 'LATE' })
+        .send({ status: 'ABSENT' })
         .expect(200);
-      expect(res.body.status).toBe('LATE');
+      expect(res.body.status).toBe('ABSENT');
+
+      await request(app.getHttpServer())
+        .patch(`/attendance/${marked.body.id}`)
+        .set('Authorization', `Bearer ${invigilatorToken}`)
+        .send({ status: 'LATE' })
+        .expect(400);
     });
 
     it('423s a post-lock change without a reason, then succeeds with one (EC-028)', async () => {
@@ -443,7 +478,7 @@ describe('Attendance (e2e) — Phase 17', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/complete`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .expect(201);
 
       await request(app.getHttpServer())
@@ -478,7 +513,7 @@ describe('Attendance (e2e) — Phase 17', () => {
 
       await request(app.getHttpServer())
         .post(`/exam-sessions/${sessionId}/complete`)
-        .set('Authorization', `Bearer ${adminToken}`)
+        .set('Authorization', `Bearer ${facultyToken}`)
         .expect(201);
 
       const rows = await prisma.attendance.findMany({ where: { quizStudentAssignment: { examSessionId: sessionId } } });

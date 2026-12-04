@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, Room, RoomAvailability, RoomSeat, RoomStatus, ImportJob } from '@exam-sync/db';
+import { ExamSessionStatus, Prisma, Room, RoomAvailability, RoomSeat, RoomStatus, SeatingPlanStatus, ImportJob } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
@@ -18,6 +18,8 @@ import { CreateRoomDto } from './dto/create-room.dto';
 import { UpdateRoomDto } from './dto/update-room.dto';
 import { UpdateSeatDto } from './dto/update-seat.dto';
 import { CreateAvailabilityBlockDto } from './dto/create-availability-block.dto';
+import { assertValidImportRow } from '../../common/bulk-import/validate-row';
+import { wallClockDate } from '../../common/exam-clock';
 
 export interface ListRoomsParams {
   cursor?: string;
@@ -153,6 +155,16 @@ export class RoomsService {
   async update(id: string, dto: UpdateRoomDto, actor: AuthenticatedUser): Promise<Room> {
     const existing = await this.findById(id);
 
+    // Taking a room out of service would leave exams already allocated to it with nowhere to sit.
+    if (dto.status && dto.status !== RoomStatus.ACTIVE && existing.status === RoomStatus.ACTIVE) {
+      const exams = await this.upcomingExamsInRoom(id);
+      if (exams.length > 0) {
+        throw new ConflictException(
+          `${existing.building}-${existing.roomNumber} is allocated to upcoming exam(s): ${describeExams(exams)}. Move them to another room before taking this room out of service.`,
+        );
+      }
+    }
+
     const room = await this.prisma
       .$transaction(async (tx) => {
         const updated = await tx.room.update({
@@ -195,6 +207,28 @@ export class RoomsService {
     return room;
   }
 
+  /** Exams still to run (not cancelled/completed, today or later) with this room allocated; optionally only those overlapping a window. */
+  private async upcomingExamsInRoom(
+    roomId: string,
+    window?: { date: Date; start: Date; end: Date },
+  ): Promise<{ name: string; sessionDate: Date; startTime: Date }[]> {
+    const today = new Date(`${wallClockDate(new Date())}T00:00:00.000Z`);
+    const rows = await this.prisma.examSessionRoom.findMany({
+      where: {
+        roomId,
+        examSession: {
+          status: { notIn: [ExamSessionStatus.CANCELLED, ExamSessionStatus.COMPLETED] },
+          ...(window
+            ? { sessionDate: window.date, startTime: { lt: window.end }, endTime: { gt: window.start } }
+            : { sessionDate: { gte: today } }),
+        },
+      },
+      select: { examSession: { select: { name: true, sessionDate: true, startTime: true } } },
+      orderBy: { examSession: { sessionDate: 'asc' } },
+    });
+    return rows.map((r) => r.examSession);
+  }
+
   /** `GET /rooms/{id}/seats`. */
   async listSeats(roomId: string): Promise<RoomSeat[]> {
     await this.findById(roomId);
@@ -214,6 +248,26 @@ export class RoomsService {
     const existing = await this.prisma.roomSeat.findUnique({ where: { id: seatId } });
     if (!existing || existing.roomId !== roomId) {
       throw new NotFoundException();
+    }
+
+    // A seat a student is already seated on (in a plan of an exam still to run) cannot just disappear.
+    if (dto.is_active === false && existing.isActive) {
+      const used = await this.prisma.seatingAssignment.findFirst({
+        where: {
+          seatId,
+          seatingPlan: {
+            status: { in: [SeatingPlanStatus.DRAFT, SeatingPlanStatus.VALIDATED, SeatingPlanStatus.FINALIZED] },
+            examSession: { status: { notIn: [ExamSessionStatus.CANCELLED, ExamSessionStatus.COMPLETED] } },
+          },
+        },
+        select: { seatingPlan: { select: { examSession: { select: { name: true, sessionDate: true } } } } },
+      });
+      if (used) {
+        const exam = used.seatingPlan.examSession;
+        throw new ConflictException(
+          `This seat is used in the seating of "${exam.name}" (${exam.sessionDate.toISOString().slice(0, 10)}). That exam's seating has to be redone without it first.`,
+        );
+      }
     }
 
     const seat = await this.prisma.$transaction(async (tx) => {
@@ -252,6 +306,16 @@ export class RoomsService {
     actor: AuthenticatedUser,
   ): Promise<RoomAvailability> {
     await this.findById(roomId);
+
+    const blockDate = this.toDate(dto.date);
+    const blockStart = this.toTime(dto.start_time);
+    const blockEnd = this.toTime(dto.end_time);
+    const clashing = await this.upcomingExamsInRoom(roomId, { date: blockDate, start: blockStart, end: blockEnd });
+    if (clashing.length > 0) {
+      throw new ConflictException(
+        `This room is allocated to ${describeExams(clashing)} during that time. Move the exam to another room before blocking it.`,
+      );
+    }
 
     const block = await this.prisma.$transaction(async (tx) => {
       const created = await tx.roomAvailability.create({
@@ -511,6 +575,7 @@ export class RoomsService {
           rows: numericFields.rows,
           columns: numericFields.columns,
         };
+        await assertValidImportRow(CreateRoomDto, dto);
         const room = await this.create(dto, actor);
         results.push({ row: rowNumber, status: 'SUCCESS', id: room.id });
         successCount++;
@@ -533,4 +598,9 @@ export class RoomsService {
       createdByUserId: actor.id,
     });
   }
+}
+
+function describeExams(exams: { name: string; sessionDate: Date; startTime: Date }[]): string {
+  const shown = exams.slice(0, 3).map((e) => `"${e.name}" (${e.sessionDate.toISOString().slice(0, 10)} ${e.startTime.toISOString().slice(11, 16)})`);
+  return exams.length > 3 ? `${shown.join(', ')} and ${exams.length - 3} more` : shown.join(', ');
 }

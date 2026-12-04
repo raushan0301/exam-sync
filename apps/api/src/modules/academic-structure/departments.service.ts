@@ -15,6 +15,7 @@ import { parseExcelBuffer } from '../../common/bulk-import/parse-excel';
 import { generateExcelTemplate } from '../../common/bulk-import/generate-template';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { UpdateDepartmentDto } from './dto/update-department.dto';
+import { assertValidImportRow } from '../../common/bulk-import/validate-row';
 
 export interface ListDepartmentsParams {
   cursor?: string;
@@ -204,6 +205,7 @@ export class DepartmentsService {
       const record = records[i];
       try {
         const dto: CreateDepartmentDto = { code: record.code, name: record.name };
+        await assertValidImportRow(CreateDepartmentDto, dto);
         const department = await this.create(dto, actor);
         results.push({ row: rowNumber, status: 'SUCCESS', id: department.id });
         successCount++;

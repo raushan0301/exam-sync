@@ -259,6 +259,17 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
       {requestMutation.isError && (
         <Alert color="danger" title="Couldn't submit room request">
           {mapError(requestMutation.error).description}
+          {/* Which room and why (maintenance, blocked, full, another faculty's exam…), when the server says. */}
+          {(() => {
+            const reasons = ((mapError(requestMutation.error).details ?? []) as { message?: string }[])
+              .map((d) => d?.message)
+              .filter((m): m is string => typeof m === 'string' && m.length > 0);
+            return reasons.length > 0 ? (
+              <ul className="mt-2 list-disc pl-5">
+                {reasons.map((m, i) => <li key={i}>{m}</li>)}
+              </ul>
+            ) : null;
+          })()}
         </Alert>
       )}
 

@@ -128,8 +128,12 @@ export default function RoomsPage() {
 
   async function confirmDeactivate() {
     if (!deactivating) return;
-    await deactivateMutation.mutateAsync({ status: deactivating.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' });
-    setDeactivating(null);
+    try {
+      await deactivateMutation.mutateAsync({ status: deactivating.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' });
+      setDeactivating(null);
+    } catch {
+      // shown in the dialog (e.g. the room is allocated to upcoming exams)
+    }
   }
 
   const columns: DataTableColumn<Room>[] = [
@@ -255,7 +259,7 @@ export default function RoomsPage() {
 
       <ConfirmationDialog
         open={!!deactivating}
-        onOpenChange={(open) => !open && setDeactivating(null)}
+        onOpenChange={(open) => { if (!open) { setDeactivating(null); deactivateMutation.reset(); } }}
         title={deactivating?.status === 'ACTIVE' ? 'Deactivate room?' : 'Reactivate room?'}
         description={
           deactivating?.status === 'ACTIVE'
@@ -266,6 +270,7 @@ export default function RoomsPage() {
         destructive={deactivating?.status === 'ACTIVE'}
         loading={deactivateMutation.isPending}
         onConfirm={confirmDeactivate}
+        error={deactivateMutation.isError ? mapError(deactivateMutation.error).description : null}
       />
 
       <BulkImportModal
