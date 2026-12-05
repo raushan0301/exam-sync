@@ -13,5 +13,7 @@ else
   echo "Skipping migrations (VERCEL_ENV=$VERCEL_ENV, MIGRATE_DATABASE_URL set: $([ -n "$MIGRATE_DATABASE_URL" ] && echo yes || echo no))"
 fi
 
-# A static output folder must exist even though everything is served by the function.
+# Vercel needs a non-empty static output folder even though every request is served by the function. A robots.txt
+# keeps search engines off the API (static files are served before the rewrite to the function).
 mkdir -p apps/api/public
+printf 'User-agent: *\nDisallow: /\n' > apps/api/public/robots.txt
