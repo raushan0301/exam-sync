@@ -30,6 +30,7 @@ const TEAM: TeamMember[] = [
     bio: 'Curated and structured student, faculty, and batch datasets, ensuring clean bulk-import templates and accurate academic mappings.',
     linkedin: 'https://www.linkedin.com/in/priyanshu-singh-b42a31354',
     initials: 'PS',
+    photo: '/team/priyanshu-singh.jpg',
     color: 'bg-[#5b6fa6]',
   },
   {
