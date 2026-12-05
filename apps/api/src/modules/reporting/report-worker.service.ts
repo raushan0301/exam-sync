@@ -12,6 +12,7 @@ import { buildSeatingPlanReportTable } from './generators/seating-plan-report';
 import { buildIncidentReportTable } from './generators/incident-report';
 import { buildRoomUtilizationReportTable } from './generators/room-utilization-report';
 import { writeReportFile } from './report-file-writer';
+import { isServerless } from '../../common/runtime/serverless';
 
 /**
  * The consumer half of `report_jobs` (see `ReportsService`'s own doc
@@ -39,6 +40,8 @@ export class ReportWorkerService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit(): void {
+    // Serverless: no standing consumer (it would only run while a request is open); ReportsService runs `process` inline.
+    if (isServerless) return;
     this.worker = new Worker(
       REPORTS_QUEUE_NAME,
       async (job: Job<{ reportJobId: string }>) => this.process(job.data.reportJobId),
@@ -63,7 +66,7 @@ export class ReportWorkerService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  private async process(reportJobId: string): Promise<void> {
+  async process(reportJobId: string): Promise<void> {
     const job = await this.prisma.reportJob.findUnique({ where: { id: reportJobId } });
     if (!job || job.status !== ReportJobStatus.PENDING) {
       return; // already processed or gone — idempotent no-op, same posture as `processNotification`'s own terminal-state guard

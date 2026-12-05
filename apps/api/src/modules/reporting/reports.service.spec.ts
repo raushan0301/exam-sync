@@ -22,7 +22,7 @@ describe('ReportsService', () => {
     prisma = buildPrismaMock();
     examSessionsService = { findById: jest.fn() };
     reportsQueue = { add: jest.fn().mockResolvedValue(undefined) };
-    service = new ReportsService(prisma, examSessionsService as unknown as ExamSessionsService, reportsQueue as any);
+    service = new ReportsService(prisma, examSessionsService as unknown as ExamSessionsService, reportsQueue as any, {} as any);
   });
 
   describe('create', () => {

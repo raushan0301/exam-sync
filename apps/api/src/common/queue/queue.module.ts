@@ -4,6 +4,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { Queue } from 'bullmq';
 import { PrismaModule } from '../prisma/prisma.module';
 import { createRedisConnection } from './redis-connection';
+import { isServerless } from '../runtime/serverless';
 import {
   CRITICAL_QUEUE_NAME,
   NOTIFICATIONS_CRITICAL_QUEUE,
@@ -29,7 +30,8 @@ import { QueueShutdownService } from './queue-shutdown.service';
  */
 @Global()
 @Module({
-  imports: [PrismaModule, ScheduleModule.forRoot()],
+  // No timers on serverless: the relay is run by a cron call there (ScheduledJobsController).
+  imports: [PrismaModule, ...(isServerless ? [] : [ScheduleModule.forRoot()])],
   providers: [
     {
       // One shared ioredis connection for both Queue instances — BullMQ
@@ -67,7 +69,7 @@ import { QueueShutdownService } from './queue-shutdown.service';
   // ReportWorkerService (a different module) needs the same shared
   // connection its own BullMQ Worker consumes REPORTS_QUEUE over, rather
   // than opening a redundant second connection to the same Redis.
-  exports: [NOTIFICATIONS_CRITICAL_QUEUE, NOTIFICATIONS_STANDARD_QUEUE, REPORTS_QUEUE, NOTIFICATIONS_REDIS_CONNECTION],
+  exports: [NOTIFICATIONS_CRITICAL_QUEUE, NOTIFICATIONS_STANDARD_QUEUE, REPORTS_QUEUE, NOTIFICATIONS_REDIS_CONNECTION, NotificationRelayService],
 })
 export class QueueModule {}
 

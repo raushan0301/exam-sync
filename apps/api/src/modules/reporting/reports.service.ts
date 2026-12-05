@@ -6,6 +6,8 @@ import { REPORTS_QUEUE } from '../../common/queue/queue.constants';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 import { ExamSessionsService } from '../exam-session';
 import { CreateReportDto } from './dto/create-report.dto';
+import { ReportWorkerService } from './report-worker.service';
+import { isServerless } from '../../common/runtime/serverless';
 
 /**
  * Owns `report_jobs` (Phase 19, IMPLEMENTATION_PLAN.md: "async report
@@ -40,6 +42,7 @@ export class ReportsService {
     private readonly prisma: PrismaService,
     private readonly examSessionsService: ExamSessionsService,
     @Inject(REPORTS_QUEUE) private readonly reportsQueue: Queue,
+    private readonly reportWorker: ReportWorkerService,
   ) {}
 
   async create(reportType: ReportType, dto: CreateReportDto, actor: AuthenticatedUser): Promise<ReportJob> {
@@ -53,6 +56,12 @@ export class ReportsService {
         requestedByAdminId: actor.id,
       },
     });
+
+    if (isServerless) {
+      // No standing worker on serverless: build the report now, within this request (it is stored in the database).
+      await this.reportWorker.process(job.id);
+      return (await this.prisma.reportJob.findUnique({ where: { id: job.id } })) ?? job;
+    }
 
     try {
       await withTimeout(
