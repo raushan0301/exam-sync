@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "description": "Exam-Sync API — modular monolith (ARCHITECTURE.md §AW, ADR-001)",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "prebuild": "npm run prisma:generate --workspace=@exam-sync/db && npm run build --workspace=@exam-sync/db && npm run build --workspace=@exam-sync/domain-logic",
     "build": "nest build",
