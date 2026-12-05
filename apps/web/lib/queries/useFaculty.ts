@@ -15,6 +15,8 @@ export interface UseFacultyParams {
   limit?: number;
   /** Fetch EVERY page (follows `next_cursor`) instead of one page — for pick-lists that must show all rows. */
   all?: boolean;
+  /** `false` defers the fetch (e.g. until the picker that needs it is opened). */
+  enabled?: boolean;
 }
 
 /** GET /faculty — ADMIN or FACULTY (used by InvigilatorPanel's "Assign Invigilator" picker). Supports search (faculty.controller.ts). */
@@ -31,7 +33,7 @@ export function useFaculty(params: UseFacultyParams = {}) {
   return useQuery({
     queryKey: queryKeys.faculty(query),
     queryFn: () => fetchList<Faculty>('/faculty', query),
-    enabled: hasStoredSession(),
+    enabled: hasStoredSession() && params.enabled !== false,
     staleTime: 30_000,
   });
 }

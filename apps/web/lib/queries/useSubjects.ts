@@ -16,6 +16,8 @@ export interface UseSubjectsParams {
   limit?: number;
   /** Fetch EVERY page (follows `next_cursor`) instead of one page — for pick-lists that must show all rows. */
   all?: boolean;
+  /** `false` defers the fetch (e.g. until the picker that needs it is opened). */
+  enabled?: boolean;
 }
 
 /** GET /subjects — confirmed query params: cursor, limit, search, isActive, department_id, program_id. */
@@ -33,7 +35,7 @@ export function useSubjects(params: UseSubjectsParams = {}) {
   return useQuery({
     queryKey: queryKeys.subjects(query),
     queryFn: () => fetchList<Subject>('/subjects', query),
-    enabled: hasStoredSession(),
+    enabled: hasStoredSession() && params.enabled !== false,
     staleTime: 30_000,
   });
 }

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { forgetAuthUser } from '../../common/auth/user-auth-cache';
 
 export interface PublicUser {
   id: string;
@@ -72,6 +73,7 @@ export class UsersService {
       create: { userId, roleId: role.id },
       update: {},
     });
+    forgetAuthUser(userId);
 
     return this.findMe(userId);
   }

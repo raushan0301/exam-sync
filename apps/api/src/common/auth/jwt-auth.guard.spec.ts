@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { clearAuthUserCache } from './user-auth-cache';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import { ALLOW_PASSWORD_CHANGE_REQUIRED_KEY } from './allow-password-change-required.decorator';
 
@@ -44,6 +45,7 @@ describe('JwtAuthGuard', () => {
   }
 
   beforeEach(() => {
+    clearAuthUserCache(); // each test sets up its own user row
     jwtService = { verifyAsync: jest.fn().mockResolvedValue({ sub: 'user-1' }) };
     prisma = { user: { findUnique: jest.fn().mockResolvedValue(activeUser) } };
   });
@@ -114,5 +116,17 @@ describe('JwtAuthGuard', () => {
 
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
     expect(request.user.mustChangePassword).toBe(true);
+  });
+
+  it('remembers the user for a few seconds so a burst of requests needs one lookup, and forgets on demand', async () => {
+    const { forgetAuthUser } = await import('./user-auth-cache');
+    const guard = buildGuard();
+    const ctx = () => buildContext({ authorization: 'Bearer good-token' }).ctx;
+    await guard.canActivate(ctx());
+    await guard.canActivate(ctx());
+    expect(prisma.user.findUnique).toHaveBeenCalledTimes(1);
+    forgetAuthUser('user-1');
+    await guard.canActivate(ctx());
+    expect(prisma.user.findUnique).toHaveBeenCalledTimes(2);
   });
 });

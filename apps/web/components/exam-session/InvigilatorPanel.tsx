@@ -45,7 +45,8 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
   const [bulkPending, setBulkPending] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
 
-  const facultyQuery = useFaculty({ all: true, status: 'ACTIVE' });
+  // Every active faculty member is only needed to pick one; names of those already assigned come with the duty rows.
+  const facultyQuery = useFaculty({ all: true, status: 'ACTIVE', enabled: open || bulkOpen });
   const invigilatorsQuery = useSessionInvigilators(session.id, { all: true });
   const assignMutation = useAssignInvigilator(session.id);
   const removeMutation = useRemoveInvigilator(session.id);
@@ -204,7 +205,7 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
                     {inRoom.map((inv) => (
                       <li key={inv.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
                         <div className="flex flex-col">
-                          <span className="text-text">{facultyById.get(inv.facultyId)?.name ?? inv.facultyId}</span>
+                          <span className="text-text">{inv.facultyName ?? facultyById.get(inv.facultyId)?.name ?? inv.facultyId}</span>
                           {(inv.sharedWith?.length ?? 0) > 0 && (
                             <span className="text-xs text-text-muted">Also covers {inv.sharedWith!.join(', ')}</span>
                           )}
@@ -354,7 +355,7 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
                     </span>
                     {existingInRoom.length > 0 && (
                       <span className="text-xs text-text-muted">
-                        Current: {existingInRoom.map((inv) => facultyById.get(inv.facultyId)?.name ?? inv.facultyId).join(', ')}
+                        Current: {existingInRoom.map((inv) => inv.facultyName ?? facultyById.get(inv.facultyId)?.name ?? inv.facultyId).join(', ')}
                       </span>
                     )}
                   </div>
@@ -403,7 +404,7 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
         title="Remove invigilator?"
         description={
           removing
-            ? `"${facultyById.get(removing.facultyId)?.name ?? removing.facultyId}" will no longer be assigned to invigilate ${roomById.get(removing.roomId)?.roomNumber ?? 'this room'}.${(removing.sharedWith?.length ?? 0) > 0 ? ` The room is shared, so they are also removed from ${removing.sharedWith!.join(', ')}.` : ''} You can assign a different faculty member afterward.`
+            ? `"${removing.facultyName ?? facultyById.get(removing.facultyId)?.name ?? removing.facultyId}" will no longer be assigned to invigilate ${roomById.get(removing.roomId)?.roomNumber ?? 'this room'}.${(removing.sharedWith?.length ?? 0) > 0 ? ` The room is shared, so they are also removed from ${removing.sharedWith!.join(', ')}.` : ''} You can assign a different faculty member afterward.`
             : ''
         }
         confirmLabel="Remove"

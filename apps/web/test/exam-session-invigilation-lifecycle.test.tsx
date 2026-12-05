@@ -217,6 +217,7 @@ describe('Invigilator assignment', () => {
               examSessionId: 'session-1',
               roomId: 'room-1',
               facultyId: 'fac-1',
+              facultyName: 'Dr. Smith', // the API sends the name with each duty row
               role: 'LEAD_INVIGILATOR',
               assignedAt: '2026-01-01T00:00:00.000Z',
               createdAt: '2026-01-01T00:00:00.000Z',
@@ -281,7 +282,7 @@ describe('Invigilator assignment', () => {
   it('shows why a removal was refused, outside the closed dialog, and keeps the invigilator listed', async () => {
     setUpBaseFixtures({ status: 'IN_PROGRESS' });
     setMockInvigilators([
-      { id: 'inv-1', examSessionId: 'session-1', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
+      { id: 'inv-1', examSessionId: 'session-1', roomId: 'room-1', facultyId: 'fac-1', facultyName: 'Dr. Smith', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
     ]);
     server.use(
       http.delete(`${API_BASE_URL}/exam-sessions/:id/invigilators/:invigilatorId`, () =>
@@ -306,7 +307,7 @@ describe('Invigilator assignment', () => {
   it('has no Remove button once the session is completed', async () => {
     setUpBaseFixtures({ status: 'COMPLETED' });
     setMockInvigilators([
-      { id: 'inv-1', examSessionId: 'session-1', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
+      { id: 'inv-1', examSessionId: 'session-1', roomId: 'room-1', facultyId: 'fac-1', facultyName: 'Dr. Smith', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
     ]);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 

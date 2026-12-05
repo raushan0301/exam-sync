@@ -20,6 +20,7 @@ import { FacultyAccessRepository } from './faculty-access.repository';
 import { CreateFacultyDto } from './dto/create-faculty.dto';
 import { UpdateFacultyDto } from './dto/update-faculty.dto';
 import { assertValidImportRow } from '../../common/bulk-import/validate-row';
+import { forgetAuthUser } from '../../common/auth/user-auth-cache';
 
 export interface ListFacultyParams {
   cursor?: string;
@@ -196,6 +197,7 @@ export class FacultyService {
             where: { id: existing.userId },
             data: { isActive: dto.status === AcademicStatus.ACTIVE },
           });
+          forgetAuthUser(existing.userId); // the login block applies on their very next request
         }
 
         await this.auditHook.record(

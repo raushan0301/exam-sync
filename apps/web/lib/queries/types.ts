@@ -769,6 +769,8 @@ export interface Invigilator {
   createdAt: string;
   /** Other exams sharing this room at an overlapping time that this same duty covers (assigned from either exam). */
   sharedWith?: string[];
+  /** Only on `GET /exam-sessions/{id}/invigilators` (absent from older API builds). */
+  facultyName?: string;
 }
 
 /**

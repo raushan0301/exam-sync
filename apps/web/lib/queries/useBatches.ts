@@ -14,6 +14,8 @@ export interface UseBatchesParams {
   limit?: number;
   /** Fetch EVERY page (follows `next_cursor`) instead of one page — for pick-lists that must show all rows. */
   all?: boolean;
+  /** `false` defers the fetch (e.g. until the picker that needs it is opened). */
+  enabled?: boolean;
 }
 
 /**
@@ -35,7 +37,7 @@ export function useBatches(params: UseBatchesParams = {}) {
   return useQuery({
     queryKey: queryKeys.batches(query),
     queryFn: () => fetchList<Batch>('/batches', query),
-    enabled: hasStoredSession(),
+    enabled: hasStoredSession() && params.enabled !== false,
     staleTime: 30_000,
   });
 }

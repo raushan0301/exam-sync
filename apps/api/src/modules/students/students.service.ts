@@ -20,6 +20,7 @@ import { StudentsAccessRepository } from './students-access.repository';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { UpdateStudentDto } from './dto/update-student.dto';
 import { assertValidImportRow } from '../../common/bulk-import/validate-row';
+import { forgetAuthUser } from '../../common/auth/user-auth-cache';
 
 export interface ListStudentsParams {
   cursor?: string;
@@ -207,6 +208,7 @@ export class StudentsService {
             where: { id: existing.userId },
             data: { isActive: dto.status === AcademicStatus.ACTIVE },
           });
+          forgetAuthUser(existing.userId); // the login block applies on their very next request
         }
 
         await this.auditHook.record(

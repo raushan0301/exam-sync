@@ -366,8 +366,10 @@ function RoomSeatingCard({
   // has no DB access, so it can only ever know ids) into names a faculty
   // can actually recognize. Same "fetch up to 200, look up client-side"
   // pattern already used elsewhere in this codebase (e.g. RosterPanel).
-  const subjectsQuery = useSubjects({ all: true });
-  const batchesQuery = useBatches({ all: true });
+  // Only fetched when there is something to translate (violations to describe) — not on every seating card.
+  const needsIdLabels = (planQuery.data?.violationReport ?? []).length > 0 || finalizeMutation.isError;
+  const subjectsQuery = useSubjects({ all: true, enabled: needsIdLabels });
+  const batchesQuery = useBatches({ all: true, enabled: needsIdLabels });
 
   const canGenerate = session.status === 'SEATING_GENERATION' && !readOnly && !paused;
 

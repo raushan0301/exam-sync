@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import { ALLOW_PASSWORD_CHANGE_REQUIRED_KEY } from './allow-password-change-required.decorator';
 import { AuthenticatedUser, JwtAccessPayload } from './auth.types';
+import { rememberAuthUser, rememberedAuthUser } from './user-auth-cache';
 
 /**
  * Global authentication guard (registered as APP_GUARD in AuthModule).
@@ -60,10 +61,17 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid or expired token.');
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.sub },
-      include: { roles: { include: { role: true } } },
-    });
+    const loadUser = () =>
+      this.prisma.user.findUnique({
+        where: { id: payload.sub },
+        include: { roles: { include: { role: true } } },
+      });
+    type AuthUserRow = Awaited<ReturnType<typeof loadUser>>;
+    let user = rememberedAuthUser<NonNullable<AuthUserRow>>(payload.sub) ?? null;
+    if (!user) {
+      user = await loadUser();
+      if (user) rememberAuthUser(payload.sub, user);
+    }
 
     if (!user || !user.isActive) {
       // Covers both "user deleted since token was issued" and "user

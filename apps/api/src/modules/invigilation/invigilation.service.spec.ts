@@ -415,7 +415,7 @@ describe('InvigilationService', () => {
   describe('listForSession — recovers InvigilatorPanel\'s "current assignments" list across a page reload', () => {
     it('returns every invigilator assignment for the session, newest first', async () => {
       examSessionsService.findByIdScoped.mockResolvedValue(activeSession);
-      prisma.examInvigilator.findMany.mockResolvedValueOnce([{ id: 'inv-2' }, { id: 'inv-1' }]).mockResolvedValueOnce([]);
+      prisma.examInvigilator.findMany.mockResolvedValueOnce([{ id: 'inv-2', faculty: { name: 'B' } }, { id: 'inv-1', faculty: { name: 'A' } }]).mockResolvedValueOnce([]);
 
       const result = await service.listForSession('s1', admin, {});
 
@@ -424,12 +424,13 @@ describe('InvigilationService', () => {
         expect.objectContaining({ where: { examSessionId: 's1' }, orderBy: { assignedAt: 'desc' } }),
       );
       expect(result.items).toHaveLength(2);
+      expect(result.items.map((i) => i.facultyName)).toEqual(['B', 'A']); // names come with the rows
     });
 
     it('names the other exam a shared room\'s invigilator also covers', async () => {
       examSessionsService.findByIdScoped.mockResolvedValue(activeSession);
       prisma.examInvigilator.findMany
-        .mockResolvedValueOnce([{ id: 'inv-1', roomId: 'room-1', facultyId: 'fac-1' }, { id: 'inv-2', roomId: 'room-2', facultyId: 'fac-2' }])
+        .mockResolvedValueOnce([{ id: 'inv-1', roomId: 'room-1', facultyId: 'fac-1', faculty: { name: 'A' } }, { id: 'inv-2', roomId: 'room-2', facultyId: 'fac-2', faculty: { name: 'B' } }])
         .mockResolvedValueOnce([{ roomId: 'room-1', facultyId: 'fac-1', examSession: { name: 'ML Sessional 1' } }]);
 
       const result = await service.listForSession('s1', facultyActor, {});

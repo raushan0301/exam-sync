@@ -11,6 +11,7 @@ import { PasswordService } from './password.service';
 import { AuthAuditService } from './auth-audit.service';
 import { LoginAttemptTrackerService } from './login-attempt-tracker.service';
 import { JwtAccessPayload } from '../../common/auth/auth.types';
+import { forgetAuthUser } from '../../common/auth/user-auth-cache';
 
 export interface RequestContext {
   ipAddress?: string;
@@ -199,6 +200,7 @@ export class AuthService {
         data: { revokedAt: new Date() },
       }),
     ]);
+    forgetAuthUser(userId);
 
     await this.auditService.record('PASSWORD_CHANGE_SUCCESS', { userId, ...ctx });
   }

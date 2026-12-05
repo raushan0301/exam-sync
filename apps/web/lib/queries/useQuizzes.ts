@@ -15,6 +15,8 @@ export interface UseQuizzesParams {
   limit?: number;
   /** Fetch EVERY page (follows `next_cursor`) instead of one page — for views that must show/count all rows. */
   all?: boolean;
+  /** `false` defers the fetch (e.g. until the picker that needs it is opened). */
+  enabled?: boolean;
 }
 
 /**
@@ -35,7 +37,7 @@ export function useQuizzes(params: UseQuizzesParams = {}) {
   return useQuery({
     queryKey: queryKeys.quizzes(query),
     queryFn: () => fetchList<Quiz>('/quizzes', query),
-    enabled: hasStoredSession(),
+    enabled: hasStoredSession() && params.enabled !== false,
     staleTime: 30_000,
   });
 }

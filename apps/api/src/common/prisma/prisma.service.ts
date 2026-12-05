@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@exam-sync/db';
+import { countQuery, countSql, queryCountEnabled } from '../diagnostics/query-count';
 
 /**
  * Shared Prisma connection, wired into Nest's lifecycle (Phase 0's "DB
@@ -13,7 +14,17 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   constructor() {
     // Prisma's 5 s default for interactive transactions is too short for the deployed API, which is far from the
     // database (every query is a slow round trip). Calls that pass their own options still override this.
-    super({ transactionOptions: { maxWait: 10_000, timeout: 30_000 } });
+    super({
+      transactionOptions: { maxWait: 10_000, timeout: 30_000 },
+      ...(queryCountEnabled ? { log: [{ emit: 'event' as const, level: 'query' as const }] } : {}),
+    });
+    if (queryCountEnabled) {
+      (this as unknown as { $on(e: 'query', cb: () => void): void }).$on('query', countSql);
+      this.$use(async (params, next) => {
+        countQuery();
+        return next(params);
+      });
+    }
   }
 
   async onModuleInit(): Promise<void> {

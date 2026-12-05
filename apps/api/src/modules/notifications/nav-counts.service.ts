@@ -35,9 +35,17 @@ export class NavCountsService {
 
   async countsFor(actor: AuthenticatedUser): Promise<NavCounts> {
     const counts: NavCounts = {};
-    counts.notifications = await this.prisma.notification.count({
-      where: { recipientId: actor.id, channel: NotificationChannel.IN_APP, readAt: null },
-    });
+    const isFaculty = actor.roles.includes(ROLE.FACULTY) || actor.roles.includes(ROLE.INVIGILATOR);
+    const needsFaculty = isFaculty && !actor.roles.includes(ROLE.ADMIN);
+    // This runs on every page; the reads that don't depend on each other go together (each awaited one is a round trip).
+    const [unread, faculty, seen] = await Promise.all([
+      this.prisma.notification.count({
+        where: { recipientId: actor.id, channel: NotificationChannel.IN_APP, readAt: null },
+      }),
+      needsFaculty ? this.prisma.faculty.findUnique({ where: { userId: actor.id }, select: { id: true } }) : Promise.resolve(null),
+      needsFaculty ? this.seenAt(actor.id) : Promise.resolve(null),
+    ]);
+    counts.notifications = unread;
 
     if (actor.roles.includes(ROLE.ADMIN)) {
       const [approvals, suspensions, roomRequests, incidents] = await Promise.all([
@@ -52,11 +60,8 @@ export class NavCountsService {
       counts.incidents = incidents;
     }
 
-    const isFaculty = actor.roles.includes(ROLE.FACULTY) || actor.roles.includes(ROLE.INVIGILATOR);
-    if (isFaculty && !actor.roles.includes(ROLE.ADMIN)) {
-      const faculty = await this.prisma.faculty.findUnique({ where: { userId: actor.id }, select: { id: true } });
-      if (faculty) {
-        const seen = await this.seenAt(actor.id);
+    if (needsFaculty) {
+      if (faculty && seen) {
         const [rejected, assignments, duties, incidents, roomShares] = await Promise.all([
           this.prisma.quiz.count({ where: { createdByFacultyId: faculty.id, status: { in: [QuizStatus.REJECTED, QuizStatus.SUSPENDED] } } }),
           this.prisma.facultySubjectBatchAssignment.count({

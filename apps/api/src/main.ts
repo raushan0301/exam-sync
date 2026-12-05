@@ -1,3 +1,4 @@
+import { queryCountEnabled, queryCountMiddleware } from './common/diagnostics/query-count';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger, ValidationPipe } from '@nestjs/common';
@@ -25,6 +26,7 @@ async function bootstrap() {
   // Everything else (X-Content-Type-Options: nosniff, X-Frame-Options,
   // Strict-Transport-Security, X-DNS-Prefetch-Control, etc.) stays at
   // helmet's sensible defaults.
+  if (queryCountEnabled) app.use(queryCountMiddleware);
   app.use(
     helmet({
       contentSecurityPolicy: false,
@@ -52,6 +54,9 @@ async function bootstrap() {
     // fine, and apps/web's `downloadReportJob` silently falls back to a
     // meaningless `report-${jobId}` filename.
     exposedHeaders: ['Content-Disposition'],
+    // Every call carries an Authorization header, so browsers send an OPTIONS "preflight" before it — a full extra
+    // round trip to the API. Letting them remember the answer (browsers cap this at 2 h) removes it from almost every click.
+    maxAge: 7200,
   });
 
   // Input validation at the API boundary (ARCHITECTURE.md §AG) — every DTO

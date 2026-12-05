@@ -53,6 +53,8 @@ export interface InvigilatorDuty extends ExamInvigilator {
 /** A session's invigilator row, plus the other exams (sharing the room at an overlapping time) this same duty covers. */
 export interface SessionInvigilator extends ExamInvigilator {
   sharedWith: string[];
+  /** The invigilator's name, so the session page needn't load every faculty member to label them. */
+  facultyName: string;
 }
 
 /**
@@ -485,6 +487,7 @@ export class InvigilationService {
     const rows = await this.prisma.examInvigilator.findMany({
       where: { examSessionId },
       orderBy: { assignedAt: 'desc' },
+      include: { faculty: { select: { name: true } } },
       ...cursorFindManyArgs(params.cursor, limit),
     });
 
@@ -505,8 +508,9 @@ export class InvigilationService {
             },
             select: { roomId: true, facultyId: true, examSession: { select: { name: true } } },
           });
-    const withShared: SessionInvigilator[] = rows.map((r) => ({
+    const withShared: SessionInvigilator[] = rows.map(({ faculty, ...r }) => ({
       ...r,
+      facultyName: faculty.name,
       sharedWith: shared.filter((x) => x.roomId === r.roomId && x.facultyId === r.facultyId).map((x) => x.examSession.name),
     }));
     return toPaginatedResult(withShared, limit);

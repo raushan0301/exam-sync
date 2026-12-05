@@ -24,7 +24,7 @@ export interface QuizAttachPanelProps {
  */
 export function QuizAttachPanel({ session, readOnly = false }: QuizAttachPanelProps) {
   const editable = session.status === 'DRAFT' && !readOnly;
-  const approvedQuizzesQuery = useQuizzes({ status: 'APPROVED', all: true });
+  const approvedQuizzesQuery = useQuizzes({ status: 'APPROVED', all: true, enabled: editable }); // only to attach, i.e. in DRAFT
   const updateQuizzesMutation = useUpdateSessionQuizzes(session.id);
   const [selectedQuizId, setSelectedQuizId] = useState('');
 

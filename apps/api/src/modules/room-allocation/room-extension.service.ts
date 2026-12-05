@@ -121,24 +121,36 @@ export class RoomExtensionService {
 
   /** `GET /exam-sessions/{id}/rooms/extra` — everything the "Request more rooms" dialog needs. */
   async state(examSessionId: string, actor: AuthenticatedUser, emptyColumnsParam?: boolean): Promise<ExtraRoomsState> {
-    const session = await this.examSessionsService.findById(examSessionId);
-    if (!(await this.ownershipService.isOwnerOrCoInstructor(examSessionId, actor))) {
+    // Independent reads run together: with the database far from the API, each one waited on is a network round trip.
+    const [session, isOwner] = await Promise.all([
+      this.examSessionsService.findById(examSessionId),
+      this.ownershipService.isOwnerOrCoInstructor(examSessionId, actor),
+    ]);
+    if (!isOwner) {
       throw new NotFoundException();
     }
 
-    const analysis = await this.analyze(this.prisma, examSessionId);
+    const [analysis, pendingRow, rejectedRow] = await Promise.all([
+      this.analyze(this.prisma, examSessionId),
+      this.prisma.examSessionRoomRequest.findFirst({ where: { examSessionId, status: RoomRequestStatus.PENDING } }),
+      this.prisma.examSessionRoomRequest.findFirst({
+        where: { examSessionId, status: RoomRequestStatus.REJECTED },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
     const nonFinal = analysis.sessionRooms.filter((r) => !analysis.finalizedRoomIds.has(r.roomId));
     const emptyColumns = emptyColumnsParam ?? session.emptyColumnsPlanned ?? false;
 
-    const pendingRow = await this.prisma.examSessionRoomRequest.findFirst({ where: { examSessionId, status: RoomRequestStatus.PENDING } });
-    const rejectedRow = await this.prisma.examSessionRoomRequest.findFirst({
-      where: { examSessionId, status: RoomRequestStatus.REJECTED },
-      orderBy: { createdAt: 'desc' },
-    });
-
     const studentsToPlace = analysis.totalAssigned - analysis.finalizedStudents.length;
-    const fullSeats = sumValues(await this.roomHolds.usableSeatCounts(this.prisma, nonFinal.map((r) => r.roomId), false));
-    const usableSeats = sumValues(await this.roomHolds.usableSeatCounts(this.prisma, nonFinal.map((r) => r.roomId), emptyColumns));
+    const nonFinalRoomIds = nonFinal.map((r) => r.roomId);
+    const [fullCounts, usableCounts, pendingView, rejectedView] = await Promise.all([
+      this.roomHolds.usableSeatCounts(this.prisma, nonFinalRoomIds, false),
+      this.roomHolds.usableSeatCounts(this.prisma, nonFinalRoomIds, emptyColumns),
+      pendingRow ? this.toView(pendingRow, analysis) : Promise.resolve(null),
+      rejectedRow ? this.toView(rejectedRow, analysis) : Promise.resolve(null),
+    ]);
+    const fullSeats = sumValues(fullCounts);
+    const usableSeats = sumValues(usableCounts);
     const seatsNeeded = Math.max(0, studentsToPlace - (emptyColumns ? usableSeats : fullSeats));
 
     let blockedReason: string | null = null;
@@ -164,8 +176,8 @@ export class RoomExtensionService {
     return {
       canRequest: blockedReason === null && !pendingRow,
       blockedReason,
-      pending: pendingRow ? await this.toView(pendingRow, analysis) : null,
-      latestRejected: rejectedRow ? await this.toView(rejectedRow, analysis) : null,
+      pending: pendingView,
+      latestRejected: rejectedView,
       studentsToPlace,
       fullSeats,
       usableSeats,
@@ -550,24 +562,26 @@ export class RoomExtensionService {
 
   /** The session's rooms with who is finalized, and the finalized students (from their persisted seating). */
   private async analyze(client: PrismaService | Prisma.TransactionClient, examSessionId: string): Promise<Analysis> {
-    const rooms = await client.examSessionRoom.findMany({
-      where: { examSessionId },
-      include: { room: { select: { building: true, floor: true, roomNumber: true } } },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
-    const plans = await client.seatingPlan.findMany({
-      where: { examSessionId, status: SeatingPlanStatus.FINALIZED },
-      select: { id: true, roomId: true },
-    });
+    // Independent reads together (inside a transaction Prisma still runs them one by one on its connection).
+    const [rooms, plans, attached, totalAssigned] = await Promise.all([
+      client.examSessionRoom.findMany({
+        where: { examSessionId },
+        include: { room: { select: { building: true, floor: true, roomNumber: true } } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }),
+      client.seatingPlan.findMany({
+        where: { examSessionId, status: SeatingPlanStatus.FINALIZED },
+        select: { id: true, roomId: true },
+      }),
+      client.examSessionQuiz.findMany({ where: { examSessionId, isActiveAttachment: true }, select: { quizId: true } }),
+      client.quizStudentAssignment.count({ where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null } }),
+    ]);
     const finalizedRoomIds = new Set(plans.map((p) => p.roomId));
     const assignments = plans.length
       ? await client.seatingAssignment.findMany({ where: { seatingPlanId: { in: plans.map((p) => p.id) } }, select: { studentId: true, quizId: true, seatingPlanId: true } })
       : [];
     const roomByPlan = new Map(plans.map((p) => [p.id, p.roomId]));
-    const quizIds = (
-      await client.examSessionQuiz.findMany({ where: { examSessionId, isActiveAttachment: true }, select: { quizId: true } })
-    ).map((a) => a.quizId);
-    const totalAssigned = await client.quizStudentAssignment.count({ where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null } });
+    const quizIds = attached.map((a) => a.quizId);
 
     return {
       sessionRooms: rooms.map((r) => ({
