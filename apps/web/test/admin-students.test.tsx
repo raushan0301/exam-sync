@@ -46,16 +46,16 @@ describe('Admin > People > Students', () => {
     const user = userEvent.setup();
 
     renderWithProviders(<StudentsPage />);
-    await screen.findByText('No students found');
+    await screen.findByText('No students yet');
 
-    await user.click(screen.getAllByRole('button', { name: 'New Student' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Add student' })[0]);
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText(/Name/i), 'Vikram Singh');
     await user.type(within(dialog).getByLabelText(/Email/i), 'vikram@example.com');
     await user.selectOptions(within(dialog).getByLabelText(/Program/i), '11111111-1111-4111-8111-111111111111');
     await user.selectOptions(within(dialog).getByLabelText(/Batch/i), '22222222-2222-4222-8222-222222222222');
     await user.type(within(dialog).getByLabelText(/Roll Number/i), 'CS26A02');
-    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add student' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText('Vikram Singh')).toBeInTheDocument();
@@ -72,14 +72,14 @@ describe('Admin > People > Students', () => {
     renderWithProviders(<StudentsPage />);
     await screen.findByText('Asha Rao');
 
-    await user.click(screen.getAllByRole('button', { name: 'New Student' })[0]);
+    await user.click(screen.getAllByRole('button', { name: 'Add student' })[0]);
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByLabelText(/Name/i), 'Duplicate Student');
     await user.type(within(dialog).getByLabelText(/Email/i), 'dup@example.com');
     await user.selectOptions(within(dialog).getByLabelText(/Program/i), '11111111-1111-4111-8111-111111111111');
     await user.selectOptions(within(dialog).getByLabelText(/Batch/i), '22222222-2222-4222-8222-222222222222');
     await user.type(within(dialog).getByLabelText(/Roll Number/i), 'CS26A01');
-    await user.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add student' }));
 
     expect(await within(dialog).findByText(/already exists/i)).toBeInTheDocument();
   });
@@ -91,9 +91,9 @@ describe('Admin > People > Students', () => {
     const user = userEvent.setup();
 
     renderWithProviders(<StudentsPage />);
-    await screen.findByText('No students found');
+    await screen.findByText('No students yet');
 
-    await user.click(screen.getByRole('button', { name: 'Bulk Import' }));
+    await user.click(screen.getByRole('button', { name: /Import CSV/ }));
     const dialog = await screen.findByRole('dialog');
 
     const file = new File(['dummy xlsx content'], 'students.xlsx', {
@@ -108,5 +108,26 @@ describe('Admin > People > Students', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Upload' }));
 
     expect(await within(dialog).findByText(/1 of 1 row\(s\) imported successfully/i)).toBeInTheDocument();
+  });
+});
+
+describe('Admin > People > Students — side panel', () => {
+  it("opens a student's record with their status, subjects, exams and attendance sections", async () => {
+    signInAsAdmin();
+    seedProgramAndBatch();
+    setMockStudents([
+      { id: '33333333-3333-4333-8333-333333333333', userId: 'u1', name: 'Asha Rao', programId: '11111111-1111-4111-8111-111111111111', batchId: '22222222-2222-4222-8222-222222222222', rollNumber: 'CS26A01', status: 'ACTIVE', invited: true, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' } as never,
+    ]);
+    const user = userEvent.setup();
+
+    renderWithProviders(<StudentsPage />);
+    await user.click(await screen.findByTestId('student-row'));
+
+    const panel = await screen.findByRole('region', { name: 'Student Asha Rao' });
+    expect(within(panel).getByTestId('student-invited')).toHaveTextContent(/hasn.t signed in yet/i);
+    expect(await within(panel).findByText('Not enrolled in any subject this term.')).toBeInTheDocument();
+    expect(await within(panel).findByText('No upcoming exams.')).toBeInTheDocument();
+    expect(within(panel).getByText('No attendance recorded yet.')).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Deactivate' })).toBeInTheDocument();
   });
 });

@@ -39,6 +39,8 @@ export function useUpdateStudent(id: string) {
       apiFetch<Student>(`/students/${id}`, { method: 'PATCH', body: input }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['students', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['students', 'detail', id] });
+      queryClient.invalidateQueries({ queryKey: ['students', 'record', id] });
     },
   });
 }

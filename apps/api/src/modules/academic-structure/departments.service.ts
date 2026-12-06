@@ -101,9 +101,28 @@ export class DepartmentsService {
           : {}),
       },
       orderBy: { createdAt: 'asc' },
+      include: { _count: { select: { programs: true, subjects: true } } },
     });
 
-    return toPaginatedResult(rows, limit);
+    // Students belong to a program, so count them per program once and add up per department.
+    const ids = rows.map((r) => r.id);
+    const programs = ids.length ? await this.prisma.program.findMany({ where: { departmentId: { in: ids } }, select: { id: true, departmentId: true } }) : [];
+    const perProgram = programs.length
+      ? await this.prisma.student.groupBy({ by: ['programId'], where: { programId: { in: programs.map((p) => p.id) } }, _count: { _all: true } })
+      : [];
+    const deptOf = new Map(programs.map((p) => [p.id, p.departmentId]));
+    const students = new Map<string, number>();
+    for (const g of perProgram) {
+      const d = deptOf.get(g.programId);
+      if (d) students.set(d, (students.get(d) ?? 0) + g._count._all);
+    }
+    const withCounts = rows.map(({ _count, ...d }) => ({
+      ...d,
+      programCount: _count?.programs ?? 0,
+      subjectCount: _count?.subjects ?? 0,
+      studentCount: students.get(d.id) ?? 0,
+    }));
+    return toPaginatedResult(withCounts as unknown as Department[], limit);
   }
 
   async update(

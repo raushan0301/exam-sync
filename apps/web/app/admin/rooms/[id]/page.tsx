@@ -1,261 +1,408 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useForm, FormProvider } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import {
-  Card,
-  StatusBadge,
-  Button,
-  Alert,
-  SkeletonText,
-  ErrorState,
-  Modal,
-  FormField,
-  Input,
-  TimeInput,
-  EmptyState,
-} from '@/components/ui';
-import { useRoom } from '@/lib/queries/useRooms';
+import { Accessibility, ArrowLeft, Ban, CalendarDays, DoorOpen, Pencil, Plus, Wrench } from 'lucide-react';
+import { Alert, Button, ConfirmationDialog, ErrorState, Skeleton, SkeletonText } from '@/components/ui';
+import { cn } from '@/components/ui/utils';
+import { RoomFormModal } from '@/components/admin/RoomFormModal';
+import { Box, Chip, Label, StatusChip, hhmm, longDate, outlineBtn, solidBtn } from '@/components/admin/AdminBits';
+import { useRoom, useRoomExams } from '@/lib/queries/useRooms';
 import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { useRoomAvailabilityBlocks } from '@/lib/queries/useRoomAvailabilityBlocks';
-import { useUpdateRoomSeat, useCreateAvailabilityBlock } from '@/lib/mutations/useRoomMutations';
+import { useCreateAvailabilityBlock, useUpdateRoom, useUpdateRoomSeat } from '@/lib/mutations/useRoomMutations';
 import { mapError } from '@/lib/error-mapping';
-import { formatTimeRange } from '@/lib/format-time';
-import type { RoomSeat } from '@/lib/queries/types';
-import { SeatGrid, seatBoxClass } from '@/components/seating/SeatGrid';
+import { floorLabel } from '@/lib/room-labels';
+import { examToday, rowLetter } from '@/lib/student-exams';
+import { useNow } from '@/lib/useNow';
+import type { AvailabilityBlock, RoomSeat } from '@/lib/queries/types';
 
-const blockSchema = z.object({
-  date: z.string().min(1, 'Date is required.'),
-  start_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Use HH:MM.'),
-  end_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Use HH:MM.'),
-  reason: z.string().min(1, 'Reason is required.'),
-});
-type BlockFormValues = z.infer<typeof blockSchema>;
+const REASONS = ['Maintenance', 'Reserved by another department', 'Event', 'Cleaning', 'Other'];
 
-/**
- * Room detail: a SIMPLE rows×columns seat grid (basic layout confirmation
- * only — no anti-cheating visualization, no subject coloring; a full
- * physical seat-map renderer is out of scope for M7) with a per-seat
- * inline active/accessible toggle, plus an availability-blocks list +
- * create form. Follows the same "detail sub-page" pattern M6 used for
- * `/admin/exam-sessions/[id]`.
- */
-export default function RoomDetailPage() {
-  const params = useParams<{ id: string }>();
-  // Next.js can reuse this same component instance across navigations
-  // between two different room ids (client-side route change, no full
-  // remount) — without a key tied to the id, `selectedSeat`/
-  // `blockModalOpen`/the availability-block form's local state would
-  // leak from the previous room into the next one. Same fix already
-  // applied to ExamSessionDetailView/QuizDetailView's own page.tsx
-  // wrappers; this page has no existing wrapper to key, so one is added
-  // here just for that purpose.
-  return <RoomDetailInner key={params.id} roomId={params.id} />;
+function Stat({ label, value, sub }: { label: string; value: number | string; sub: string }) {
+  return (
+    <Box className="p-4 md:p-5">
+      <Label>{label}</Label>
+      <p className="mt-2 font-mono text-[28px] font-semibold leading-none text-text">{value}</p>
+      <p className="mt-2 text-xs text-text-muted">{sub}</p>
+    </Box>
+  );
 }
 
-function RoomDetailInner({ roomId }: { roomId: string }) {
-  const roomQuery = useRoom(roomId);
+function SeatTile({ seat, selected, onClick }: { seat: RoomSeat; selected: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={selected}
+      aria-label={`Seat ${seat.seatLabel}${seat.isActive ? '' : ', inactive'}${seat.isAccessible ? ', accessible' : ''}`}
+      className={cn(
+        'flex h-11 min-w-0 flex-col items-center justify-center rounded-md border text-[11px] font-medium transition-colors sm:h-12',
+        !seat.isActive
+          ? 'border-border bg-neutral-100 text-text-subtle line-through'
+          : seat.isAccessible
+            ? 'border-primary-800 bg-primary-50 text-primary-900'
+            : 'border-border bg-surface text-text hover:border-primary-500',
+        selected && 'ring-2 ring-primary-500 ring-offset-1',
+      )}
+    >
+      {!seat.isActive ? <Ban size={12} aria-hidden="true" /> : seat.isAccessible ? <Accessibility size={12} aria-hidden="true" /> : null}
+      <span className="font-mono">{seat.seatLabel}</span>
+    </button>
+  );
+}
+
+function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; columns: number }) {
   const seatsQuery = useRoomSeats(roomId);
-  const blocksQuery = useRoomAvailabilityBlocks(roomId, { all: true });
-  const updateSeatMutation = useUpdateRoomSeat(roomId);
-  const createBlockMutation = useCreateAvailabilityBlock(roomId);
+  const update = useUpdateRoomSeat(roomId);
+  const [selected, setSelected] = useState<string | null>(null);
+  const seats = seatsQuery.data ?? [];
+  const byPos = new Map(seats.map((s) => [`${s.rowIndex}:${s.colIndex}`, s]));
+  const seat = seats.find((s) => s.id === selected) ?? null;
 
-  const [selectedSeat, setSelectedSeat] = useState<RoomSeat | null>(null);
-  const [blockModalOpen, setBlockModalOpen] = useState(false);
-
-  const blockForm = useForm<BlockFormValues>({
-    resolver: zodResolver(blockSchema),
-    defaultValues: { date: '', start_time: '', end_time: '', reason: '' },
-  });
-
-  async function onCreateBlock(values: BlockFormValues) {
+  async function toggle(field: 'is_active' | 'is_accessible') {
+    if (!seat) return;
     try {
-      await createBlockMutation.mutateAsync(values);
-      setBlockModalOpen(false);
-      blockForm.reset({ date: '', start_time: '', end_time: '', reason: '' });
-    } catch (err) {
-      const mapped = mapError(err);
-      blockForm.setError('root', { message: mapped.description });
-    }
-  }
-
-  async function toggleSeatField(seat: RoomSeat, field: 'is_active' | 'is_accessible') {
-    try {
-      await updateSeatMutation.mutateAsync({
-        seatId: seat.id,
-        [field]: field === 'is_active' ? !seat.isActive : !seat.isAccessible,
-      } as never);
+      await update.mutateAsync({ seatId: seat.id, [field]: field === 'is_active' ? !seat.isActive : !seat.isAccessible });
     } catch {
-      // surfaced below via updateSeatMutation.isError/.error, modal stays open
-      return;
+      // shown below
     }
-    setSelectedSeat(null);
   }
-
-  if (roomQuery.isLoading) {
-    return (
-      <Card>
-        <SkeletonText lines={6} />
-      </Card>
-    );
-  }
-
-  if (roomQuery.isError) {
-    const mapped = mapError(roomQuery.error);
-    return <ErrorState title={mapped.title} description={mapped.description} onRetry={() => roomQuery.refetch()} />;
-  }
-
-  const room = roomQuery.data;
-  if (!room) return null;
-
 
   return (
-    <div className="flex flex-col gap-4">
-      <Card
-        header={
-          <div className="flex items-center justify-between">
-            <h1 className="text-lg font-semibold text-text">
-              {room.building} · Floor {room.floor} · Room {room.roomNumber}
-            </h1>
-            <StatusBadge status={room.status} />
-          </div>
-        }
-      >
-        <dl className="grid grid-cols-3 gap-x-6 gap-y-3 text-sm">
-          <div>
-            <dt className="text-text-muted">Capacity</dt>
-            <dd className="text-text">{room.capacity}</dd>
-          </div>
-          <div>
-            <dt className="text-text-muted">Layout</dt>
-            <dd className="text-text">{room.rows} rows × {room.columns} columns</dd>
-          </div>
-          <div>
-            <dt className="text-text-muted">Accessibility Info</dt>
-            <dd className="text-text">{room.accessibilityInfo ? JSON.stringify(room.accessibilityInfo) : '—'}</dd>
-          </div>
-        </dl>
-      </Card>
+    <Box className="min-w-0 p-4 md:p-5" testId="room-seat-map">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-text">Seat map</h2>
+          <p className="text-sm text-text-muted">Click a seat to make it inactive or mark it accessible</p>
+        </div>
+        <span className="rounded bg-neutral-100 px-2 py-1 font-mono text-xs text-text">
+          {rows} × {columns} grid
+        </span>
+      </div>
 
-      <Card header={<h2 className="text-sm font-semibold text-text">Seat Layout</h2>} padding="dense">
+      <div className="mt-4 rounded-lg border border-border bg-neutral-50 p-4">
+        <div className="mb-4 flex items-center gap-2">
+          <span className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-xs font-medium text-text">
+            <DoorOpen size={13} aria-hidden="true" /> Door
+          </span>
+          <span className="flex-1 rounded bg-neutral-200/70 py-1.5 text-center text-[11px] font-semibold uppercase tracking-[0.2em] text-text-muted">
+            Front / Board
+          </span>
+        </div>
         {seatsQuery.isLoading ? (
-          <SkeletonText lines={4} />
-        ) : (seatsQuery.data?.length ?? 0) === 0 ? (
+          <SkeletonText lines={5} />
+        ) : seats.length === 0 ? (
           <p className="text-sm text-text-muted">No seats found for this room.</p>
         ) : (
-          <SeatGrid
-            seats={seatsQuery.data ?? []}
-            renderSeat={(seat) => (
-              <button
-                type="button"
-                onClick={() => setSelectedSeat(seat)}
-                title={seat.seatLabel}
-                className={[
-                  seatBoxClass('sm'),
-                  seat.isActive
-                    ? 'border-border-strong bg-surface text-text hover:border-primary-500 hover:bg-primary-50'
-                    : 'border-dashed border-border bg-neutral-100 text-text-subtle line-through',
-                  seat.isAccessible ? 'ring-2 ring-info-text ring-offset-1' : '',
-                ].join(' ')}
-              >
-                {seat.seatLabel}
-              </button>
-            )}
-          />
-        )}
-        <p className="mt-2 text-xs text-text-muted">Click a seat to toggle active / accessible. Ringed seats are marked accessible.</p>
-      </Card>
-
-      <Card
-        header={
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-text">Availability Blocks</h2>
-            <Button size="sm" onClick={() => setBlockModalOpen(true)}>Add Block</Button>
+          <div className="overflow-x-auto">
+            <div className="grid min-w-[480px] gap-2" style={{ gridTemplateColumns: `1.25rem repeat(${columns}, minmax(0, 1fr))` }}>
+              {Array.from({ length: rows }).flatMap((_, r) => [
+                <span key={`l${r}`} className="flex items-center justify-center font-mono text-xs text-text-muted">
+                  {rowLetter(r)}
+                </span>,
+                ...Array.from({ length: columns }).map((__, c) => {
+                  const s = byPos.get(`${r}:${c}`);
+                  return s ? (
+                    <SeatTile key={s.id} seat={s} selected={s.id === selected} onClick={() => setSelected(s.id === selected ? null : s.id)} />
+                  ) : (
+                    <span key={`${r}-${c}`} aria-hidden="true" />
+                  );
+                }),
+              ])}
+            </div>
           </div>
-        }
-        padding="dense"
-      >
-        {blocksQuery.isLoading ? (
-          <SkeletonText lines={3} />
-        ) : blocksQuery.isError ? (
-          <ErrorState title="Couldn't load availability blocks" onRetry={() => blocksQuery.refetch()} />
-        ) : (blocksQuery.data?.items.length ?? 0) === 0 ? (
-          <EmptyState title="No availability blocks" description="This room has no scheduled blackout windows." />
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {blocksQuery.data!.items.map((block) => (
-              <li key={block.id} className="flex items-center justify-between rounded border border-border px-3 py-2 text-sm">
-                <span className="text-text">
-                  {block.date.slice(0, 10)} · {formatTimeRange(block.startTime, block.endTime)}
+        )}
+      </div>
+
+      {seat && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-3 py-2" data-testid="seat-actions">
+          <span className="text-sm font-semibold text-text">Seat {seat.seatLabel}</span>
+          <Button size="sm" variant="secondary" loading={update.isPending} onClick={() => toggle('is_active')}>
+            {seat.isActive ? 'Make inactive' : 'Make active'}
+          </Button>
+          <Button size="sm" variant="secondary" loading={update.isPending} onClick={() => toggle('is_accessible')} disabled={!seat.isActive}>
+            {seat.isAccessible ? 'Unmark accessible' : 'Mark accessible'}
+          </Button>
+        </div>
+      )}
+      {update.isError && (
+        <div className="mt-3">
+          <Alert color="danger" title="Couldn't update the seat">
+            {mapError(update.error).description}
+          </Alert>
+        </div>
+      )}
+
+      <div className="mt-4 flex flex-wrap gap-5 text-sm text-text-muted">
+        <span className="flex items-center gap-2">
+          <span className="h-5 w-5 rounded border border-border bg-surface" /> Active seat
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="flex h-5 w-5 items-center justify-center rounded border border-primary-800 bg-primary-50 text-primary-900">
+            <Accessibility size={11} aria-hidden="true" />
+          </span>
+          Accessible seat
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="flex h-5 w-5 items-center justify-center rounded border border-border bg-neutral-100 text-text-subtle">
+            <Ban size={11} aria-hidden="true" />
+          </span>
+          Inactive seat
+        </span>
+      </div>
+    </Box>
+  );
+}
+
+function BlackoutCard({ roomId, today }: { roomId: string; today: string }) {
+  const blocks = useRoomAvailabilityBlocks(roomId, { all: true });
+  const create = useCreateAvailabilityBlock(roomId);
+  const [date, setDate] = useState('');
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [reason, setReason] = useState(REASONS[0]);
+  const [other, setOther] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const upcoming = (blocks.data?.items ?? [])
+    .filter((b: AvailabilityBlock) => b.date.slice(0, 10) >= today)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
+
+  async function add() {
+    setError(null);
+    if (!date || !start || !end) return setError('Pick a date and a start and end time.');
+    if (end <= start) return setError('The end time must be after the start time.');
+    const text = reason === 'Other' ? other.trim() : reason;
+    if (!text) return setError('Say why the room is blocked.');
+    try {
+      await create.mutateAsync({ date, start_time: start, end_time: end, reason: text });
+      setDate('');
+      setStart('');
+      setEnd('');
+      setOther('');
+    } catch (err) {
+      setError(mapError(err).description);
+    }
+  }
+
+  const input =
+    'h-10 w-full rounded-md border border-border bg-surface px-3 font-mono text-sm text-text focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
+  return (
+    <Box className="p-5" testId="blackouts">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-text">Blackout times</h2>
+        <span className="text-xs text-text-muted">{upcoming.length} scheduled</span>
+      </div>
+      {blocks.isLoading ? (
+        <Skeleton className="mt-3 h-16 w-full" />
+      ) : blocks.isError ? (
+        <ErrorState title="Couldn't load blackout times" onRetry={() => blocks.refetch()} />
+      ) : upcoming.length === 0 ? (
+        <p className="mt-3 text-sm text-text-muted">No blackout times coming up.</p>
+      ) : (
+        <ul className="mt-3 flex flex-col gap-2">
+          {upcoming.map((b) => (
+            <li key={b.id} className="rounded-md border border-border bg-neutral-50 px-3 py-2.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-sm text-text">
+                <span>{longDate(b.date)}</span>
+                <span>
+                  {hhmm(b.startTime)} – {hhmm(b.endTime)}
                 </span>
-                <span className="text-text-muted">{block.reason}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+              </div>
+              <div className="mt-1.5">
+                <Chip
+                  tone={/maint|repair|clean/i.test(b.reason) ? 'warning' : 'neutral'}
+                  icon={/maint|repair/i.test(b.reason) ? <Wrench size={11} aria-hidden="true" /> : <CalendarDays size={11} aria-hidden="true" />}
+                >
+                  {b.reason}
+                </Chip>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
-      <Modal
-        open={!!selectedSeat}
-        onOpenChange={(open) => !open && setSelectedSeat(null)}
-        title={selectedSeat ? `Seat ${selectedSeat.seatLabel}` : 'Seat'}
-        footer={<Button variant="secondary" onClick={() => setSelectedSeat(null)}>Close</Button>}
-      >
-        {selectedSeat && (
-          <div className="flex flex-col gap-3">
-            {updateSeatMutation.isError && (
-              <Alert color="danger" title="Couldn't update seat">{mapError(updateSeatMutation.error).description}</Alert>
-            )}
-            <Button
-              variant="secondary"
-              loading={updateSeatMutation.isPending}
-              onClick={() => toggleSeatField(selectedSeat, 'is_active')}
-            >
-              {selectedSeat.isActive ? 'Disable seat' : 'Enable seat'}
-            </Button>
-            <Button
-              variant="secondary"
-              loading={updateSeatMutation.isPending}
-              onClick={() => toggleSeatField(selectedSeat, 'is_accessible')}
-            >
-              {selectedSeat.isAccessible ? 'Unmark accessible' : 'Mark accessible'}
-            </Button>
+      <div className="mt-4 border-t border-border pt-4">
+        <Label>Add blackout</Label>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="text-sm text-text sm:col-span-2">
+            Date
+            <input type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} className={cn(input, 'mt-1')} />
+          </label>
+          <div className="text-sm text-text sm:col-span-2">
+            Time range
+            <div className="mt-1 flex items-center gap-1">
+              <input type="time" aria-label="Start time" value={start} onChange={(e) => setStart(e.target.value)} className={input} />
+              <span aria-hidden="true">–</span>
+              <input type="time" aria-label="End time" value={end} onChange={(e) => setEnd(e.target.value)} className={input} />
+            </div>
           </div>
+          <label className="text-sm text-text sm:col-span-2">
+            Reason
+            <select value={reason} onChange={(e) => setReason(e.target.value)} className={cn(input, 'mt-1 font-sans')}>
+              {REASONS.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>
+          </label>
+          {reason === 'Other' && (
+            <input
+              aria-label="Other reason"
+              placeholder="What is it for?"
+              value={other}
+              onChange={(e) => setOther(e.target.value)}
+              className={cn(input, 'font-sans sm:col-span-2')}
+            />
+          )}
+        </div>
+        {error && (
+          <p className="mt-2 text-sm text-danger-text" role="alert">
+            {error}
+          </p>
         )}
-      </Modal>
+        <button type="button" onClick={add} disabled={create.isPending} className={cn(outlineBtn, 'mt-3 w-full justify-center')}>
+          <Plus size={15} aria-hidden="true" /> {create.isPending ? 'Adding…' : 'Add blackout'}
+        </button>
+      </div>
+    </Box>
+  );
+}
 
-      <Modal
-        open={blockModalOpen}
-        onOpenChange={setBlockModalOpen}
-        title="Add Availability Block"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setBlockModalOpen(false)}>Cancel</Button>
-            <Button onClick={blockForm.handleSubmit(onCreateBlock)} loading={createBlockMutation.isPending}>Add Block</Button>
-          </>
+function UpcomingExams({ roomId }: { roomId: string }) {
+  const exams = useRoomExams(roomId);
+  const list = exams.data?.upcoming ?? [];
+  return (
+    <Box className="p-5" testId="room-upcoming-exams">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold text-text">Upcoming exams in this room</h2>
+        <span className="text-xs text-text-muted">{list.length} upcoming</span>
+      </div>
+      {exams.isLoading ? (
+        <Skeleton className="mt-3 h-16 w-full" />
+      ) : list.length === 0 ? (
+        <p className="mt-3 text-sm text-text-muted">No exams booked here yet.</p>
+      ) : (
+        <ul className="mt-2 divide-y divide-border">
+          {list.map((e) => (
+            <li key={e.id} className="flex items-start justify-between gap-3 py-3">
+              <span className="min-w-0">
+                <Link href={`/admin/exam-sessions/${e.id}`} className="block truncate text-sm font-semibold text-text hover:underline">
+                  {e.name}
+                </Link>
+                <span className="font-mono text-xs text-text-muted">
+                  {longDate(e.sessionDate)} · {hhmm(e.startTime)} – {hhmm(e.endTime)}
+                </span>
+              </span>
+              <span className="shrink-0 rounded bg-info-bg px-2 py-0.5 font-mono text-xs font-semibold text-info-text">
+                {e.seated} / {e.allocatedCapacity} seats
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Box>
+  );
+}
+
+function RoomDetail({ roomId }: { roomId: string }) {
+  const now = useNow(5 * 60_000);
+  const roomQuery = useRoom(roomId);
+  const seatsQuery = useRoomSeats(roomId);
+  const exams = useRoomExams(roomId);
+  const updateRoom = useUpdateRoom(roomId);
+  const [editOpen, setEditOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+
+  if (roomQuery.isLoading)
+    return (
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-12 w-64" />
+        <Skeleton className="h-28 w-full" />
+      </div>
+    );
+  if (roomQuery.isError || !roomQuery.data) {
+    const m = mapError(roomQuery.error);
+    return <ErrorState title={m.title} description={m.description} onRetry={() => roomQuery.refetch()} />;
+  }
+  const room = roomQuery.data;
+  const seats = seatsQuery.data ?? [];
+  const active = seats.filter((s) => s.isActive).length;
+  const accessible = seats.filter((s) => s.isActive && s.isAccessible).length;
+  const toMaintenance = room.status === 'ACTIVE';
+
+  return (
+    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5">
+      <Link href="/admin/rooms" className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-text-muted hover:text-text">
+        <ArrowLeft size={15} aria-hidden="true" /> Rooms
+      </Link>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 className="font-mono text-[34px] font-semibold leading-none text-text md:text-[40px]">{room.roomNumber}</h1>
+          <span className="text-base text-text-muted">
+            {room.building} · {floorLabel(room.floor)}
+          </span>
+          <StatusChip status={room.status} />
+        </div>
+        <div className="flex gap-2">
+          {room.status !== 'INACTIVE' && (
+            <button type="button" className={outlineBtn} onClick={() => setStatusOpen(true)}>
+              <Wrench size={15} aria-hidden="true" /> {toMaintenance ? 'Set maintenance' : 'Make active'}
+            </button>
+          )}
+          <button type="button" className={solidBtn} onClick={() => setEditOpen(true)}>
+            <Pencil size={14} aria-hidden="true" /> Edit
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 md:gap-4 xl:grid-cols-4">
+        <Stat label="Capacity" value={room.capacity} sub={`${room.rows} rows × ${room.columns} columns`} />
+        <Stat label="Active seats" value={seatsQuery.isLoading ? '—' : active} sub={`${seats.length - active} inactive`} />
+        <Stat label="Accessible" value={seatsQuery.isLoading ? '—' : accessible} sub="Wheelchair accessible" />
+        <Stat label="Exams this month" value={exams.data?.thisMonth ?? '—'} sub={`${exams.data?.upcoming.length ?? 0} upcoming scheduled`} />
+      </div>
+
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_440px]">
+        <SeatMapCard roomId={room.id} rows={room.rows} columns={room.columns} />
+        <div className="flex flex-col gap-5">
+          <BlackoutCard roomId={room.id} today={examToday(now)} />
+          <UpcomingExams roomId={room.id} />
+        </div>
+      </div>
+
+      <RoomFormModal open={editOpen} editing={room} onClose={() => setEditOpen(false)} />
+      <ConfirmationDialog
+        open={statusOpen}
+        onOpenChange={(o) => {
+          setStatusOpen(o);
+          if (!o) updateRoom.reset();
+        }}
+        title={toMaintenance ? `Set ${room.roomNumber} to maintenance?` : `Make ${room.roomNumber} active?`}
+        description={
+          toMaintenance
+            ? 'It is taken out of room allocation until you make it active again. Rooms booked for upcoming exams cannot be taken out until those exams move.'
+            : 'It becomes available for room allocation again.'
         }
-      >
-        <FormProvider {...blockForm}>
-          <form className="flex flex-col gap-4" onSubmit={blockForm.handleSubmit(onCreateBlock)}>
-            {blockForm.formState.errors.root?.message && <Alert color="danger">{blockForm.formState.errors.root.message}</Alert>}
-            <FormField<BlockFormValues> name="date" label="Date" required>
-              {(field) => <Input type="date" {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} />}
-            </FormField>
-            <FormField<BlockFormValues> name="start_time" label="Start Time" required>
-              {(field) => <TimeInput id={field.id} ariaLabel="Start Time" value={(field.value as string) ?? ''} onChange={(v) => field.onChange(v)} />}
-            </FormField>
-            <FormField<BlockFormValues> name="end_time" label="End Time" required>
-              {(field) => <TimeInput id={field.id} ariaLabel="End Time" value={(field.value as string) ?? ''} onChange={(v) => field.onChange(v)} />}
-            </FormField>
-            <FormField<BlockFormValues> name="reason" label="Reason" required>
-              {(field) => <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} />}
-            </FormField>
-          </form>
-        </FormProvider>
-      </Modal>
+        confirmLabel={toMaintenance ? 'Set maintenance' : 'Make active'}
+        loading={updateRoom.isPending}
+        onConfirm={async () => {
+          try {
+            await updateRoom.mutateAsync({ status: toMaintenance ? 'MAINTENANCE' : 'ACTIVE' });
+            setStatusOpen(false);
+          } catch {
+            // shown in the dialog
+          }
+        }}
+        error={updateRoom.isError ? mapError(updateRoom.error).description : null}
+      />
     </div>
   );
+}
+
+/** Screen 37 — one room: its numbers, the clickable seat map, blackout times (with an add form) and upcoming exams. */
+export default function RoomDetailPage() {
+  const params = useParams<{ id: string }>();
+  // Keyed by id so a client-side move between two rooms never carries one room's selection or form into the other.
+  return <RoomDetail key={params.id} roomId={params.id} />;
 }

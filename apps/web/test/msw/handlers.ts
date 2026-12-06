@@ -234,6 +234,12 @@ export interface MockReportJob {
   errorMessage: string | null;
   /** Mock-only: how many times this job's status has been polled — drives the PENDING -> RUNNING -> COMPLETED/FAILED sequence. */
   pollCount: number;
+  /** List-only fields (GET /report-jobs); filled in when absent. */
+  examSessionName?: string;
+  requestedByAdminId?: string;
+  requestedByEmail?: string;
+  createdAt?: string;
+  completedAt?: string | null;
 }
 
 export interface MockAuditLogEntry {
@@ -249,6 +255,8 @@ export interface MockAuditLogEntry {
   requestId: string | null;
   academicYear: number | null;
   createdAt: string;
+  actorRoles?: string[];
+  entityLabel?: string | null;
 }
 
 export let REPORT_JOBS: Record<string, MockReportJob> = {};
@@ -267,6 +275,41 @@ export function setMockAuditLogs(items: MockAuditLogEntry[]) {
 }
 export function setReportJobShouldFail(value: boolean) {
   REPORT_JOB_SHOULD_FAIL = value;
+}
+
+/** Moves a report job one step along PENDING -> RUNNING -> COMPLETED|FAILED (each read of the job is one poll). */
+function advanceReportJob(job: MockReportJob) {
+  if (job.status === 'PENDING') {
+    job.status = job.pollCount >= 1 ? 'RUNNING' : 'PENDING';
+    job.pollCount += 1;
+  } else if (job.status === 'RUNNING') {
+    if (job.pollCount >= 2) {
+      if (REPORT_JOB_SHOULD_FAIL) {
+        job.status = 'FAILED';
+        job.errorMessage = 'The exam session has no attendance records to export.';
+      } else {
+        job.status = 'COMPLETED';
+        job.resultUrl = `/report-jobs/${job.id}/download`;
+        job.completedAt = new Date().toISOString();
+      }
+    }
+    job.pollCount += 1;
+  }
+}
+
+/** `GET /health/details` payload; tests override parts of it. */
+export const DEFAULT_HEALTH_DETAILS = {
+  checkedAt: '2026-12-06T10:00:00.000Z',
+  api: { status: 'ok', uptimeSeconds: 7200, node: 'v22.11.0' },
+  database: { status: 'ok', latencyMs: 12 },
+  redis: { status: 'ok', latencyMs: 3, usedMemory: '2.1M' },
+  notifications: { pending: 0, retrying: 0, deadLetter: 0, oldestPendingAt: null as string | null, lastSentAt: null as string | null },
+  reports24h: { completed: 4, failed: 0, pending: 0, running: 0, avgDurationMs: 1800 },
+  recentErrors: [] as { source: string; message: string; lastAt: string; count: number; critical: boolean }[],
+};
+export let HEALTH_DETAILS: typeof DEFAULT_HEALTH_DETAILS | null = DEFAULT_HEALTH_DETAILS;
+export function setMockHealthDetails(value: typeof DEFAULT_HEALTH_DETAILS | null) {
+  HEALTH_DETAILS = value;
 }
 
 // -- Milestone 4 fixtures: Academic Structure + People -----------------
@@ -631,6 +674,9 @@ export interface MockEnrollment {
   batchId: string;
   academicYear: string;
   semester: number;
+  /** Defaults to ENROLLED when absent. */
+  status?: 'ENROLLED' | 'DROPPED' | 'COMPLETED' | 'INACTIVE' | 'WITHDRAWN';
+  enrolledAt?: string;
 }
 export let ENROLLMENTS: MockEnrollment[] = [];
 /** Every enrollment write request, in order — lets tests assert ONE bulk call instead of one call per row. */
@@ -997,6 +1043,48 @@ export const handlers = [
     }
     return HttpResponse.json(user);
   }),
+
+  // ---- Admin redesign (screens 31–40): counts and single-record reads. Registered before the `:id` routes so
+  // "status-counts" / "counts" are never read as ids. A handler that returns nothing falls through to the next one.
+  http.get(`${API_BASE_URL}/quizzes/status-counts`, () => {
+    const counts: Record<string, number> = { DRAFT: 0, SUBMITTED: 0, APPROVED: 0, REJECTED: 0, SUSPENDED: 0 };
+    for (const q of QUIZZES) counts[q.status] = (counts[q.status] ?? 0) + 1;
+    return HttpResponse.json({ ...counts, ALL: QUIZZES.length });
+  }),
+  http.get(`${API_BASE_URL}/incidents/counts`, () => {
+    const byStatus: Record<string, number> = { OPEN: 0, UNDER_REVIEW: 0, ESCALATED: 0, RESOLVED: 0, DISMISSED: 0 };
+    for (const i of INCIDENTS) byStatus[i.status] = (byStatus[i.status] ?? 0) + 1;
+    const openCritical = INCIDENTS.filter((i) => i.severity === 'CRITICAL' && ['OPEN', 'UNDER_REVIEW', 'ESCALATED'].includes(i.status)).length;
+    return HttpResponse.json({ byStatus, openCritical, resolvedThisWeek: byStatus.RESOLVED });
+  }),
+  http.get(`${API_BASE_URL}/incidents/:id`, ({ params }) => {
+    const found = INCIDENTS.find((i) => i.id === params.id);
+    return found ? HttpResponse.json(found) : HttpResponse.json({ message: 'Not found' }, { status: 404 });
+  }),
+  http.get(`${API_BASE_URL}/students/:id/profile`, ({ params }) => {
+    const s = STUDENTS.find((x) => x.id === params.id);
+    if (!s) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
+    return HttpResponse.json({
+      name: s.name,
+      rollNumber: s.rollNumber,
+      email: (s as { email?: string | null }).email ?? '',
+      program: { code: 'P', name: 'Program' },
+      batch: { year: '2026', section: 'A', subsection: '1' },
+      term: null,
+      subjects: [],
+    });
+  }),
+  http.get(`${API_BASE_URL}/students/:id/exam-schedule`, () => HttpResponse.json([])),
+  http.get(`${API_BASE_URL}/students/:id`, ({ params }) => {
+    const s = STUDENTS.find((x) => x.id === params.id);
+    return s ? HttpResponse.json(s) : HttpResponse.json({ message: 'Not found' }, { status: 404 });
+  }),
+  http.get(`${API_BASE_URL}/faculty/:id`, ({ params }) => {
+    if (params.id === 'me') return;
+    const f = FACULTY.find((x) => x.id === params.id);
+    return f ? HttpResponse.json(f) : HttpResponse.json({ message: 'Not found' }, { status: 404 });
+  }),
+  http.get(`${API_BASE_URL}/rooms/:id/exams`, () => HttpResponse.json({ thisMonth: 0, upcoming: [] })),
 
   http.get(`${API_BASE_URL}/quizzes/eligible-student-count`, () => {
     return HttpResponse.json({ count: ELIGIBLE_STUDENT_COUNT });
@@ -3246,29 +3334,40 @@ export const handlers = [
         resultUrl: null,
         errorMessage: null,
         pollCount: 0,
+        createdAt: new Date().toISOString(),
       };
       return HttpResponse.json({ job_id: id }, { status: 202 });
     });
   }),
 
+  // GET /report-jobs — newest first; each list read is also a poll of the unfinished jobs.
+  http.get(`${API_BASE_URL}/report-jobs`, () => {
+    const jobs = Object.values(REPORT_JOBS);
+    jobs.forEach(advanceReportJob);
+    const sessionName = (id: string) => EXAM_SESSIONS.find((x) => x.id === id)?.name ?? 'Exam session';
+    return HttpResponse.json(
+      jobs
+        .map((j) => ({
+          id: j.id,
+          reportType: j.reportType,
+          format: j.format,
+          examSessionId: j.examSessionId,
+          examSessionName: j.examSessionName ?? sessionName(j.examSessionId),
+          status: j.status,
+          errorMessage: j.errorMessage,
+          requestedByAdminId: j.requestedByAdminId ?? 'user-admin-1',
+          requestedByEmail: j.requestedByEmail ?? 'admin@dev.local',
+          createdAt: j.createdAt ?? '2026-12-06T09:00:00.000Z',
+          completedAt: j.completedAt ?? null,
+        }))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    );
+  }),
+
   http.get(`${API_BASE_URL}/report-jobs/:id`, ({ params }) => {
     const job = REPORT_JOBS[params.id as string];
     if (!job) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
-    if (job.status === 'PENDING') {
-      job.status = job.pollCount >= 1 ? 'RUNNING' : 'PENDING';
-      job.pollCount += 1;
-    } else if (job.status === 'RUNNING') {
-      if (job.pollCount >= 2) {
-        if (REPORT_JOB_SHOULD_FAIL) {
-          job.status = 'FAILED';
-          job.errorMessage = 'The exam session has no attendance records to export.';
-        } else {
-          job.status = 'COMPLETED';
-          job.resultUrl = `/report-jobs/${job.id}/download`;
-        }
-      }
-      job.pollCount += 1;
-    }
+    advanceReportJob(job);
     return HttpResponse.json({
       job_id: job.id,
       status: job.status,
@@ -3302,12 +3401,69 @@ export const handlers = [
     const dateFrom = url.searchParams.get('date_from');
     const dateTo = url.searchParams.get('date_to');
 
+    const action = url.searchParams.get('action');
+    const actorEmail = url.searchParams.get('actor_email');
+    const requestId = url.searchParams.get('request_id');
+    const limit = Number(url.searchParams.get('limit') ?? 20);
+    const cursor = url.searchParams.get('cursor');
+
     let items = AUDIT_LOGS;
     if (entityType) items = items.filter((a) => a.entityType === entityType);
     if (entityId) items = items.filter((a) => a.entityId === entityId);
     if (actorId) items = items.filter((a) => a.actorId === actorId);
     if (dateFrom) items = items.filter((a) => a.createdAt >= dateFrom);
     if (dateTo) items = items.filter((a) => a.createdAt <= dateTo);
-    return HttpResponse.json({ items, next_cursor: null });
+    if (action) items = items.filter((a) => a.action === action);
+    if (actorEmail) items = items.filter((a) => a.actorEmail.toLowerCase().includes(actorEmail.toLowerCase()));
+    if (requestId) items = items.filter((a) => a.requestId === requestId);
+    const start = cursor ? items.findIndex((a) => a.id === cursor) + 1 : 0;
+    const page = items.slice(start, start + limit);
+    const more = start + limit < items.length;
+    return HttpResponse.json({ items: page, next_cursor: more ? page[page.length - 1].id : null });
+  }),
+
+  // -- Admin redesign 45: System health -------------------------------------
+  http.get(`${API_BASE_URL}/health/details`, () =>
+    HEALTH_DETAILS ? HttpResponse.json(HEALTH_DETAILS) : HttpResponse.json({ message: 'Service unavailable' }, { status: 503 }),
+  ),
+
+  // -- Admin redesign 41: Enrollments list + status change -------------------
+  http.get(`${API_BASE_URL}/enrollments`, ({ request }) => {
+    const url = new URL(request.url);
+    const q = (k: string) => url.searchParams.get(k);
+    let items = ENROLLMENTS.map((e) => ({ ...e, status: e.status ?? 'ENROLLED' }));
+    if (q('subject_id')) items = items.filter((e) => e.subjectId === q('subject_id'));
+    if (q('academic_year')) items = items.filter((e) => e.academicYear === q('academic_year'));
+    if (q('semester')) items = items.filter((e) => e.semester === Number(q('semester')));
+    if (q('status')) items = items.filter((e) => e.status === q('status'));
+    if (q('batch_id')) {
+      const ids = q('batch_id')!.split(',');
+      items = items.filter((e) => ids.includes(e.batchId));
+    }
+    const rows = items.map((e) => {
+      const st = STUDENTS.find((x) => x.id === e.studentId);
+      const sub = SUBJECTS.find((x) => x.id === e.subjectId);
+      const b = BATCHES.find((x) => x.id === e.batchId);
+      return {
+        ...e,
+        enrolledAt: e.enrolledAt ?? '2026-12-01T09:00:00.000Z',
+        droppedAt: null,
+        studentName: st?.name ?? '',
+        rollNumber: st?.rollNumber ?? '',
+        batchLabel: b ? `${b.year} · ${b.subsection}` : '',
+        subjectCode: sub?.code ?? '',
+        subjectName: sub?.name ?? '',
+      };
+    });
+    const search = q('search')?.toLowerCase();
+    const filtered = search ? rows.filter((r) => `${r.rollNumber} ${r.studentName}`.toLowerCase().includes(search)) : rows;
+    return HttpResponse.json({ items: filtered, next_cursor: null });
+  }),
+  http.patch(`${API_BASE_URL}/enrollments/:id`, async ({ request, params }) => {
+    const body = (await request.json()) as { status: MockEnrollment['status'] };
+    const idx = ENROLLMENTS.findIndex((e) => e.id === params.id);
+    if (idx === -1) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
+    ENROLLMENTS[idx] = { ...ENROLLMENTS[idx], status: body.status };
+    return HttpResponse.json(ENROLLMENTS[idx]);
   }),
 ];

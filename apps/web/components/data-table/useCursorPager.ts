@@ -35,5 +35,5 @@ export function useCursorPager() {
     setHistory([]);
   }
 
-  return { cursor, hasPrev: history.length > 0, goNext, goPrev, reset };
+  return { cursor, page: history.length + 1, hasPrev: history.length > 0, goNext, goPrev, reset };
 }

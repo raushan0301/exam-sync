@@ -49,42 +49,38 @@ export function isNavGroup(entry: NavEntry): entry is NavGroup {
 
 export const ADMIN_NAV: NavEntry[] = [
   { label: 'Dashboard', href: '/admin/dashboard' },
-  {
-    label: 'Academic Structure',
-    items: [
-      { label: 'Departments', href: '/admin/academic-structure/departments' },
-      { label: 'Programs', href: '/admin/academic-structure/programs' },
-      { label: 'Batches', href: '/admin/academic-structure/batches' },
-      { label: 'Subjects', href: '/admin/academic-structure/subjects' },
-    ],
-  },
+  // One page with Departments / Programs / Batches / Subjects tabs (the old per-entity URLs redirect to its tabs).
+  { label: 'Academic structure', href: '/admin/academic-structure' },
   {
     label: 'People',
     items: [
       { label: 'Students', href: '/admin/people/students' },
       { label: 'Faculty', href: '/admin/people/faculty' },
       { label: 'Enrollments', href: '/admin/people/enrollments' },
-      { label: 'Faculty Assignments', href: '/admin/people/faculty-assignments' },
+      { label: 'Teaching assignments', href: '/admin/people/faculty-assignments' },
     ],
   },
   {
     label: 'Quizzes',
     items: [
-      { label: 'All Quizzes', href: '/admin/quizzes' },
-      { label: 'Approval Queue', href: '/admin/quizzes/approval-queue', badgeKey: 'quizzes.approval' },
+      { label: 'All quizzes', href: '/admin/quizzes' },
+      { label: 'Approval queue', href: '/admin/quizzes/approval-queue', badgeKey: 'quizzes.approval' },
     ],
   },
-  // Faculty-lifecycle-ownership change: admin no longer creates sessions
-  // (that page is gone) — this now points at the read-only "all scheduled
-  // sessions" list instead of the old create form.
-  { label: 'Exam Sessions', href: '/admin/exam-sessions' },
-  { label: 'Suspension Requests', href: '/admin/suspension-requests', badgeKey: 'suspension-requests' },
-  { label: 'Room Requests', href: '/admin/room-requests', badgeKey: 'room-requests' },
+  // Admin no longer creates sessions — this is the read-only list of every scheduled session.
+  { label: 'Exam sessions', href: '/admin/exam-sessions' },
+  {
+    label: 'Requests',
+    items: [
+      { label: 'Room requests', href: '/admin/room-requests', badgeKey: 'room-requests' },
+      { label: 'Suspension requests', href: '/admin/suspension-requests', badgeKey: 'suspension-requests' },
+    ],
+  },
   { label: 'Rooms', href: '/admin/rooms' },
   { label: 'Incidents', href: '/admin/incidents', badgeKey: 'incidents' },
   { label: 'Reports', href: '/admin/reports' },
-  { label: 'Audit Log', href: '/admin/audit-log' },
-  { label: 'System Health', href: '/admin/system-health' },
+  { label: 'Audit log', href: '/admin/audit-log' },
+  { label: 'System health', href: '/admin/system-health' },
 ];
 
 export const FACULTY_NAV: NavEntry[] = [

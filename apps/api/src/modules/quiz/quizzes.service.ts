@@ -44,6 +44,10 @@ export interface ListQuizzesParams {
   status?: QuizStatus;
   subjectId?: string;
   facultyId?: string;
+  /** ADMIN lists: only quizzes whose subject belongs to this department. */
+  departmentId?: string;
+  /** Title, subject code/name or faculty name. */
+  search?: string;
 }
 
 /**
@@ -61,8 +65,10 @@ export interface QuizWithSchedule extends Quiz {
   /** REJECTED rows only: the admin's reason from the latest rejection. */
   rejectionReason: string | null;
   /** For list cards: the quiz's subject and its batches as "year section/subsection" labels. */
-  subject: { code: string; name: string };
+  subject: { code: string; name: string; departmentId: string; departmentCode: string };
   batchLabels: string[];
+  /** The faculty who created the quiz. */
+  facultyName: string;
   /** Rooms this quiz asked to share where the other faculty hasn't answered yet (admin can't approve until they do). */
   waitingForShare: { ownerName: string; room: string }[];
 }
@@ -322,7 +328,18 @@ export class QuizzesService {
           status: params.status,
           subjectId: params.subjectId,
           ...(isAdmin && params.facultyId ? { createdByFacultyId: params.facultyId } : {}),
+          ...(params.departmentId ? { subject: { departmentId: params.departmentId } } : {}),
         },
+        params.search
+          ? {
+            OR: [
+              { title: { contains: params.search, mode: 'insensitive' } },
+              { subject: { code: { contains: params.search, mode: 'insensitive' } } },
+              { subject: { name: { contains: params.search, mode: 'insensitive' } } },
+              { createdByFaculty: { name: { contains: params.search, mode: 'insensitive' } } },
+            ],
+          }
+          : {},
       ],
     };
 
@@ -331,8 +348,9 @@ export class QuizzesService {
       where,
       orderBy: { createdAt: 'asc' },
       include: {
-        subject: { select: { code: true, name: true } },
+        subject: { select: { code: true, name: true, departmentId: true, department: { select: { code: true } } } },
         batches: { select: { batch: { select: { year: true, section: true, subsection: true } } } },
+        createdByFaculty: { select: { name: true } },
       },
     });
 
@@ -373,8 +391,10 @@ export class QuizzesService {
     const rejectionByQuizId = new Map<string, string | null>();
     for (const r of rejections ?? []) if (!rejectionByQuizId.has(r.quizId)) rejectionByQuizId.set(r.quizId, r.reason);
 
-    const enriched: QuizWithSchedule[] = rows.map(({ batches, ...q }) => ({
+    const enriched: QuizWithSchedule[] = rows.map(({ batches, createdByFaculty, subject, ...q }) => ({
       ...q,
+      subject: { code: subject.code, name: subject.name, departmentId: subject.departmentId, departmentCode: subject.department.code },
+      facultyName: createdByFaculty.name,
       batchLabels: batches.map(({ batch }) => `${batch.year} ${batch.section}${batch.subsection && batch.subsection !== batch.section ? `/${batch.subsection}` : ''}`),
       examSession: examSessionByQuizId.get(q.id) ?? null,
       waitingForShare: waitingByQuizId.get(q.id) ?? [],
@@ -382,6 +402,17 @@ export class QuizzesService {
     }));
 
     return toPaginatedResult(enriched, limit);
+  }
+
+  /** `GET /quizzes/status-counts` (ADMIN) — how many quizzes are in each status, for the list tabs. */
+  async statusCounts(): Promise<Record<QuizStatus, number> & { ALL: number }> {
+    const groups = await this.prisma.quiz.groupBy({ by: ['status'], _count: { _all: true } });
+    const counts = { DRAFT: 0, SUBMITTED: 0, APPROVED: 0, REJECTED: 0, SUSPENDED: 0, ALL: 0 } as Record<QuizStatus, number> & { ALL: number };
+    for (const g of groups) {
+      counts[g.status] = g._count._all;
+      counts.ALL += g._count._all;
+    }
+    return counts;
   }
 
   /**

@@ -28,6 +28,7 @@ export function useCreateQuiz() {
     mutationFn: (input: CreateQuizInput) => apiFetch<Quiz>('/quizzes', { method: 'POST', body: input }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['quizzes', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['quizzes', 'status-counts'] });
     },
   });
 }
@@ -47,6 +48,7 @@ export function useUpdateQuiz(id: string) {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['quizzes', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['quizzes', 'status-counts'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.quiz(id) });
     },
   });
@@ -59,6 +61,7 @@ export function useSubmitQuiz(id: string) {
     mutationFn: () => apiFetch<Quiz>(`/quizzes/${id}/submit`, { method: 'POST' }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['quizzes', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['quizzes', 'status-counts'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.quiz(id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.quizApprovalHistory(id) });
     },
@@ -77,6 +80,7 @@ export function useApproveQuiz(id: string) {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['quizzes', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['quizzes', 'status-counts'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.quiz(id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.quizApprovalHistory(id) });
     },
@@ -94,6 +98,7 @@ export function useRejectQuiz(id: string) {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['quizzes', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['quizzes', 'status-counts'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.quiz(id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.quizApprovalHistory(id) });
     },

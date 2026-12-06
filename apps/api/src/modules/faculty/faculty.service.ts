@@ -28,6 +28,8 @@ export interface ListFacultyParams {
   search?: string;
   status?: AcademicStatus;
   departmentId?: string;
+  /** Only faculty with no current teaching assignment. */
+  unassigned?: boolean;
 }
 
 /**
@@ -137,7 +139,9 @@ export class FacultyService {
     return this.accessRepository.findScoped(id, actor);
   }
 
-  async list(params: ListFacultyParams): Promise<PaginatedResult<Faculty & { email: string | null }>> {
+  async list(
+    params: ListFacultyParams,
+  ): Promise<PaginatedResult<Faculty & { email: string | null; invited: boolean; departmentCode: string; subjectCodes: string[] }>> {
     const limit = resolveLimit(params.limit);
 
     const rows = await this.prisma.faculty.findMany({
@@ -150,18 +154,27 @@ export class FacultyService {
             OR: [
               { name: { contains: params.search, mode: 'insensitive' } },
               { employeeCode: { contains: params.search, mode: 'insensitive' } },
+              { user: { email: { contains: params.search, mode: 'insensitive' } } },
             ],
           }
           : {}),
+        ...(params.unassigned ? { assignments: { none: { endedAt: null } } } : {}),
       },
       orderBy: { createdAt: 'asc' },
-      include: { user: { select: { email: true } } },
+      include: {
+        user: { select: { email: true, mustChangePassword: true } },
+        department: { select: { code: true } },
+        assignments: { where: { endedAt: null }, select: { subject: { select: { code: true } } } },
+      },
     });
 
-    // Flatten the nested user.email into a top-level email field for the client
-    const items: (Faculty & { email: string | null })[] = rows.map(({ user, ...faculty }) => ({
+    // Flatten for the client: email, whether they still have the temporary password, and the subjects they teach now.
+    const items = rows.map(({ user, department, assignments, ...faculty }) => ({
       ...faculty,
       email: user?.email ?? null,
+      invited: user?.mustChangePassword ?? false,
+      departmentCode: department.code,
+      subjectCodes: [...new Set(assignments.map((a) => a.subject.code))].sort(),
     }));
 
     return toPaginatedResult(items, limit);

@@ -139,7 +139,7 @@ export class StudentsService {
     return this.accessRepository.findScoped(id, actor);
   }
 
-  async list(params: ListStudentsParams): Promise<PaginatedResult<Student & { email: string | null }>> {
+  async list(params: ListStudentsParams): Promise<PaginatedResult<Student & { email: string | null; invited: boolean; subjectCount: number }>> {
     const limit = resolveLimit(params.limit);
 
     const rows = await this.prisma.student.findMany({
@@ -153,18 +153,24 @@ export class StudentsService {
             OR: [
               { name: { contains: params.search, mode: 'insensitive' } },
               { rollNumber: { contains: params.search, mode: 'insensitive' } },
+              { user: { email: { contains: params.search, mode: 'insensitive' } } },
             ],
           }
           : {}),
       },
       orderBy: { createdAt: 'asc' },
-      include: { user: { select: { email: true } } },
+      include: {
+        user: { select: { email: true, mustChangePassword: true } },
+        _count: { select: { enrollments: { where: { status: 'ENROLLED' } } } },
+      },
     });
 
-    // Flatten the nested user.email into a top-level email field for the client
-    const items: (Student & { email: string | null })[] = rows.map(({ user, ...student }) => ({
+    // Flatten the nested user fields for the client: `invited` = has not set their own password yet.
+    const items = rows.map(({ user, _count, ...student }) => ({
       ...student,
       email: user?.email ?? null,
+      invited: user?.mustChangePassword ?? false,
+      subjectCount: _count.enrollments,
     }));
 
     return toPaginatedResult(items, limit);

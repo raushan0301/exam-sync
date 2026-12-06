@@ -11,6 +11,8 @@ export interface UseFacultyParams {
   status?: AcademicStatus;
   search?: string;
   departmentId?: string;
+  /** Only faculty with no current teaching assignment. */
+  unassigned?: boolean;
   cursor?: string;
   limit?: number;
   /** Fetch EVERY page (follows `next_cursor`) instead of one page — for pick-lists that must show all rows. */
@@ -25,6 +27,7 @@ export function useFaculty(params: UseFacultyParams = {}) {
     status: params.status,
     search: params.search || undefined,
     department_id: params.departmentId,
+    unassigned: params.unassigned ? 'true' : undefined,
     cursor: params.cursor,
     limit: params.limit ? String(params.limit) : undefined,
     all: params.all ? 'true' : undefined,
@@ -52,5 +55,15 @@ export function useMyFaculty() {
     enabled: hasStoredSession(),
     staleTime: 5 * 60_000,
     retry: false,
+  });
+}
+
+/** GET /faculty/{id} — one faculty member (ADMIN), so a `?open=` link works even when the row is not on the current page. */
+export function useFacultyMember(id: string | null | undefined) {
+  return useQuery({
+    queryKey: ['faculty', 'detail', id ?? ''] as const,
+    queryFn: () => apiFetch<Faculty>(`/faculty/${id}`),
+    enabled: hasStoredSession() && !!id,
+    staleTime: 30_000,
   });
 }

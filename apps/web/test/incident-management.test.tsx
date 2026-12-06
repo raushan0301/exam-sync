@@ -315,107 +315,110 @@ describe('Faculty: own incident list', () => {
 });
 
 /** Admin triage is a filtered table now: every row has a "Review" button that opens the detail drawer. */
-async function reviewRowWith(text: RegExp) {
-  const row = (await screen.findByText(text)).closest('tr') as HTMLElement;
-  await userEvent.click(within(row).getByRole('button', { name: /^review$/i }));
+/** A triage row, found by the student it concerns (the table shows the student, not the description). */
+const who = (name: string, roll: string) => ({ studentLabel: `${name} (${roll})` }) as Partial<MockIncident>;
+async function rowFor(name: string) {
+  const rows = await screen.findAllByTestId('incident-row');
+  const row = rows.find((r) => r.textContent?.includes(name));
+  if (!row) throw new Error(`No incident row for ${name}`);
+  return row;
+}
+async function openPanelFor(name: string) {
+  await userEvent.click(await rowFor(name));
+  return screen.findByRole('region', { name: /^Incident INC-/ });
 }
 
 describe('Admin: triage table', () => {
   it('loads incidents into a table with severity and status', async () => {
     signInAsAdmin();
     setMockIncidents([
-      makeIncident({ id: 'inc-open', status: 'OPEN', description: 'Open one.' }),
-      makeIncident({ id: 'inc-review', status: 'UNDER_REVIEW', description: 'Review one.' }),
+      makeIncident({ id: 'inc-open', status: 'OPEN', ...who('Asha Rao', 'R1') }),
+      makeIncident({ id: 'inc-review', status: 'UNDER_REVIEW', ...who('Vikram Sen', 'R2') }),
     ]);
     renderWithProviders(<AdminIncidentsPage />);
 
-    await screen.findByText(/incident triage/i);
-    expect(await screen.findByText('Open one.')).toBeInTheDocument();
-    expect(screen.getByText('Review one.')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Incidents' })).toBeInTheDocument();
+    expect(await rowFor('Asha Rao')).toHaveTextContent(/High.*Suspected Cheating.*R1.*Open/);
+    expect(await rowFor('Vikram Sen')).toHaveTextContent(/Under review/);
     expect(screen.queryByText(/disclose/i)).not.toBeInTheDocument();
+    // Live counts double as quick filters.
+    await waitFor(() => expect(within(screen.getByTestId('incident-counts')).getByRole('button', { name: /Open/ })).toHaveTextContent('1'));
   });
 
-  it('filters by status tab on the server, and by severity', async () => {
+  it('filters by status on the server (quick filter or select), and by severity', async () => {
     signInAsAdmin();
     setMockIncidents([
-      makeIncident({ id: 'inc-open', status: 'OPEN', severity: 'LOW', description: 'Open low one.' }),
-      makeIncident({ id: 'inc-review', status: 'UNDER_REVIEW', severity: 'HIGH', description: 'Review high one.' }),
+      makeIncident({ id: 'inc-open', status: 'OPEN', severity: 'LOW', ...who('Asha Rao', 'R1') }),
+      makeIncident({ id: 'inc-review', status: 'UNDER_REVIEW', severity: 'HIGH', ...who('Vikram Sen', 'R2') }),
     ]);
     renderWithProviders(<AdminIncidentsPage />);
 
-    await screen.findByText('Open low one.');
-    await userEvent.click(screen.getByRole('tab', { name: /under review/i }));
-    expect(await screen.findByText('Review high one.')).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByText('Open low one.')).not.toBeInTheDocument());
+    await rowFor('Asha Rao');
+    await userEvent.click(within(screen.getByTestId('incident-counts')).getByRole('button', { name: /under review/i }));
+    await waitFor(() => expect(screen.getAllByTestId('incident-row')).toHaveLength(1));
+    expect(screen.getByTestId('incident-row')).toHaveTextContent('Vikram Sen');
 
-    await userEvent.click(screen.getByRole('tab', { name: /^all$/i }));
-    await screen.findByText('Open low one.');
-    await userEvent.selectOptions(screen.getByDisplayValue(/all severities/i), 'LOW');
-    await waitFor(() => expect(screen.queryByText('Review high one.')).not.toBeInTheDocument());
-    expect(screen.getByText('Open low one.')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Status'), '');
+    await waitFor(() => expect(screen.getAllByTestId('incident-row')).toHaveLength(2));
+    await userEvent.selectOptions(screen.getByLabelText('Severity'), 'LOW');
+    await waitFor(() => expect(screen.getAllByTestId('incident-row')).toHaveLength(1));
+    expect(screen.getByTestId('incident-row')).toHaveTextContent('Asha Rao');
   });
 
   it('"All severities" is a real option you can go back to (not a disabled placeholder)', async () => {
     signInAsAdmin();
-    setMockIncidents([
-      makeIncident({ id: 'a', severity: 'LOW', description: 'Low one.' }),
-      makeIncident({ id: 'b', severity: 'HIGH', description: 'High one.' }),
-    ]);
+    setMockIncidents([makeIncident({ id: 'a', severity: 'LOW', ...who('Asha Rao', 'R1') }), makeIncident({ id: 'b', severity: 'HIGH', ...who('Vikram Sen', 'R2') })]);
     renderWithProviders(<AdminIncidentsPage />);
 
-    await screen.findByText('Low one.');
-    const severity = screen.getByDisplayValue(/all severities/i);
+    await rowFor('Asha Rao');
+    const severity = screen.getByLabelText('Severity');
     await userEvent.selectOptions(severity, 'HIGH');
-    await waitFor(() => expect(screen.queryByText('Low one.')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByTestId('incident-row')).toHaveLength(1));
 
     await userEvent.selectOptions(severity, '');
-    expect(await screen.findByText('Low one.')).toBeInTheDocument();
-    expect(screen.getByText('High one.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByTestId('incident-row')).toHaveLength(2));
   });
 
   it('flags a CRITICAL incident row', async () => {
     signInAsAdmin();
-    setMockIncidents([makeIncident({ id: 'crit', severity: 'CRITICAL', description: 'Critical one.' })]);
+    setMockIncidents([makeIncident({ id: 'crit', severity: 'CRITICAL', ...who('Asha Rao', 'R1') })]);
     renderWithProviders(<AdminIncidentsPage />);
 
-    const row = (await screen.findByText('Critical one.')).closest('tr') as HTMLElement;
-    expect(row.className).toMatch(/border-l-danger/);
+    const row = await rowFor('Asha Rao');
+    expect(row.className).toMatch(/bg-danger-bg/);
+    expect(within(row).getByLabelText('Critical and still open')).toBeInTheDocument();
   });
 
-  it('executes an available action (INVESTIGATE) and moves the incident', async () => {
+  it('opens the side panel with the full description, and executes an available action (INVESTIGATE)', async () => {
     signInAsAdmin();
-    setMockIncidents([makeIncident({ id: 'inc-open', status: 'OPEN' })]);
+    setMockIncidents([makeIncident({ id: 'inc-open', status: 'OPEN', ...who('Asha Rao', 'R1') })]);
     setMockIncidentHistory([]);
     renderWithProviders(<AdminIncidentsPage />);
 
-    await screen.findByText(/incident triage/i);
-    await reviewRowWith(/found with notes/i);
+    const panel = await openPanelFor('Asha Rao');
+    expect(panel).toHaveTextContent('Student found with notes.');
+    await userEvent.click(within(panel).getByRole('button', { name: /^investigate$/i }));
 
-    const drawer = await screen.findByRole('dialog', { name: /incident detail/i });
-    await userEvent.click(within(drawer).getByRole('button', { name: /^investigate$/i }));
-
-    const modal = await screen.findByRole('dialog', { name: /investigate incident/i });
+    const modal = await screen.findByRole('dialog', { name: /^investigate INC-/i });
     await userEvent.click(within(modal).getByRole('button', { name: /^investigate$/i }));
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /investigate incident/i })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^investigate INC-/i })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(panel).getByRole('button', { name: /^resolve$/i })).toBeInTheDocument());
   });
 
-  it('requires a resolution to RESOLVE and 422s cleanly without one', async () => {
+  it('requires a resolution to RESOLVE before sending anything', async () => {
     signInAsAdmin();
-    setMockIncidents([makeIncident({ id: 'inc-review', status: 'UNDER_REVIEW' })]);
+    setMockIncidents([makeIncident({ id: 'inc-review', status: 'UNDER_REVIEW', ...who('Asha Rao', 'R1') })]);
     setMockIncidentHistory([]);
     renderWithProviders(<AdminIncidentsPage />);
 
-    await screen.findByText(/incident triage/i);
-    await reviewRowWith(/found with notes/i);
+    const panel = await openPanelFor('Asha Rao');
+    await userEvent.click(within(panel).getByRole('button', { name: /^resolve$/i }));
 
-    const drawer = await screen.findByRole('dialog', { name: /incident detail/i });
-    await userEvent.click(within(drawer).getByRole('button', { name: /^resolve$/i }));
-
-    const modal = await screen.findByRole('dialog', { name: /resolve incident/i });
+    const modal = await screen.findByRole('dialog', { name: /^resolve INC-/i });
     await userEvent.click(within(modal).getByRole('button', { name: /^resolve$/i }));
 
-    expect(await within(modal).findByText(/resolution note is required/i)).toBeInTheDocument();
+    expect(await within(modal).findByText(/write how this was settled/i)).toBeInTheDocument();
   });
 });
 

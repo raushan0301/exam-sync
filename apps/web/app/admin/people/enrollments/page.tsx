@@ -1,7 +1,7 @@
 'use client';
 
-import { EnrollmentManager } from '@/components/enrollment/EnrollmentManager';
+import { EnrollmentsAdmin } from '@/components/admin/EnrollmentsAdmin';
 
 export default function AdminEnrollmentsPage() {
-  return <EnrollmentManager allowBulkImport />;
+  return <EnrollmentsAdmin />;
 }

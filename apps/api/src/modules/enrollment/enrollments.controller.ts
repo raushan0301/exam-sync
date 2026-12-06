@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Res,
   UploadedFile,
   UseInterceptors,
@@ -18,6 +19,7 @@ import { EnrollmentsService } from './enrollments.service';
 import { CreateEnrollmentDto } from './dto/create-enrollment.dto';
 import { UpdateEnrollmentDto } from './dto/update-enrollment.dto';
 import { BulkEnrollmentDto } from './dto/bulk-enrollment.dto';
+import { EnrollmentStatus } from '@exam-sync/db';
 import { Roles } from '../../common/auth/roles.decorator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
@@ -33,6 +35,30 @@ export class EnrollmentsController {
   @Post('enrollments')
   create(@Body() dto: CreateEnrollmentDto, @CurrentUser() actor: AuthenticatedUser) {
     return this.enrollmentsService.create(dto, actor);
+  }
+
+  @Roles(ROLE.ADMIN)
+  @Get('enrollments')
+  list(
+    @Query('subject_id') subjectId?: string,
+    @Query('academic_year') academicYear?: string,
+    @Query('semester') semester?: string,
+    @Query('batch_id') batchId?: string,
+    @Query('status') status?: EnrollmentStatus,
+    @Query('search') search?: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.enrollmentsService.list({
+      subjectId: subjectId || undefined,
+      academicYear: academicYear?.trim() || undefined,
+      semester: semester ? parseInt(semester, 10) : undefined,
+      batchIds: batchId ? batchId.split(',').filter(Boolean) : undefined,
+      status: status && (Object.values(EnrollmentStatus) as string[]).includes(status) ? status : undefined,
+      search: search?.trim() || undefined,
+      cursor,
+      limit: limit ? parseInt(limit, 10) : undefined,
+    });
   }
 
   @Roles(ROLE.ADMIN)

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
@@ -23,9 +23,9 @@ describe('Admin dashboard', () => {
     setMockIncidents([]);
     renderWithProviders(<AdminDashboardPage />);
 
-    expect(screen.getByText('Admin Dashboard')).toBeInTheDocument();
-    // KpiTileSkeleton renders no "Pending Quiz Approvals" text yet.
-    expect(screen.queryByText('Pending Quiz Approvals')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Exam cell/);
+    // The count is a skeleton until the data arrives.
+    expect(screen.queryByTestId('kpi-approvals-value')).not.toBeInTheDocument();
   });
 
   it('success state renders real counts from mocked responses', async () => {
@@ -68,20 +68,23 @@ describe('Admin dashboard', () => {
 
     renderWithProviders(<AdminDashboardPage />);
 
-    expect(await screen.findByText('Pending Quiz Approvals')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
-    expect(await screen.findByText('Open Incidents')).toBeInTheDocument();
-    expect(await screen.findByText('CRITICAL')).toBeInTheDocument();
+    expect(await screen.findByText('Quizzes waiting for approval')).toBeInTheDocument();
+    expect(await screen.findByTestId('kpi-approvals-value')).toHaveTextContent('2');
+    expect(await screen.findByTestId('kpi-incidents-value')).toHaveTextContent('1');
+    expect(within(screen.getByTestId('kpi-incidents')).getByText('1 critical')).toBeInTheDocument();
   });
 
-  it('empty state renders "No open incidents" as good news when the list is empty', async () => {
+  it('empty state reads as good news when nothing is waiting', async () => {
     signInAsAdmin();
     setMockQuizzes([]);
     setMockIncidents([]);
+    setMockSuspensionRequests([]);
+    setMockRoomRequests([]);
 
     renderWithProviders(<AdminDashboardPage />);
 
-    expect(await screen.findByText('No open incidents')).toBeInTheDocument();
+    expect(await screen.findByText('All quiet')).toBeInTheDocument();
+    expect(await screen.findByText(/Nothing waiting for you/)).toBeInTheDocument();
   });
 
   it('error state renders with a working retry that re-fetches', async () => {
@@ -99,12 +102,12 @@ describe('Admin dashboard', () => {
 
     renderWithProviders(<AdminDashboardPage />);
 
-    expect(await screen.findByText("Couldn't load approvals")).toBeInTheDocument();
-    const retryButton = screen.getAllByRole('button', { name: /retry/i })[0];
-    retryButton.click();
+    const card = screen.getByTestId('kpi-approvals');
+    expect(await within(card).findByText(/Couldn.t load/)).toBeInTheDocument();
+    within(card).getByRole('button', { name: /retry/i }).click();
 
     await waitFor(() => expect(calls).toBeGreaterThanOrEqual(2));
-    await waitFor(() => expect(screen.queryByText("Couldn't load approvals")).not.toBeInTheDocument());
+    await waitFor(() => expect(within(card).getByTestId('kpi-approvals-value')).toHaveTextContent('0'));
   });
 
   it('counts EVERY open incident and pending quiz, not just the first server page (page cap is 200)', async () => {
@@ -136,8 +139,8 @@ describe('Admin dashboard', () => {
     renderWithProviders(<AdminDashboardPage />);
 
     // Before this fix these showed 200 and 50: whatever fit in the first page.
-    expect(await screen.findByText('450')).toBeInTheDocument();
-    expect(screen.getByText('230')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('kpi-incidents-value')).toHaveTextContent('450'));
+    await waitFor(() => expect(screen.getByTestId('kpi-approvals-value')).toHaveTextContent('230'));
   });
 
   it('shows how many suspension requests are waiting, linking to the review queue', async () => {
@@ -155,11 +158,11 @@ describe('Admin dashboard', () => {
 
     renderWithProviders(<AdminDashboardPage />);
 
-    const label = await screen.findByText('Suspension Requests');
-    expect(label.closest('a')).toHaveAttribute('href', '/admin/suspension-requests');
+    const card = await screen.findByTestId('kpi-suspensions');
+    expect(within(card).getByText('Suspension requests')).toBeInTheDocument();
+    expect(within(card).getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/admin/suspension-requests');
     // Only the 2 PENDING ones count; the approved one is history.
-    expect(await screen.findByText('Awaiting your decision')).toBeInTheDocument();
-    expect(label.closest('a')).toHaveTextContent('2');
+    await waitFor(() => expect(within(card).getByTestId('kpi-suspensions-value')).toHaveTextContent('2'));
   });
 
   it('shows how many requests for more rooms are waiting, linking to the Room Requests queue', async () => {
@@ -182,10 +185,9 @@ describe('Admin dashboard', () => {
 
     renderWithProviders(<AdminDashboardPage />);
 
-    const label = await screen.findByText('Room Requests');
-    expect(label.closest('a')).toHaveAttribute('href', '/admin/room-requests');
-    expect(await screen.findByText('Faculty asking for more rooms')).toBeInTheDocument();
-    expect(label.closest('a')).toHaveTextContent('2'); // only the two PENDING ones count
+    const card = await screen.findByTestId('kpi-room-requests');
+    expect(within(card).getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/admin/room-requests');
+    await waitFor(() => expect(within(card).getByTestId('kpi-room-requests-value')).toHaveTextContent('2')); // only the two PENDING ones count
     setMockRoomRequests([]);
   });
 });

@@ -1,4 +1,5 @@
 import { Controller, Get, Query } from '@nestjs/common';
+import { AuditAction } from '@exam-sync/db';
 import { AuditLogsService } from './audit-logs.service';
 import { Roles } from '../../common/auth/roles.decorator';
 import { ROLE } from '../../common/auth/auth.types';
@@ -18,6 +19,9 @@ export class AuditLogsController {
     @Query('actor_id') actorId?: string,
     @Query('date_from') dateFrom?: string,
     @Query('date_to') dateTo?: string,
+    @Query('action') action?: string,
+    @Query('actor_email') actorEmail?: string,
+    @Query('request_id') requestId?: string,
   ) {
     return this.auditLogsService.list({
       cursor,
@@ -27,6 +31,9 @@ export class AuditLogsController {
       actorId,
       dateFrom,
       dateTo,
+      action: action && (Object.values(AuditAction) as string[]).includes(action) ? (action as AuditAction) : undefined,
+      actorEmail: actorEmail?.trim() || undefined,
+      requestId: requestId?.trim() || undefined,
     });
   }
 }

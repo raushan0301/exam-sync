@@ -5,12 +5,16 @@ import { apiFetch } from '../api-client';
 import { hasStoredSession } from '../token-storage';
 import { queryKeys } from './queryKeys';
 import { fetchList } from './fetch-list';
-import type { Quiz, QuizDetail, QuizApprovalHistoryEntry, QuizStatus } from './types';
+import type { Quiz, QuizDetail, QuizApprovalHistoryEntry, QuizStatus, QuizStatusCounts } from './types';
 
 export interface UseQuizzesParams {
   status?: QuizStatus;
   subjectId?: string;
   facultyId?: string;
+  /** ADMIN: quizzes whose subject is in this department. */
+  departmentId?: string;
+  /** Title, subject code/name or faculty name. */
+  search?: string;
   cursor?: string;
   limit?: number;
   /** Fetch EVERY page (follows `next_cursor`) instead of one page — for views that must show/count all rows. */
@@ -29,6 +33,8 @@ export function useQuizzes(params: UseQuizzesParams = {}) {
     status: params.status,
     subject_id: params.subjectId,
     faculty_id: params.facultyId,
+    department_id: params.departmentId,
+    search: params.search?.trim() || undefined,
     cursor: params.cursor,
     limit: params.limit ? String(params.limit) : undefined,
     all: params.all ? 'true' : undefined,
@@ -66,5 +72,15 @@ export function useQuizApprovalHistory(id: string | undefined) {
     queryFn: () => apiFetch<QuizApprovalHistoryEntry[]>(`/quizzes/${id}/approval-history`),
     enabled: hasStoredSession() && !!id,
     staleTime: 10_000,
+  });
+}
+
+/** GET /quizzes/status-counts — ADMIN: how many quizzes are in each status (the All quizzes tabs). */
+export function useQuizStatusCounts() {
+  return useQuery({
+    queryKey: ['quizzes', 'status-counts'] as const,
+    queryFn: () => apiFetch<QuizStatusCounts>('/quizzes/status-counts'),
+    enabled: hasStoredSession(),
+    staleTime: 30_000,
   });
 }

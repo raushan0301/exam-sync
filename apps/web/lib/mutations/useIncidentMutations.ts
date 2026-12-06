@@ -29,6 +29,7 @@ export function useCreateIncident() {
     mutationFn: (input: CreateIncidentInput) => apiFetch<Incident>('/incidents', { method: 'POST', body: input }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['incidents', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['incidents', 'counts'] });
     },
   });
 }
@@ -51,6 +52,7 @@ export function useCreateIncidentsBulk() {
     mutationFn: (input: CreateIncidentsBulkInput) => apiFetch<Incident[]>('/incidents/bulk', { method: 'POST', body: input }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['incidents', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['incidents', 'counts'] });
     },
   });
 }
@@ -77,6 +79,7 @@ export function useUpdateIncidentStatus(id: string) {
       apiFetch<Incident>(`/incidents/${id}/status`, { method: 'PATCH', body: input }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['incidents', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['incidents', 'counts'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.incident(id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.incidentHistory(id) });
     },

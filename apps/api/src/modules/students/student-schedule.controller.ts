@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe } from '@nestjs/common';
 import { Roles } from '../../common/auth/roles.decorator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
@@ -23,5 +23,26 @@ export class StudentScheduleController {
   @Get('student-profile')
   async myProfile(@CurrentUser() user: AuthenticatedUser) {
     return this.profile.getMine(user);
+  }
+}
+
+/** ADMIN views of one student's exams and subjects — the same shapes the student sees on their own pages. */
+@Controller('students')
+export class StudentRecordController {
+  constructor(
+    private readonly schedule: StudentScheduleService,
+    private readonly profile: StudentProfileService,
+  ) {}
+
+  @Roles(ROLE.ADMIN)
+  @Get(':id/exam-schedule')
+  async schedule_(@Param('id', ParseUUIDPipe) id: string) {
+    return this.schedule.listForStudentId(id);
+  }
+
+  @Roles(ROLE.ADMIN)
+  @Get(':id/profile')
+  async profile_(@Param('id', ParseUUIDPipe) id: string) {
+    return this.profile.getForStudentId(id);
   }
 }

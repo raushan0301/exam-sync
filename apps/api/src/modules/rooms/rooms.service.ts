@@ -121,7 +121,7 @@ export class RoomsService {
   }
 
   /** `GET /rooms` — open to any authenticated role (per the user's explicit Phase 11 authorization decision: "ADMIN write, any authenticated role can read"). */
-  async list(params: ListRoomsParams): Promise<PaginatedResult<Room>> {
+  async list(params: ListRoomsParams): Promise<PaginatedResult<Room & { activeSeats: number; accessibleSeats: number }>> {
     const limit = resolveLimit(params.limit);
 
     const rows = await this.prisma.room.findMany({
@@ -142,7 +142,24 @@ export class RoomsService {
       orderBy: { createdAt: 'asc' },
     });
 
-    return toPaginatedResult(rows, limit);
+    // Seat counts for the list (one grouped query for the page, not one per room).
+    const counts = rows.length
+      ? await this.prisma.roomSeat.groupBy({
+        by: ['roomId', 'isActive', 'isAccessible'],
+        where: { roomId: { in: rows.map((r) => r.id) } },
+        _count: { _all: true },
+      })
+      : [];
+    const items = rows.map((room) => {
+      const mine = counts.filter((c) => c.roomId === room.id);
+      return {
+        ...room,
+        activeSeats: mine.filter((c) => c.isActive).reduce((n, c) => n + c._count._all, 0),
+        accessibleSeats: mine.filter((c) => c.isActive && c.isAccessible).reduce((n, c) => n + c._count._all, 0),
+      };
+    });
+
+    return toPaginatedResult(items, limit);
   }
 
   /**
@@ -227,6 +244,45 @@ export class RoomsService {
       orderBy: { examSession: { sessionDate: 'asc' } },
     });
     return rows.map((r) => r.examSession);
+  }
+
+  /**
+   * `GET /rooms/{id}/exams` (ADMIN) — the room-detail summary: how many exams use the room this month (exam-time
+   * calendar month, cancelled ones excluded) and the exams still to come, each with its seats and students seated.
+   */
+  async examsInRoom(roomId: string): Promise<{
+    thisMonth: number;
+    upcoming: { id: string; name: string; sessionDate: Date; startTime: Date; endTime: Date; status: ExamSessionStatus; allocatedCapacity: number; seated: number }[];
+  }> {
+    await this.findById(roomId);
+    const todayText = wallClockDate(new Date());
+    const today = new Date(`${todayText}T00:00:00.000Z`);
+    const monthStart = new Date(`${todayText.slice(0, 7)}-01T00:00:00.000Z`);
+    const monthEnd = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 1));
+    const live = { status: { not: ExamSessionStatus.CANCELLED } };
+    const [thisMonth, rows] = await Promise.all([
+      this.prisma.examSessionRoom.count({ where: { roomId, examSession: { ...live, sessionDate: { gte: monthStart, lt: monthEnd } } } }),
+      this.prisma.examSessionRoom.findMany({
+        where: { roomId, examSession: { status: { notIn: [ExamSessionStatus.CANCELLED, ExamSessionStatus.COMPLETED] }, sessionDate: { gte: today } } },
+        select: {
+          allocatedCapacity: true,
+          examSession: { select: { id: true, name: true, sessionDate: true, startTime: true, endTime: true, status: true } },
+        },
+        orderBy: [{ sessionDate: 'asc' }, { startTime: 'asc' }],
+        take: 20,
+      }),
+    ]);
+    const seatedRows = rows.length
+      ? await this.prisma.seatingPlan.findMany({
+        where: { roomId, examSessionId: { in: rows.map((r) => r.examSession.id) }, status: { in: ['VALIDATED', 'FINALIZED'] } },
+        select: { examSessionId: true, _count: { select: { assignments: true } } },
+      })
+      : [];
+    const seated = new Map(seatedRows.map((p) => [p.examSessionId, p._count.assignments]));
+    return {
+      thisMonth,
+      upcoming: rows.map((r) => ({ ...r.examSession, allocatedCapacity: r.allocatedCapacity, seated: seated.get(r.examSession.id) ?? 0 })),
+    };
   }
 
   /** `GET /rooms/{id}/seats`. */

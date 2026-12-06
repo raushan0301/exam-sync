@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { AttendanceStatus, DetainReason, ExamSessionStatus, QuizStudentAssignmentStatus, SeatingPlanStatus } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
@@ -55,6 +55,18 @@ export class StudentScheduleService {
   async listMine(actor: AuthenticatedUser): Promise<StudentScheduleEntry[]> {
     const student = await this.prisma.student.findUnique({ where: { userId: actor.id }, select: { id: true } });
     if (!student) return [];
+    return this.listForStudent(student.id);
+  }
+
+  /** `GET /students/{id}/exam-schedule` (ADMIN) — the same rows the student sees. 404 for an unknown student. */
+  async listForStudentId(studentId: string): Promise<StudentScheduleEntry[]> {
+    const student = await this.prisma.student.findUnique({ where: { id: studentId }, select: { id: true } });
+    if (!student) throw new NotFoundException();
+    return this.listForStudent(student.id);
+  }
+
+  private async listForStudent(studentId: string): Promise<StudentScheduleEntry[]> {
+    const student = { id: studentId };
 
     const rows = await this.prisma.quizStudentAssignment.findMany({
       where: {

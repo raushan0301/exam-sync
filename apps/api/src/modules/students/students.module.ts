@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { StudentsController } from './students.controller';
 import { StudentsService } from './students.service';
 import { StudentsAccessRepository } from './students-access.repository';
-import { StudentScheduleController } from './student-schedule.controller';
+import { StudentRecordController, StudentScheduleController } from './student-schedule.controller';
 import { StudentScheduleService } from './student-schedule.service';
 import { StudentProfileService } from './student-profile.service';
 import { AcademicStructureModule } from '../academic-structure';
@@ -21,7 +21,7 @@ import { FacultyAssignmentModule } from '../faculty-assignment';
  */
 @Module({
   imports: [AcademicStructureModule, AuthModule, FacultyAssignmentModule],
-  controllers: [StudentsController, StudentScheduleController],
+  controllers: [StudentsController, StudentScheduleController, StudentRecordController],
   providers: [StudentsService, StudentsAccessRepository, StudentScheduleService, StudentProfileService],
   exports: [StudentsService],
 })

@@ -101,9 +101,11 @@ export class SubjectsService {
           : {}),
       },
       orderBy: { createdAt: 'asc' },
+      include: { _count: { select: { enrollments: { where: { status: 'ENROLLED' } } } } },
     });
 
-    return toPaginatedResult(rows, limit);
+    const withCounts = rows.map(({ _count, ...s }) => ({ ...s, enrolledCount: _count?.enrollments ?? 0 }));
+    return toPaginatedResult(withCounts as unknown as Subject[], limit);
   }
 
   async update(id: string, dto: UpdateSubjectDto, actor: AuthenticatedUser): Promise<Subject> {

@@ -48,6 +48,9 @@ function buildPrismaMock() {
 const facultyActor: AuthenticatedUser = { id: 'user-faculty-1', email: 'f@example.com', roles: ['FACULTY'], mustChangePassword: false };
 const adminActor: AuthenticatedUser = { id: 'user-admin-1', email: 'a@example.com', roles: ['ADMIN'], mustChangePassword: false };
 
+/** The joins `list` reads for every row. */
+const LIST_JOINS = { subject: { code: 'CS301', name: 'DBMS', departmentId: 'd1', department: { code: 'CSE' } }, createdByFaculty: { name: 'Dr. Nair' } };
+
 describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 6 + 7)', () => {
   let prisma: ReturnType<typeof buildPrismaMock>;
   let auditHook: { record: jest.Mock };
@@ -315,8 +318,8 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
 
     it('denormalizes the active exam session (id/status) onto each quiz, so a faculty can\'t start a second session for an already-scheduled one', async () => {
       prisma.quiz.findMany.mockResolvedValue([
-        { id: 'q1', batches: [{ batch: { year: '2026', section: '4C2', subsection: '4C21' } }] },
-        { id: 'q2', batches: [] },
+        { id: 'q1', batches: [{ batch: { year: '2026', section: '4C2', subsection: '4C21' } }], ...LIST_JOINS },
+        { id: 'q2', batches: [], ...LIST_JOINS },
       ]);
       prisma.examSessionQuiz.findMany.mockResolvedValue([
         { quizId: 'q1', examSession: { id: 'session-1', status: 'IN_PROGRESS', name: 'Mid-Term' } },
@@ -338,8 +341,8 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
   describe('list — room-share waits', () => {
     it('marks a submitted quiz that is still waiting for another faculty to agree to share a room', async () => {
       prisma.quiz.findMany.mockResolvedValue([
-        { id: 'q1', status: QuizStatus.SUBMITTED, batches: [] },
-        { id: 'q2', status: QuizStatus.DRAFT, batches: [] },
+        { id: 'q1', status: QuizStatus.SUBMITTED, batches: [], ...LIST_JOINS },
+        { id: 'q2', status: QuizStatus.DRAFT, batches: [], ...LIST_JOINS },
       ]);
       prisma.roomShareRequest.findMany.mockResolvedValue([
         { requesterQuizId: 'q1', ownerFaculty: { name: 'Dr. A' }, room: { building: 'B', roomNumber: '107' } },
@@ -358,8 +361,8 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
   describe('list — rejection reason', () => {
     it("carries the latest rejection's reason on REJECTED rows only", async () => {
       prisma.quiz.findMany.mockResolvedValue([
-        { id: 'q1', status: QuizStatus.REJECTED, batches: [] },
-        { id: 'q2', status: QuizStatus.DRAFT, batches: [] },
+        { id: 'q1', status: QuizStatus.REJECTED, batches: [], ...LIST_JOINS },
+        { id: 'q2', status: QuizStatus.DRAFT, batches: [], ...LIST_JOINS },
       ]);
       prisma.quizApprovalHistory.findMany.mockResolvedValue([
         { quizId: 'q1', reason: 'Section B missing' },

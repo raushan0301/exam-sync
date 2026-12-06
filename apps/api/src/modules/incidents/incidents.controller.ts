@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { IncidentSeverity, IncidentStatus } from '@exam-sync/db';
 import { IncidentsService } from './incidents.service';
 import { BulkCreateIncidentsDto } from './dto/bulk-create-incidents.dto';
@@ -41,14 +41,28 @@ export class IncidentsController {
     @Query('exam_session_id') examSessionId?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
+    @Query('search') search?: string,
   ) {
     return this.incidentsService.list(actor, {
       status,
       severity,
       examSessionId,
+      search: search?.trim() || undefined,
       cursor,
       limit: limit ? parseInt(limit, 10) : undefined,
     });
+  }
+
+  @Roles(ROLE.ADMIN)
+  @Get('counts')
+  counts() {
+    return this.incidentsService.counts();
+  }
+
+  @Roles(ROLE.ADMIN)
+  @Get(':id')
+  getOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.incidentsService.getWithLabels(id);
   }
 
   @Roles(ROLE.ADMIN, ROLE.FACULTY)

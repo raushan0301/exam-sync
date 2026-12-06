@@ -60,3 +60,13 @@ export function useStudentsForBatches(batchIds: string[]) {
 
   return { items: Array.from(byId.values()), isLoading, isError };
 }
+
+/** GET /students/{id} — one student (ADMIN), so a `?open=` link works even when the row is not on the current page. */
+export function useStudent(id: string | null | undefined) {
+  return useQuery({
+    queryKey: ['students', 'detail', id ?? ''] as const,
+    queryFn: () => apiFetch<Student>(`/students/${id}`),
+    enabled: hasStoredSession() && !!id,
+    staleTime: 30_000,
+  });
+}

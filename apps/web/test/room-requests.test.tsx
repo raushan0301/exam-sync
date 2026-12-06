@@ -234,28 +234,28 @@ describe('Admin: Room Requests queue', () => {
 
     expect(await screen.findByText('Midterm Session')).toBeInTheDocument();
     expect(screen.queryByText('Old exam')).not.toBeInTheDocument(); // Pending tab by default
-    await userEvent.click(screen.getByRole('button', { name: /^review$/i }));
+    await userEvent.click(screen.getByTestId('room-request-row'));
 
-    const drawer = await screen.findByRole('dialog');
+    const drawer = await screen.findByRole('region', { name: 'Room request' });
     expect(await within(drawer).findByText(/Late additions to the roster/)).toBeInTheDocument();
     const current = within(drawer).getByTestId('current-rooms');
     expect(within(current).getByText('Finalized — untouched')).toBeInTheDocument();
     expect(within(current).getByText('Will be re-split')).toBeInTheDocument();
-    expect(within(drawer).getByText(/the 30 students who are not in a finalized room are re-split/i)).toBeInTheDocument();
+    expect(within(drawer).getByText(/re-splits the 30 students of rooms that are not finalized/i)).toBeInTheDocument();
   });
 
   it('approves with the asked-for rooms by default, or with the admin\'s change, and sends the note', async () => {
     setUp();
     setMockRoomRequests([request()]);
     renderWithProviders(<AdminRoomRequestsPage />);
-    await userEvent.click(await screen.findByRole('button', { name: /^review$/i }));
-    const drawer = await screen.findByRole('dialog');
+    await userEvent.click(await screen.findByTestId('room-request-row'));
+    const drawer = await screen.findByRole('region', { name: 'Room request' });
 
-    await userEvent.click(await within(drawer).findByLabelText(/B-201 \(20 free seats\)/)); // untick the asked-for room…
+    await userEvent.click(await within(drawer).findByLabelText(/^201 \(20 free seats\)/)); // untick the asked-for room…
     await userEvent.click(await within(drawer).findByRole('button', { name: /swap in another free room/i })); // …and swap in another
     await userEvent.click(await screen.findByRole('option', { name: /room 410/i }));
-    await userEvent.type(within(drawer).getByLabelText(/note to the faculty member/i), 'Swapped for a bigger room.');
-    await userEvent.click(within(drawer).getByRole('button', { name: /approve & add rooms/i }));
+    await userEvent.type(within(drawer).getByLabelText(/note to the faculty/i), 'Swapped for a bigger room.');
+    await userEvent.click(within(drawer).getByRole('button', { name: /approve and add rooms/i }));
 
     await waitFor(() => expect(LAST_ROOM_REQUEST_ACTION).toMatchObject({ action: 'approve', id: 'req-1' }));
     expect(LAST_ROOM_REQUEST_ACTION?.body).toMatchObject({ room_ids: ['room-z'], note: 'Swapped for a bigger room.' });
@@ -266,12 +266,14 @@ describe('Admin: Room Requests queue', () => {
     setUp();
     setMockRoomRequests([request()]);
     renderWithProviders(<AdminRoomRequestsPage />);
-    await userEvent.click(await screen.findByRole('button', { name: /^review$/i }));
-    const drawer = await screen.findByRole('dialog');
+    await userEvent.click(await screen.findByTestId('room-request-row'));
+    const drawer = await screen.findByRole('region', { name: 'Room request' });
 
-    const decline = await within(drawer).findByRole('button', { name: /decline request/i });
+    await userEvent.click(await within(drawer).findByRole('button', { name: /^decline/i }));
+    const modal = await screen.findByRole('dialog', { name: /decline room request/i });
+    const decline = within(modal).getByRole('button', { name: /decline request/i });
     expect(decline).toBeDisabled();
-    await userEvent.type(within(drawer).getByLabelText(/note to the faculty member/i), 'No free room that day.');
+    await userEvent.type(within(modal).getByLabelText(/note to the faculty/i), 'No free room that day.');
     await userEvent.click(decline);
 
     await waitFor(() => expect(LAST_ROOM_REQUEST_ACTION).toMatchObject({ action: 'reject', body: { note: 'No free room that day.' } }));

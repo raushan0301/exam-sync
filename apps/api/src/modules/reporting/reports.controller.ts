@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, Post, Res, Body } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Res, Body } from '@nestjs/common';
 import { Response } from 'express';
 import { ReportJob, ReportType } from '@exam-sync/db';
 import { ReportsService } from './reports.service';
@@ -35,6 +35,12 @@ export class ReportsController {
   @HttpCode(HttpStatus.ACCEPTED)
   async createRoomUtilizationReport(@Body() dto: CreateReportDto, @CurrentUser() actor: AuthenticatedUser) {
     return asJobResponse(await this.reportsService.create(ReportType.ROOM_UTILIZATION, dto, actor));
+  }
+
+  /** `GET /report-jobs` — newest jobs first, for the "Recent reports" table. Declared before `:id`. */
+  @Get('report-jobs')
+  listRecent(@Query('limit') limit?: string) {
+    return this.reportsService.listRecent(limit ? parseInt(limit, 10) || 20 : 20);
   }
 
   /** `GET /report-jobs/{id}` — "status + download URL when ready" (API_CONTRACT.md's literal wording for this route). */

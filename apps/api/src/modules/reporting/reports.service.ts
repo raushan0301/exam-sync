@@ -84,6 +84,36 @@ export class ReportsService {
     return job;
   }
 
+  /**
+   * `GET /report-jobs` (ADMIN) — the newest report jobs (default 20, at most 100) for the Reports page's "Recent
+   * reports" table. Never returns the file bytes, only what the table shows.
+   */
+  async listRecent(limit = 20) {
+    const take = Math.min(Math.max(limit, 1), 100);
+    const rows = await this.prisma.reportJob.findMany({
+      orderBy: { createdAt: 'desc' },
+      take,
+      select: {
+        id: true,
+        reportType: true,
+        format: true,
+        examSessionId: true,
+        status: true,
+        errorMessage: true,
+        requestedByAdminId: true,
+        createdAt: true,
+        completedAt: true,
+        examSession: { select: { name: true } },
+        requestedByAdmin: { select: { email: true } },
+      },
+    });
+    return rows.map(({ examSession, requestedByAdmin, ...r }) => ({
+      ...r,
+      examSessionName: examSession.name,
+      requestedByEmail: requestedByAdmin.email,
+    }));
+  }
+
   /** `GET /report-jobs/{id}` — "status + download URL when ready" (API_CONTRACT.md). */
   async findById(id: string): Promise<ReportJob> {
     const job = await this.prisma.reportJob.findUnique({ where: { id } });

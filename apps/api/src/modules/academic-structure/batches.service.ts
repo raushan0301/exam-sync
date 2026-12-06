@@ -99,9 +99,11 @@ export class BatchesService {
         year: params.year,
       },
       orderBy: { createdAt: 'asc' },
+      include: { _count: { select: { students: true } } },
     });
 
-    return toPaginatedResult(rows, limit);
+    const withCounts = rows.map(({ _count, ...b }) => ({ ...b, studentCount: _count?.students ?? 0 }));
+    return toPaginatedResult(withCounts as unknown as Batch[], limit);
   }
 
   async update(id: string, dto: UpdateBatchDto, actor: AuthenticatedUser): Promise<Batch> {

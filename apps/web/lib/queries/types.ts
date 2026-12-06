@@ -57,8 +57,10 @@ export interface Quiz {
   examSession?: { id: string; status: ExamSessionStatus; name?: string; sessionDate?: string } | null;
   /** List rows only, REJECTED quizzes: the admin's reason from the latest rejection. */
   rejectionReason?: string | null;
-  /** List rows only: the quiz's subject. */
-  subject?: { code: string; name: string };
+  /** List rows only: the quiz's subject (department fields absent from older API builds). */
+  subject?: { code: string; name: string; departmentId?: string; departmentCode?: string };
+  /** List rows only: the faculty who created it (absent from older API builds). */
+  facultyName?: string;
   /** List rows only: batches as "year section/subsection" labels. */
   batchLabels?: string[];
   /** List rows only: rooms this SUBMITTED quiz asked to share where the other faculty hasn't answered yet. */
@@ -210,6 +212,10 @@ export interface Department {
   metadata: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
+  /** List rows (absent from older API builds). */
+  programCount?: number;
+  subjectCount?: number;
+  studentCount?: number;
 }
 
 export interface Program {
@@ -220,6 +226,10 @@ export interface Program {
   status: AcademicStatus;
   createdAt: string;
   updatedAt: string;
+  /** List rows (absent from older API builds). */
+  batchCount?: number;
+  subjectCount?: number;
+  studentCount?: number;
 }
 
 export interface Batch {
@@ -231,6 +241,8 @@ export interface Batch {
   status: AcademicStatus;
   createdAt: string;
   updatedAt: string;
+  /** List rows (absent from older API builds). */
+  studentCount?: number;
 }
 
 export interface Subject {
@@ -243,6 +255,8 @@ export interface Subject {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+  /** List rows: students currently enrolled (absent from older API builds). */
+  enrolledCount?: number;
 }
 
 export interface Student {
@@ -255,6 +269,10 @@ export interface Student {
   status: AcademicStatus;
   /** Email from the linked User row — included by ADMIN list endpoint. */
   email: string | null;
+  /** List rows: still on the temporary password (has not signed in yet). Absent from older API builds. */
+  invited?: boolean;
+  /** List rows: subjects currently enrolled. */
+  subjectCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -268,6 +286,10 @@ export interface Faculty {
   status: AcademicStatus;
   /** Email from the linked User row — included by ADMIN list endpoint. */
   email: string | null;
+  /** List rows (absent from older API builds): still on the temporary password, department code, subjects taught now. */
+  invited?: boolean;
+  departmentCode?: string;
+  subjectCodes?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -696,6 +718,9 @@ export interface Room {
   accessibilityInfo: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
+  /** `GET /rooms` rows only (absent from older API builds): usable seats, and how many of those are accessible. */
+  activeSeats?: number;
+  accessibleSeats?: number;
 }
 
 /**
@@ -1109,6 +1134,9 @@ export interface AuditLogEntry {
   requestId: string | null;
   academicYear: number | null;
   createdAt: string;
+  /** Absent from older API builds. */
+  actorRoles?: string[];
+  entityLabel?: string | null;
 }
 
 // -- "Request more rooms" during seating ----------------------------------
@@ -1161,6 +1189,8 @@ export interface RoomRequest {
   approvedRoomLabels: string[];
   currentRooms: SessionRoomView[];
   studentsToPlace: number;
+  /** Every student assigned to the session, finalized rooms included (absent from older API builds). */
+  totalStudents?: number;
 }
 
 /** `GET /room-requests/{id}` — the request plus the free rooms an admin could swap in. */
@@ -1226,4 +1256,58 @@ export interface StudentProfile {
   batch: { year: string; section: string; subsection: string };
   term: { academicYear: string; semester: number } | null;
   subjects: { subjectId: string; code: string; name: string; credits: number | null; teachers: string[] }[];
+}
+
+/** `GET /quizzes/status-counts` (ADMIN). */
+export type QuizStatusCounts = Record<QuizStatus, number> & { ALL: number };
+
+/** `GET /incidents/counts` (ADMIN). */
+export interface IncidentCounts {
+  byStatus: Record<IncidentStatus, number>;
+  openCritical: number;
+  resolvedThisWeek: number;
+}
+
+/** `GET /enrollments` (ADMIN) row. */
+export interface EnrollmentRow {
+  id: string;
+  studentId: string;
+  subjectId: string;
+  batchId: string;
+  academicYear: string;
+  semester: number;
+  status: 'ENROLLED' | 'DROPPED' | 'COMPLETED' | 'INACTIVE' | 'WITHDRAWN';
+  enrolledAt: string;
+  droppedAt: string | null;
+  studentName: string;
+  rollNumber: string;
+  batchLabel: string;
+  subjectCode: string;
+  subjectName: string;
+}
+
+/** `GET /report-jobs` (ADMIN) row — never carries the file. */
+export interface ReportJobRow {
+  id: string;
+  reportType: ReportType;
+  format: ReportFormat;
+  examSessionId: string;
+  examSessionName: string;
+  status: ReportJobStatus;
+  errorMessage: string | null;
+  requestedByAdminId: string;
+  requestedByEmail: string;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+/** `GET /health/details` (ADMIN). */
+export interface HealthDetails {
+  checkedAt: string;
+  api: { status: 'ok'; uptimeSeconds: number; node: string };
+  database: { status: 'ok' | 'error'; latencyMs: number; error?: string };
+  redis: { status: 'ok' | 'error'; latencyMs: number; error?: string; usedMemory: string | null };
+  notifications: { pending: number; retrying: number; deadLetter: number; oldestPendingAt: string | null; lastSentAt: string | null };
+  reports24h: { completed: number; failed: number; pending: number; running: number; avgDurationMs: number | null };
+  recentErrors: { source: string; message: string; lastAt: string; count: number; critical: boolean }[];
 }

@@ -96,9 +96,16 @@ export class ProgramsService {
           : {}),
       },
       orderBy: { createdAt: 'asc' },
+      include: { _count: { select: { batches: true, subjects: true, students: true } } },
     });
 
-    return toPaginatedResult(rows, limit);
+    const withCounts = rows.map(({ _count, ...p }) => ({
+      ...p,
+      batchCount: _count?.batches ?? 0,
+      subjectCount: _count?.subjects ?? 0,
+      studentCount: _count?.students ?? 0,
+    }));
+    return toPaginatedResult(withCounts as unknown as Program[], limit);
   }
 
   async update(id: string, dto: UpdateProgramDto, actor: AuthenticatedUser): Promise<Program> {

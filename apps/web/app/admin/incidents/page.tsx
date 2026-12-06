@@ -1,353 +1,487 @@
 'use client';
 
 import { useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
-import {
-  Card,
-  StatusBadge,
-  Skeleton,
-  ErrorState,
-  Drawer,
-  Modal,
-  Textarea,
-  Button,
-  Select,
-  FilterBar,
-  Pagination,
-  Alert,
-} from '@/components/ui';
+import { AlertTriangle, Check, CircleDot, Search } from 'lucide-react';
+import { Alert, Button, ErrorState, Modal, Skeleton, Textarea } from '@/components/ui';
 import { cn } from '@/components/ui/utils';
-import { DataTable, type DataTableColumn } from '@/components/data-table/DataTable';
+import {
+  AdminPageHeader,
+  Avatar,
+  Box,
+  Facts,
+  FilterPill,
+  FilterSelect,
+  Label,
+  MonoTag,
+  Pager,
+  Panel,
+  SearchField,
+  SeverityChip,
+  SplitView,
+  StatusChip,
+  longDate,
+  td,
+  th,
+  timeAgo,
+  useDebouncedValue,
+  useOpenParam,
+} from '@/components/admin/AdminBits';
 import { useCursorPager } from '@/components/data-table/useCursorPager';
-import { useIncidents, useIncidentHistory } from '@/lib/queries/useIncidents';
+import { IncidentSeatHighlight } from '@/components/incident/IncidentSeatHighlight';
+import { INCIDENT_TYPE_OPTIONS, SEVERITY_OPTIONS } from '@/components/incident/IncidentForm';
+import { useIncident, useIncidentCounts, useIncidentHistory, useIncidents } from '@/lib/queries/useIncidents';
+import { useExamSessions } from '@/lib/queries/useExamSessions';
 import { useUpdateIncidentStatus } from '@/lib/mutations/useIncidentMutations';
 import { mapError } from '@/lib/error-mapping';
-import { getAvailableActionsForStatus, actionRequiresResolution, INCIDENT_ACTION_LABELS } from '@/lib/incident-workflow';
+import { actionRequiresResolution, getAvailableActionsForStatus, INCIDENT_ACTION_LABELS } from '@/lib/incident-workflow';
+import { useNow } from '@/lib/useNow';
 import type { Incident, IncidentAction, IncidentSeverity, IncidentStatus } from '@/lib/queries/types';
-import { INCIDENT_TYPE_OPTIONS, SEVERITY_OPTIONS } from '@/components/incident/IncidentForm';
-import { IncidentSeatHighlight } from '@/components/incident/IncidentSeatHighlight';
 
-const STATUS_TABS: { value: IncidentStatus | ''; label: string }[] = [
-  { value: '', label: 'All' },
-  { value: 'OPEN', label: 'Open' },
-  { value: 'UNDER_REVIEW', label: 'Under Review' },
-  { value: 'ESCALATED', label: 'Escalated' },
-  { value: 'RESOLVED', label: 'Resolved' },
-  { value: 'DISMISSED', label: 'Dismissed' },
-];
+const STATUS_LABEL: Record<IncidentStatus, string> = {
+  OPEN: 'Open',
+  UNDER_REVIEW: 'Under review',
+  ESCALATED: 'Escalated',
+  RESOLVED: 'Resolved',
+  DISMISSED: 'Dismissed',
+};
 
-function typeLabel(type: string): string {
-  return INCIDENT_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type;
+const typeLabel = (t: string) => INCIDENT_TYPE_OPTIONS.find((o) => o.value === t)?.label ?? t.replace(/_/g, ' ').toLowerCase();
+/** Short, stable reference for an incident ("INC-3F9A"), taken from its id. */
+const incRef = (id: string) => `INC-${id.replace(/-/g, '').slice(0, 4).toUpperCase()}`;
+const studentName = (i: Incident) => i.studentLabel?.replace(/\s*\([^)]*\)$/, '') ?? null;
+const rollNo = (i: Incident) => i.studentLabel?.match(/\(([^)]*)\)$/)?.[1] ?? null;
+const roomSeat = (i: Incident) => [i.roomNumber, i.seatLabel].filter(Boolean).join(' · ') || null;
+
+function stamp(iso: string) {
+  return new Date(iso).toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Kolkata',
+  });
 }
 
-interface PendingAction {
-  action: IncidentAction;
+function Timeline({ incident }: { incident: Incident }) {
+  const { data, isLoading } = useIncidentHistory(incident.id);
+  if (isLoading) return <Skeleton className="h-16 w-full" />;
+  const rows = data ?? [];
+  if (rows.length === 0) return <p className="text-sm text-text-muted">No history yet.</p>;
+  return (
+    <ol className="relative flex flex-col gap-4 border-l border-border pl-5" data-testid="incident-timeline">
+      {rows.map((h, idx) => {
+        const last = idx === rows.length - 1;
+        return (
+          <li key={h.id} className="relative">
+            <span
+              aria-hidden="true"
+              className={cn(
+                'absolute -left-[27px] top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full border-2 bg-surface',
+                last ? 'border-primary-800 bg-primary-800' : 'border-border',
+              )}
+            />
+            <p className="text-sm font-semibold text-text">{h.action === 'CREATE' ? 'Reported' : STATUS_LABEL[h.newStatus]}</p>
+            <p className="font-mono text-xs text-text-muted">{stamp(h.createdAt)}</p>
+            {h.action === 'CREATE' && incident.reportedByName && <p className="mt-0.5 text-xs text-text-muted">by {incident.reportedByName}</p>}
+            {h.resolution && <p className="mt-1 text-sm text-text">{h.resolution}</p>}
+            {h.notes && <p className="mt-1 text-sm text-text-muted">{h.notes}</p>}
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
-function IncidentDetailDrawer({ incident, onClose }: { incident: Incident; onClose: () => void }) {
-  const { data: history, isLoading: historyLoading } = useIncidentHistory(incident.id);
-  const updateStatus = useUpdateIncidentStatus(incident.id);
-  const [pending, setPending] = useState<PendingAction | null>(null);
+function IncidentPanel({ id, fallback, onClose }: { id: string; fallback: Incident | null; onClose: () => void }) {
+  const query = useIncident(id);
+  const incident = query.data ?? fallback;
+  const update = useUpdateIncidentStatus(id);
+  const [pending, setPending] = useState<IncidentAction | null>(null);
   const [resolution, setResolution] = useState('');
   const [notes, setNotes] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
-  const availableActions = getAvailableActionsForStatus(incident.status);
+  if (!incident) {
+    return (
+      <Panel label="Incident" onClose={onClose} header={<p className="text-sm text-text-muted">Incident</p>}>
+        {query.isError ? (
+          <ErrorState title="Couldn't load this incident" description={mapError(query.error).description} onRetry={() => query.refetch()} />
+        ) : (
+          <Skeleton className="h-40 w-full" />
+        )}
+      </Panel>
+    );
+  }
 
-  function openAction(action: IncidentAction) {
-    setPending({ action });
+  const actions = getAvailableActionsForStatus(incident.status);
+  const open = (a: IncidentAction) => {
+    setPending(a);
     setResolution('');
     setNotes('');
     setFormError(null);
-  }
-
-  async function confirmAction() {
+  };
+  async function confirm() {
     if (!pending) return;
-    const requiresResolution = actionRequiresResolution(pending.action);
-    if (requiresResolution && resolution.trim().length === 0) {
-      setFormError('A resolution note is required for this action.');
-      return;
-    }
+    const needs = actionRequiresResolution(pending);
+    if (needs && !resolution.trim()) return setFormError('Write how this was settled.');
     try {
-      await updateStatus.mutateAsync({
-        action: pending.action,
-        resolution: requiresResolution ? resolution : undefined,
-        notes: notes || undefined,
-      });
+      await update.mutateAsync({ action: pending, resolution: needs ? resolution.trim() : undefined, notes: notes.trim() || undefined });
       setPending(null);
     } catch (err) {
       setFormError(mapError(err).description);
     }
   }
+  const destructive = pending === 'DISMISS' || pending === 'ESCALATE';
 
   return (
-    <Drawer open onOpenChange={(open) => !open && onClose()} title="Incident Detail" description={typeLabel(incident.incidentType)}>
-      <div className="flex flex-col gap-4 p-4">
-        <div className="flex items-center gap-2">
-          <StatusBadge status={incident.status} />
-          <StatusBadge status={incident.severity} />
-        </div>
-
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Description</p>
-          <p className="mt-1 text-sm text-text">{incident.description}</p>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3 text-sm">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Exam Session</p>
-            <p className="mt-1 text-text">{incident.examSessionName}</p>
+    <Panel
+      label={`Incident ${incRef(incident.id)}`}
+      onClose={onClose}
+      header={
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-sm font-semibold text-text">{incRef(incident.id)}</span>
+            <SeverityChip severity={incident.severity} />
+            <StatusChip status={incident.status} label={STATUS_LABEL[incident.status]} />
           </div>
-          {incident.roomLabel && (
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Room</p>
-              <p className="mt-1 text-text">{incident.roomLabel}</p>
-            </div>
-          )}
-          {incident.studentLabel && (
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Student</p>
-              <p className="mt-1 text-text">{incident.studentLabel}</p>
-            </div>
-          )}
-          {incident.quizTitle && (
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Quiz</p>
-              <p className="mt-1 text-text">{incident.quizTitle}</p>
-            </div>
-          )}
+          <h2 className="text-xl font-semibold text-text">{typeLabel(incident.incidentType)}</h2>
+          <p className="text-sm text-text-muted">
+            {incident.examSessionName}
+            {incident.roomNumber ? ` · Room ${incident.roomNumber}` : ''}
+          </p>
         </div>
-
-        {incident.resolution && (
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Resolution</p>
-            <p className="mt-1 text-sm text-text">{incident.resolution}</p>
-          </div>
-        )}
-
-        {incident.roomId && incident.seatId && (
-          <div className="border-t border-border pt-4">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">Seat</p>
-            <IncidentSeatHighlight roomId={incident.roomId} seatId={incident.seatId} studentLabel={incident.studentLabel} />
-          </div>
-        )}
-
-        {availableActions.length > 0 && (
-          <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-            {availableActions.map((action) => (
-              <Button key={action} size="sm" variant={action === 'ESCALATE' ? 'destructive' : 'primary'} onClick={() => openAction(action)}>
-                {INCIDENT_ACTION_LABELS[action]}
+      }
+      footer={
+        actions.length > 0 ? (
+          <div className="flex flex-wrap justify-end gap-2" data-testid="incident-actions">
+            {actions.map((a) => (
+              <Button
+                key={a}
+                variant={a === 'RESOLVE' || a === 'INVESTIGATE' ? 'primary' : a === 'ESCALATE' ? 'destructive' : 'secondary'}
+                onClick={() => open(a)}
+              >
+                {INCIDENT_ACTION_LABELS[a]}
               </Button>
             ))}
           </div>
+        ) : undefined
+      }
+    >
+      <div className="flex flex-col gap-6">
+        <section>
+          <Label>What happened</Label>
+          <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-text">{incident.description}</p>
+        </section>
+
+        {incident.studentLabel && (
+          <section className="rounded-lg border border-border p-4" data-testid="incident-student">
+            <div className="flex items-center gap-3">
+              <Avatar name={studentName(incident)} />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-text">{studentName(incident)}</p>
+                <p className="font-mono text-xs text-text-muted">{rollNo(incident)}</p>
+              </div>
+              {roomSeat(incident) && <MonoTag className="ml-auto">{roomSeat(incident)}</MonoTag>}
+            </div>
+            {incident.roomId && incident.seatId && (
+              <div className="mt-4 overflow-x-auto">
+                <IncidentSeatHighlight roomId={incident.roomId} seatId={incident.seatId} studentLabel={incident.studentLabel} />
+              </div>
+            )}
+          </section>
         )}
 
-        <div className="border-t border-border pt-4">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">History</p>
-          {historyLoading && <Skeleton className="h-16 w-full" />}
-          {!historyLoading && (!history || history.length === 0) && (
-            <p className="text-sm text-text-muted">No history yet.</p>
-          )}
-          {!historyLoading && history && history.length > 0 && (
-            <ol className="flex flex-col gap-3">
-              {history.map((h) => (
-                <li key={h.id} className="text-sm">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-text">{h.action}</span>
-                    <span className="text-text-subtle">
-                      {h.previousStatus ? `${h.previousStatus} → ${h.newStatus}` : h.newStatus}
-                    </span>
-                  </div>
-                  {h.resolution && <p className="text-xs text-text-muted">Resolution: {h.resolution}</p>}
-                  {h.notes && <p className="text-xs text-text-muted">Notes: {h.notes}</p>}
-                  <p className="text-[11px] text-text-subtle">{new Date(h.createdAt).toLocaleString()}</p>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
+        <Facts
+          items={[
+            { label: 'Reported by', value: incident.reportedByName ?? '—' },
+            { label: 'Reported', value: <span className="font-mono">{stamp(incident.createdAt)}</span> },
+            { label: 'Quiz', value: incident.quizTitle ?? '—' },
+            { label: 'Room', value: incident.roomLabel ?? '—' },
+          ]}
+        />
+
+        {incident.resolution && (
+          <section className="rounded-lg border border-success-border bg-success-bg p-4">
+            <p className="flex items-center gap-1.5 text-sm font-semibold text-success-text">
+              <Check size={15} aria-hidden="true" /> {incident.status === 'DISMISSED' ? 'Dismissed' : 'Resolved'}
+              {incident.resolvedAt ? ` · ${longDate(incident.resolvedAt)}` : ''}
+            </p>
+            <p className="mt-1 text-sm text-text">{incident.resolution}</p>
+          </section>
+        )}
+
+        <section>
+          <Label>Status timeline</Label>
+          <div className="mt-3 pl-2">
+            <Timeline incident={incident} />
+          </div>
+        </section>
       </div>
 
       {pending && (
         <Modal
           open
-          onOpenChange={(open) => !open && setPending(null)}
-          title={`${INCIDENT_ACTION_LABELS[pending.action]} incident`}
-          description={`This will move the incident from ${incident.status} via ${pending.action}.`}
-          preventDismiss={pending.action === 'DISMISS' || pending.action === 'ESCALATE'}
+          onOpenChange={(o) => !o && setPending(null)}
+          title={`${INCIDENT_ACTION_LABELS[pending]} ${incRef(incident.id)}?`}
+          description={
+            pending === 'INVESTIGATE'
+              ? 'Marks it under review so other admins know someone is on it.'
+              : pending === 'ESCALATE'
+                ? 'Flags it for the disciplinary committee. You can take it back under review later.'
+                : pending === 'RESOLVE'
+                  ? 'Closes the incident. This cannot be reopened.'
+                  : 'Closes the incident as not needing action. This cannot be reopened.'
+          }
+          preventDismiss={destructive}
           footer={
             <>
-              <Button variant="secondary" onClick={() => setPending(null)} disabled={updateStatus.isPending}>
+              <Button variant="secondary" onClick={() => setPending(null)} disabled={update.isPending}>
                 Cancel
               </Button>
-              <Button
-                variant={pending.action === 'DISMISS' || pending.action === 'ESCALATE' ? 'destructive' : 'primary'}
-                onClick={confirmAction}
-                loading={updateStatus.isPending}
-              >
-                {INCIDENT_ACTION_LABELS[pending.action]}
+              <Button variant={destructive ? 'destructive' : 'primary'} onClick={confirm} loading={update.isPending}>
+                {INCIDENT_ACTION_LABELS[pending]}
               </Button>
             </>
           }
         >
           <div className="flex flex-col gap-3">
             {formError && <Alert color="danger">{formError}</Alert>}
-            {actionRequiresResolution(pending.action) && (
+            {actionRequiresResolution(pending) && (
               <Textarea
                 label="Resolution"
                 required
                 value={resolution}
                 onChange={(e) => setResolution(e.target.value)}
-                placeholder="Describe how this incident was resolved."
+                placeholder="How was this settled?"
               />
             )}
             <Textarea
               label="Notes (optional)"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Any additional context for this transition."
+              placeholder="Anything other admins should know."
             />
           </div>
         </Modal>
       )}
-    </Drawer>
+    </Panel>
   );
 }
 
-const PAGE_SIZE = 25;
+type Quick = '' | 'OPEN' | 'UNDER_REVIEW' | 'ESCALATED' | 'CRITICAL' | 'RESOLVED';
 
 /**
- * Admin incident triage — a filtered, cursor-paginated table, not an
- * unbounded per-status kanban board. The old version fetched a flat
- * `limit: 100` and split it into 5 status columns client-side: at 10k+
- * incidents that (a) only ever showed the newest 100 incidents total no
- * matter which status column you looked at, and (b) rendered every one of
- * those 100 as its own card, all at once, with no way to page further.
- * Status/severity are now real server-side filters (`GET /incidents`
- * already supported both — see `incidents.service.ts`'s `list()` — the old
- * UI just never used them), each status tab and severity change resets
- * pagination (`pager.reset()`) since a filter change invalidates any cursor
- * from the previous filter's result set.
+ * Screen 38 — incident triage: live counts as quick filters, search + status / severity / session filters (server-side,
+ * cursor pages), and a side panel with the student's seat, the status timeline and the valid next actions.
  */
 export default function AdminIncidentsPage() {
+  const now = useNow(60_000);
+  const pager = useCursorPager();
+  const [selectedId, setSelectedId] = useOpenParam();
+  const [search, setSearch] = useState('');
   const [status, setStatus] = useState<IncidentStatus | ''>('');
   const [severity, setSeverity] = useState<IncidentSeverity | ''>('');
-  const pager = useCursorPager();
+  const [sessionId, setSessionId] = useState('');
+  const q = useDebouncedValue(search, 300);
 
+  const counts = useIncidentCounts();
+  const sessions = useExamSessions({ all: true });
   const { data, isLoading, isError, refetch, isFetching } = useIncidents({
     status: status || undefined,
     severity: severity || undefined,
+    examSessionId: sessionId || undefined,
+    search: q || undefined,
     cursor: pager.cursor,
-    limit: PAGE_SIZE,
+    limit: 25,
   });
-
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-
   const items = data?.items ?? [];
-  const selected = items.find((i) => i.id === selectedId) ?? null;
+  const c = counts.data;
+  const filtered = !!(q || status || severity || sessionId);
 
-  function onStatusChange(next: IncidentStatus | '') {
-    setStatus(next);
+  const quick: Quick = severity === 'CRITICAL' && !status ? 'CRITICAL' : !severity ? (status as Quick) : ('' as Quick);
+  function pick(v: Quick) {
+    const same = quick === v;
+    setStatus(same || v === 'CRITICAL' ? '' : (v as IncidentStatus));
+    setSeverity(!same && v === 'CRITICAL' ? 'CRITICAL' : '');
+    pager.reset();
+  }
+  const reset =
+    <T,>(set: (v: T) => void) =>
+    (v: T) => {
+      set(v);
+      pager.reset();
+    };
+  function clearFilters() {
+    setSearch('');
+    setStatus('');
+    setSeverity('');
+    setSessionId('');
     pager.reset();
   }
 
-  function onSeverityChange(next: IncidentSeverity | '') {
-    setSeverity(next);
-    pager.reset();
-  }
+  const list = (
+    <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-7">
+      <AdminPageHeader title="Incidents" subtitle="Reports from invigilators during exams. Review, escalate or resolve." />
 
-  const columns: DataTableColumn<Incident>[] = [
-    {
-      key: 'severity',
-      header: 'Severity',
-      render: (i) => (
-        <span className="flex items-center gap-1.5">
-          {i.severity === 'CRITICAL' && <AlertTriangle size={14} className="text-danger-text" aria-hidden="true" />}
-          <StatusBadge status={i.severity} />
-        </span>
-      ),
-    },
-    { key: 'type', header: 'Type', render: (i) => typeLabel(i.incidentType) },
-    { key: 'description', header: 'Description', render: (i) => <span className="line-clamp-1 max-w-xs">{i.description}</span> },
-    { key: 'session', header: 'Exam Session', render: (i) => i.examSessionName },
-    { key: 'room', header: 'Room', render: (i) => i.roomLabel ?? '—' },
-    { key: 'student', header: 'Student', render: (i) => i.studentLabel ?? '—' },
-    { key: 'status', header: 'Status', render: (i) => <StatusBadge status={i.status} /> },
-    { key: 'reported', header: 'Reported', render: (i) => new Date(i.createdAt).toLocaleString() },
-  ];
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Quick filters" data-testid="incident-counts">
+        <FilterPill active={quick === 'OPEN'} onClick={() => pick('OPEN')} count={c?.byStatus.OPEN} tone="warning">
+          Open
+        </FilterPill>
+        <FilterPill active={quick === 'UNDER_REVIEW'} onClick={() => pick('UNDER_REVIEW')} count={c?.byStatus.UNDER_REVIEW} tone="info">
+          Under review
+        </FilterPill>
+        <FilterPill active={quick === 'ESCALATED'} onClick={() => pick('ESCALATED')} count={c?.byStatus.ESCALATED} tone="danger">
+          Escalated
+        </FilterPill>
+        <FilterPill active={quick === 'CRITICAL'} onClick={() => pick('CRITICAL')} count={c?.openCritical} tone="danger">
+          Critical
+        </FilterPill>
+        <FilterPill active={quick === 'RESOLVED'} onClick={() => pick('RESOLVED')} count={c?.resolvedThisWeek} tone="success">
+          Resolved this week
+        </FilterPill>
+      </div>
+
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))]">
+        <SearchField value={search} onChange={reset(setSearch)} label="Search incidents" placeholder="Search roll no, student, room or session…" />
+        <FilterSelect
+          label="Status"
+          value={status}
+          onChange={reset((v: string) => setStatus(v as IncidentStatus | ''))}
+          options={[
+            { value: '', label: 'All statuses' },
+            ...(Object.keys(STATUS_LABEL) as IncidentStatus[]).map((s) => ({ value: s, label: STATUS_LABEL[s] })),
+          ]}
+        />
+        <FilterSelect
+          label="Severity"
+          value={severity}
+          onChange={reset((v: string) => setSeverity(v as IncidentSeverity | ''))}
+          options={[{ value: '', label: 'All severities' }, ...SEVERITY_OPTIONS.map((o) => ({ value: o.value, label: o.label }))]}
+        />
+        <FilterSelect
+          label="Exam session"
+          value={sessionId}
+          onChange={reset(setSessionId)}
+          options={[{ value: '', label: 'All sessions' }, ...(sessions.data?.items ?? []).map((s) => ({ value: s.id, label: s.name }))]}
+        />
+      </div>
+
+      <Box className="overflow-hidden">
+        {isError ? (
+          <div className="p-5">
+            <ErrorState title="Couldn't load incidents" onRetry={() => refetch()} retrying={isFetching} />
+          </div>
+        ) : isLoading ? (
+          <div className="flex flex-col gap-3 p-5">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-2/3" />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-5 py-14 text-center" data-testid="incidents-empty">
+            {filtered ? (
+              <Search size={22} className="text-text-muted" aria-hidden="true" />
+            ) : (
+              <CircleDot size={22} className="text-text-muted" aria-hidden="true" />
+            )}
+            <p className="text-sm text-text">{filtered ? 'No incidents match these filters' : 'No incidents have been reported'}</p>
+            {filtered && (
+              <button type="button" onClick={clearFilters} className="text-sm font-semibold text-primary-800 hover:underline">
+                Clear filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[900px]">
+              <thead className="border-b border-border bg-neutral-50">
+                <tr>
+                  <th className={th}>Severity</th>
+                  <th className={th}>Type</th>
+                  <th className={th}>Student</th>
+                  <th className={th}>Exam session</th>
+                  <th className={th}>Room · seat</th>
+                  <th className={th}>Reported</th>
+                  <th className={th}>Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {items.map((i) => (
+                  <tr
+                    key={i.id}
+                    onClick={() => setSelectedId(i.id)}
+                    data-testid="incident-row"
+                    className={cn(
+                      'cursor-pointer',
+                      i.id === selectedId ? 'bg-primary-50/60' : 'hover:bg-neutral-50',
+                      i.severity === 'CRITICAL' && i.id !== selectedId && 'bg-danger-bg/30',
+                    )}
+                  >
+                    <td className={cn(td, i.severity === 'CRITICAL' && 'border-l-2 border-l-danger-text')}>
+                      <SeverityChip severity={i.severity} />
+                    </td>
+                    <td className={td}>
+                      <button type="button" className="text-left font-semibold text-text hover:underline" onClick={() => setSelectedId(i.id)}>
+                        {typeLabel(i.incidentType)}
+                      </button>
+                      <span className="block font-mono text-xs text-text-muted">{incRef(i.id)}</span>
+                    </td>
+                    <td className={td}>
+                      {i.studentLabel ? (
+                        <>
+                          <span className="block font-mono text-xs text-text-muted">{rollNo(i)}</span>
+                          <span className="block">{studentName(i)}</span>
+                        </>
+                      ) : (
+                        <span className="text-text-muted">—</span>
+                      )}
+                    </td>
+                    <td className={cn(td, 'max-w-[220px] truncate')}>{i.examSessionName}</td>
+                    <td className={td}>{roomSeat(i) ? <MonoTag>{roomSeat(i)}</MonoTag> : <span className="text-text-muted">—</span>}</td>
+                    <td className={cn(td, 'whitespace-nowrap')}>
+                      <span className="block">{i.reportedByName ?? '—'}</span>
+                      <span className="block font-mono text-xs text-text-muted">{timeAgo(i.createdAt, now)}</span>
+                    </td>
+                    <td className={td}>
+                      <span className="flex items-center gap-1.5">
+                        {i.severity === 'CRITICAL' && (i.status === 'OPEN' || i.status === 'ESCALATED') && (
+                          <AlertTriangle size={14} className="text-danger-text" aria-label="Critical and still open" />
+                        )}
+                        <StatusChip status={i.status} label={STATUS_LABEL[i.status]} />
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <Pager
+          page={pager.page}
+          hasPrev={pager.hasPrev}
+          hasNext={!!data?.next_cursor}
+          onPrev={pager.goPrev}
+          onNext={() => pager.goNext(data?.next_cursor)}
+        />
+      </Box>
+    </div>
+  );
 
   return (
-    <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="text-xl font-semibold text-text">Incident Triage</h1>
-        <p className="text-sm text-text-muted">All reported incidents. Filter by status or severity — critical incidents are flagged.</p>
-      </div>
-
-      <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-surface-muted p-1" role="tablist" aria-label="Filter by status">
-        {STATUS_TABS.map((tab) => (
-          <button
-            key={tab.value || 'all'}
-            type="button"
-            role="tab"
-            aria-selected={status === tab.value}
-            onClick={() => onStatusChange(tab.value)}
-            className={cn(
-              'rounded-md px-3 py-1.5 text-sm font-medium transition-colors duration-150 ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
-              status === tab.value ? 'bg-surface text-text shadow-sm' : 'text-text-muted hover:text-text',
-            )}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      <FilterBar>
-        <Select
-          value={severity}
-          onChange={(e) => onSeverityChange(e.target.value as IncidentSeverity | '')}
-          options={[{ value: '', label: 'All severities' }, ...SEVERITY_OPTIONS.map((o) => ({ value: o.value, label: o.label }))]}
-          containerClassName="w-48"
-        />
-      </FilterBar>
-
-      {isError ? (
-        <ErrorState title="Couldn't load incidents" onRetry={() => refetch()} retrying={isFetching} />
-      ) : isLoading && items.length === 0 ? (
-        <Card>
-          <div className="flex flex-col gap-2">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <Skeleton key={i} className="h-10 w-full" />
-            ))}
-          </div>
-        </Card>
-      ) : (
-        <>
-          <DataTable
-            columns={columns}
-            data={items}
-            getRowKey={(i) => i.id}
-            isLoading={isLoading}
-            isError={isError}
-            errorTitle="Couldn't load incidents"
-            emptyTitle="No incidents match these filters"
-            emptyDescription="Try a different status or severity."
-            rowClassName={(i) => (i.severity === 'CRITICAL' ? 'border-l-2 border-l-danger-text bg-danger-bg/40' : undefined)}
-            renderActions={(i) => (
-              <Button size="sm" variant="secondary" onClick={() => setSelectedId(i.id)}>
-                Review
-              </Button>
-            )}
+    <SplitView
+      list={list}
+      onClosePanel={() => setSelectedId(null)}
+      panel={
+        selectedId ? (
+          <IncidentPanel
+            key={selectedId}
+            id={selectedId}
+            fallback={items.find((i) => i.id === selectedId) ?? null}
+            onClose={() => setSelectedId(null)}
           />
-          <Pagination
-            hasNext={!!data?.next_cursor}
-            hasPrev={pager.hasPrev}
-            onNext={() => pager.goNext(data?.next_cursor)}
-            onPrev={pager.goPrev}
-          />
-        </>
-      )}
-
-      {selected && <IncidentDetailDrawer incident={selected} onClose={() => setSelectedId(null)} />}
-    </div>
+        ) : null
+      }
+    />
   );
 }

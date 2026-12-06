@@ -99,6 +99,13 @@ export class RoomsController {
     return this.roomsService.findById(id);
   }
 
+  /** `GET /rooms/{id}/exams` — ADMIN: exams this month and the ones still to come in this room. */
+  @Roles(ROLE.ADMIN)
+  @Get(':id/exams')
+  exams(@Param('id') id: string) {
+    return this.roomsService.examsInRoom(id);
+  }
+
   @Roles(ROLE.ADMIN)
   @Patch(':id')
   update(@Param('id') id: string, @Body() dto: UpdateRoomDto, @CurrentUser() actor: AuthenticatedUser) {

@@ -62,6 +62,7 @@ export class FacultyController {
     @Query('search') search?: string,
     @Query('status') status?: AcademicStatus,
     @Query('department_id') departmentId?: string,
+    @Query('unassigned') unassigned?: string,
   ) {
     return this.facultyService.list({
       cursor,
@@ -69,6 +70,7 @@ export class FacultyController {
       search,
       status,
       departmentId,
+      unassigned: unassigned === 'true',
     });
   }
 

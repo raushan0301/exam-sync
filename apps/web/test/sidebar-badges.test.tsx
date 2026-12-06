@@ -51,7 +51,7 @@ describe('sidebar count badges', () => {
 
     renderWithProviders(<AppShell nav={ADMIN_NAV} hasSidebar>content</AppShell>);
 
-    const link = await screen.findByRole('link', { name: /Approval Queue/ });
+    const link = await screen.findByRole('link', { name: /Approval queue/ });
     expect(await within(link).findByRole('status')).toHaveTextContent('4');
     expect(NAV_SEEN_CALLS).toEqual([]);
   });
@@ -67,7 +67,7 @@ describe('sidebar count badges', () => {
     expect(await within(group).findByRole('status')).toHaveTextContent('4');
     await userEvent.click(group);
     expect(within(group).queryByRole('status')).toBeNull();
-    expect(within(screen.getByRole('link', { name: /Approval Queue/ })).getByRole('status')).toHaveTextContent('4');
+    expect(within(screen.getByRole('link', { name: /Approval queue/ })).getByRole('status')).toHaveTextContent('4');
   });
 
   it('shows the unread count on the student bottom bar', async () => {

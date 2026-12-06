@@ -245,7 +245,7 @@ describe('Admin: suspension request review queue', () => {
     renderWithProviders(<AdminSuspensionRequestsPage />);
 
     expect(await screen.findByText('Midterm Session')).toBeInTheDocument();
-    expect(screen.getByText('Dr. Smith (E001)')).toBeInTheDocument();
+    expect(screen.getByTestId('suspension-row')).toHaveTextContent('Dr. Smith');
     expect(screen.getByText(REASON)).toBeInTheDocument();
     expect(screen.queryByText('Final Session')).not.toBeInTheDocument();
 
@@ -271,15 +271,16 @@ describe('Admin: suspension request review queue', () => {
     setMockSuspensionRequests([makeRequest()]);
     renderWithProviders(<AdminSuspensionRequestsPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /^review$/i }));
-    const drawer = await screen.findByRole('dialog', { name: /suspension request/i });
+    await userEvent.click(await screen.findByTestId('suspension-row'));
+    const drawer = await screen.findByRole('region', { name: /suspension request/i });
     expect(within(drawer).getByText(REASON)).toBeInTheDocument();
-    expect(within(drawer).getByText(/approving cancels this session/i)).toBeInTheDocument();
+    expect(within(drawer).getByText(/what approving does/i)).toBeInTheDocument();
+    expect(within(drawer).getByText(/cancels the session, frees all rooms/i)).toBeInTheDocument();
 
-    await userEvent.type(within(drawer).getByLabelText(/note to the faculty member/i), 'Rebook in November');
-    await userEvent.click(within(drawer).getByRole('button', { name: /approve & suspend session/i }));
+    await userEvent.type(within(drawer).getByLabelText(/note to the faculty/i), 'Rebook in November');
+    await userEvent.click(within(drawer).getByRole('button', { name: /approve and cancel session/i }));
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /suspension request/i })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('region', { name: /suspension request/i })).not.toBeInTheDocument());
     expect(SUSPENSION_REQUESTS[0]).toEqual(expect.objectContaining({ status: 'APPROVED', reviewNote: 'Rebook in November' }));
     expect(EXAM_SESSIONS.find((s) => s.id === 'session-1')?.status).toBe('CANCELLED');
     expect(await screen.findByText(/no requests waiting for review/i)).toBeInTheDocument();
@@ -290,16 +291,18 @@ describe('Admin: suspension request review queue', () => {
     setMockSuspensionRequests([makeRequest()]);
     renderWithProviders(<AdminSuspensionRequestsPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /^review$/i }));
-    const drawer = await screen.findByRole('dialog', { name: /suspension request/i });
-    const decline = within(drawer).getByRole('button', { name: /decline request/i });
+    await userEvent.click(await screen.findByTestId('suspension-row'));
+    const drawer = await screen.findByRole('region', { name: /suspension request/i });
+    await userEvent.click(within(drawer).getByRole('button', { name: /^reject/i }));
+    const modal = await screen.findByRole('dialog', { name: /reject suspension request/i });
+    const decline = within(modal).getByRole('button', { name: /reject request/i });
     expect(decline).toBeDisabled();
 
-    await userEvent.type(within(drawer).getByLabelText(/note to the faculty member/i), 'The exam must go ahead.');
+    await userEvent.type(within(modal).getByLabelText(/note to the faculty/i), 'The exam must go ahead.');
     expect(decline).toBeEnabled();
     await userEvent.click(decline);
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /suspension request/i })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('region', { name: /suspension request/i })).not.toBeInTheDocument());
     expect(SUSPENSION_REQUESTS[0]).toEqual(expect.objectContaining({ status: 'REJECTED', reviewNote: 'The exam must go ahead.' }));
     expect(EXAM_SESSIONS.find((s) => s.id === 'session-1')?.status).toBe('ROOM_ALLOCATION');
   });
@@ -310,9 +313,9 @@ describe('Admin: suspension request review queue', () => {
     setMockSuspensionRequests([makeRequest()]);
     renderWithProviders(<AdminSuspensionRequestsPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /^review$/i }));
-    const drawer = await screen.findByRole('dialog', { name: /suspension request/i });
-    await userEvent.click(within(drawer).getByRole('button', { name: /approve & suspend session/i }));
+    await userEvent.click(await screen.findByTestId('suspension-row'));
+    const drawer = await screen.findByRole('region', { name: /suspension request/i });
+    await userEvent.click(within(drawer).getByRole('button', { name: /approve and cancel session/i }));
 
     expect(await within(drawer).findByText(/cannot be cancelled/i)).toBeInTheDocument();
     expect(SUSPENSION_REQUESTS[0].status).toBe('PENDING');
@@ -324,10 +327,10 @@ describe('Admin: suspension request review queue', () => {
     renderWithProviders(<AdminSuspensionRequestsPage />);
 
     await userEvent.click(await screen.findByRole('tab', { name: /^rejected$/i }));
-    await userEvent.click(await screen.findByRole('button', { name: /^view$/i }));
-    const drawer = await screen.findByRole('dialog', { name: /suspension request/i });
+    await userEvent.click(await screen.findByTestId('suspension-row'));
+    const drawer = await screen.findByRole('region', { name: /suspension request/i });
     expect(within(drawer).getByText(/exam must go ahead/i)).toBeInTheDocument();
     expect(within(drawer).queryByRole('button', { name: /approve/i })).not.toBeInTheDocument();
-    expect(within(drawer).queryByRole('button', { name: /decline/i })).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole('button', { name: /reject/i })).not.toBeInTheDocument();
   });
 });

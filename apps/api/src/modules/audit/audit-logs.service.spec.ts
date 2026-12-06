@@ -58,14 +58,28 @@ describe('AuditLogsService', () => {
     expect(result.items[0]).not.toHaveProperty('actor');
   });
 
-  it('includes the actor relation (email only) in the Prisma query', async () => {
+  it('includes the actor relation (email and role names only) in the Prisma query', async () => {
     const prisma = buildPrismaMock([]);
     const service = new AuditLogsService(prisma);
 
     await service.list({});
 
     const args = prisma.auditLog.findMany.mock.calls[0][0];
-    expect(args.include).toEqual({ actor: { select: { email: true } } });
+    expect(args.include).toEqual({ actor: { select: { email: true, roles: { select: { role: { select: { name: true } } } } } } });
+  });
+
+  it('filters by action, actor email (partial, any case) and request id', async () => {
+    const prisma = buildPrismaMock([]);
+    const service = new AuditLogsService(prisma);
+
+    await service.list({ action: 'UPDATE', actorEmail: 'examcell', requestId: 'req_1' });
+
+    const args = prisma.auditLog.findMany.mock.calls[0][0];
+    expect(args.where).toMatchObject({
+      action: 'UPDATE',
+      requestId: 'req_1',
+      actor: { email: { contains: 'examcell', mode: 'insensitive' } },
+    });
   });
 
   it('orders by createdAt descending (most recent audit activity first)', async () => {

@@ -33,8 +33,17 @@ export class StudentProfileService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getMine(actor: AuthenticatedUser): Promise<StudentProfile> {
+    return this.load({ userId: actor.id });
+  }
+
+  /** `GET /students/{id}/profile` (ADMIN) — the same profile + subjects the student sees. */
+  async getForStudentId(studentId: string): Promise<StudentProfile> {
+    return this.load({ id: studentId });
+  }
+
+  private async load(where: { userId: string } | { id: string }): Promise<StudentProfile> {
     const student = await this.prisma.student.findUnique({
-      where: { userId: actor.id },
+      where,
       select: {
         id: true,
         name: true,

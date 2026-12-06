@@ -29,6 +29,8 @@ export interface ListIncidentsParams {
   status?: IncidentStatus;
   severity?: IncidentSeverity;
   examSessionId?: string;
+  /** Roll number, student name, room number or session name. */
+  search?: string;
 }
 
 /** `Incident` plus resolved display labels for its FK ids — see `list()`'s own comment for why. */
@@ -113,6 +115,31 @@ const ACTION_PAST_TENSE: Record<IncidentAction, string> = {
  * consult — it never notifies the student and is never called by any
  * other code path in this class (ships inert, per that ADR).
  */
+// Joined purely for human-readable labels — the detail panel used to render raw examSessionId/roomId/studentId/quizId
+// UUIDs directly, which told an admin/faculty nothing actionable.
+const LABEL_JOINS = {
+  examSession: { select: { name: true } },
+  room: { select: { building: true, roomNumber: true } },
+  student: { select: { name: true, rollNumber: true } },
+  quiz: { select: { title: true } },
+  seat: { select: { seatLabel: true } },
+  reportedByFaculty: { select: { name: true } },
+} satisfies Prisma.IncidentInclude;
+
+function withLabels(row: Prisma.IncidentGetPayload<{ include: typeof LABEL_JOINS }>): IncidentWithLabels {
+  const { examSession, room, student, quiz, seat, reportedByFaculty, ...incident } = row;
+  return {
+    ...incident,
+    examSessionName: examSession.name,
+    roomLabel: room ? `${room.building} · Room ${room.roomNumber}` : null,
+    studentLabel: student ? `${student.name} (${student.rollNumber})` : null,
+    quizTitle: quiz?.title ?? null,
+    roomNumber: room?.roomNumber ?? null,
+    seatLabel: seat?.seatLabel ?? null,
+    reportedByName: reportedByFaculty?.name ?? null,
+  };
+}
+
 @Injectable()
 export class IncidentsService {
   constructor(
@@ -370,35 +397,42 @@ export class IncidentsService {
         ...(params.status ? { status: params.status } : {}),
         ...(params.severity ? { severity: params.severity } : {}),
         ...(params.examSessionId ? { examSessionId: params.examSessionId } : {}),
+        ...(params.search
+          ? {
+            OR: [
+              { student: { rollNumber: { contains: params.search, mode: 'insensitive' as const } } },
+              { student: { name: { contains: params.search, mode: 'insensitive' as const } } },
+              { room: { roomNumber: { contains: params.search, mode: 'insensitive' as const } } },
+              { examSession: { name: { contains: params.search, mode: 'insensitive' as const } } },
+            ],
+          }
+          : {}),
       },
       orderBy: { createdAt: 'desc' },
-      // Joined purely for human-readable labels below — the detail drawer
-      // used to render raw examSessionId/roomId/studentId/quizId UUIDs
-      // directly, which told an admin/faculty nothing actionable.
-      include: {
-        examSession: { select: { name: true } },
-        room: { select: { building: true, roomNumber: true } },
-        student: { select: { name: true, rollNumber: true } },
-        quiz: { select: { title: true } },
-        seat: { select: { seatLabel: true } },
-        reportedByFaculty: { select: { name: true } },
-      },
+      include: LABEL_JOINS,
       ...cursorFindManyArgs(params.cursor, limit),
     });
-    const withLabels: IncidentWithLabels[] = rows.map((row) => {
-      const { examSession, room, student, quiz, seat, reportedByFaculty, ...incident } = row;
-      return {
-        ...incident,
-        examSessionName: examSession.name,
-        roomLabel: room ? `${room.building} · Room ${room.roomNumber}` : null,
-        studentLabel: student ? `${student.name} (${student.rollNumber})` : null,
-        quizTitle: quiz?.title ?? null,
-        roomNumber: room?.roomNumber ?? null,
-        seatLabel: seat?.seatLabel ?? null,
-        reportedByName: reportedByFaculty?.name ?? null,
-      };
-    });
-    return toPaginatedResult(withLabels, limit);
+    return toPaginatedResult(rows.map(withLabels), limit);
+  }
+
+  /** `GET /incidents/{id}` (ADMIN) — one incident with the same display labels as the list, for `?open=` deep links. */
+  async getWithLabels(id: string): Promise<IncidentWithLabels> {
+    const row = await this.prisma.incident.findUnique({ where: { id }, include: LABEL_JOINS });
+    if (!row) throw new NotFoundException();
+    return withLabels(row);
+  }
+
+  /** `GET /incidents/counts` (ADMIN) — totals for the triage chips: per status, open critical, and resolved in the last 7 days. */
+  async counts(): Promise<{ byStatus: Record<IncidentStatus, number>; openCritical: number; resolvedThisWeek: number }> {
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const [groups, openCritical, resolvedThisWeek] = await Promise.all([
+      this.prisma.incident.groupBy({ by: ['status'], _count: { _all: true } }),
+      this.prisma.incident.count({ where: { severity: 'CRITICAL', status: { in: ['OPEN', 'UNDER_REVIEW', 'ESCALATED'] } } }),
+      this.prisma.incident.count({ where: { status: 'RESOLVED', resolvedAt: { gte: weekAgo } } }),
+    ]);
+    const byStatus = { OPEN: 0, UNDER_REVIEW: 0, ESCALATED: 0, RESOLVED: 0, DISMISSED: 0 } as Record<IncidentStatus, number>;
+    for (const g of groups) byStatus[g.status] = g._count._all;
+    return { byStatus, openCritical, resolvedThisWeek };
   }
 
   /**

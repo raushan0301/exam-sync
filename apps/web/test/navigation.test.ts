@@ -34,13 +34,9 @@ describe('dashboardPathForRole', () => {
 });
 
 describe('nav config data shape', () => {
-  it('ADMIN nav has the Academic Structure group with 4 real links', () => {
-    const group = ADMIN_NAV.find((e) => isNavGroup(e) && e.label === 'Academic Structure');
-    expect(group).toBeTruthy();
-    if (group && isNavGroup(group)) {
-      expect(group.items).toHaveLength(4);
-      expect(group.items.every((i) => !!i.href)).toBe(true);
-    }
+  it('ADMIN nav has one Academic structure page (its tabs cover departments, programs, batches and subjects)', () => {
+    const item = ADMIN_NAV.find((e) => e.label === 'Academic structure');
+    expect(item && !isNavGroup(item) && item.href).toBe('/admin/academic-structure');
   });
 
   it('ADMIN nav does not include Notifications in the sidebar (accessed via header bell)', () => {
@@ -71,11 +67,11 @@ describe('nav config data shape', () => {
     expect(hrefless(STUDENT_NAV)).toEqual([]);
   });
 
-  it('ADMIN nav links System Health to its page, and no longer lists Invigilation/Attendance', () => {
+  it('ADMIN nav links System health to its page, and no longer lists Invigilation/Attendance', () => {
     const labels = ADMIN_NAV.map((e) => e.label);
     expect(labels).not.toContain('Invigilation');
     expect(labels).not.toContain('Attendance');
-    const health = ADMIN_NAV.find((e) => e.label === 'System Health');
+    const health = ADMIN_NAV.find((e) => e.label === 'System health');
     expect(health && !isNavGroup(health) ? health.href : undefined).toBe('/admin/system-health');
   });
 
@@ -84,14 +80,14 @@ describe('nav config data shape', () => {
     expect(rooms && !isNavGroup(rooms) ? rooms.href : undefined).toBe('/admin/rooms');
   });
 
-  it('ADMIN nav Faculty Assignments links to the real page (Milestone 7)', () => {
+  it('ADMIN nav Teaching assignments links to the real page (Milestone 7)', () => {
     const people = ADMIN_NAV.find((e) => e.label === 'People');
-    const faItem = people && isNavGroup(people) ? people.items.find((i) => i.label === 'Faculty Assignments') : undefined;
+    const faItem = people && isNavGroup(people) ? people.items.find((i) => i.label === 'Teaching assignments') : undefined;
     expect(faItem?.href).toBe('/admin/people/faculty-assignments');
   });
 
-  it('ADMIN nav Exam Sessions links to the read-only list page (faculty-lifecycle-ownership change: admin can no longer create sessions)', () => {
-    const examSessions = ADMIN_NAV.find((e) => e.label === 'Exam Sessions');
+  it('ADMIN nav Exam sessions links to the read-only list page (admin can no longer create sessions)', () => {
+    const examSessions = ADMIN_NAV.find((e) => e.label === 'Exam sessions');
     expect(examSessions && !isNavGroup(examSessions) ? examSessions.href : undefined).toBe('/admin/exam-sessions');
   });
 
@@ -100,18 +96,15 @@ describe('nav config data shape', () => {
     expect(examSessions && !isNavGroup(examSessions) ? examSessions.href : undefined).toBe('/faculty/exam-sessions');
   });
 
-  it('ADMIN nav lists Suspension Requests right under Exam Sessions', () => {
+  it('ADMIN nav groups Room requests and Suspension requests under Requests, right after Exam sessions', () => {
     const labels = ADMIN_NAV.map((e) => e.label);
-    expect(labels.indexOf('Suspension Requests')).toBe(labels.indexOf('Exam Sessions') + 1);
-    const item = ADMIN_NAV.find((e) => e.label === 'Suspension Requests');
-    expect(item && !isNavGroup(item) ? item.href : undefined).toBe('/admin/suspension-requests');
-  });
-
-  it('ADMIN nav lists Room Requests right under Suspension Requests', () => {
-    const labels = ADMIN_NAV.map((e) => e.label);
-    expect(labels.indexOf('Room Requests')).toBe(labels.indexOf('Suspension Requests') + 1);
-    const item = ADMIN_NAV.find((e) => e.label === 'Room Requests');
-    expect(item && !isNavGroup(item) ? item.href : undefined).toBe('/admin/room-requests');
+    expect(labels.indexOf('Requests')).toBe(labels.indexOf('Exam sessions') + 1);
+    const group = ADMIN_NAV.find((e) => e.label === 'Requests');
+    const items = group && isNavGroup(group) ? group.items : [];
+    expect(items.map((i) => [i.label, i.href])).toEqual([
+      ['Room requests', '/admin/room-requests'],
+      ['Suspension requests', '/admin/suspension-requests'],
+    ]);
   });
 });
 

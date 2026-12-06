@@ -45,11 +45,20 @@ export class QuizzesController {
     @Query('status') status?: QuizStatus,
     @Query('subject_id') subjectId?: string,
     @Query('faculty_id') facultyId?: string,
+    @Query('department_id') departmentId?: string,
+    @Query('search') search?: string,
   ) {
     return this.quizzesService.list(
-      { cursor, limit: limit ? parseInt(limit, 10) : undefined, status, subjectId, facultyId },
+      { cursor, limit: limit ? parseInt(limit, 10) : undefined, status, subjectId, facultyId, departmentId, search: search?.trim() || undefined },
       actor,
     );
+  }
+
+  /** `GET /quizzes/status-counts` — ADMIN: totals per status for the All quizzes tabs. Registered before `:id`. */
+  @Roles(ROLE.ADMIN)
+  @Get('status-counts')
+  statusCounts() {
+    return this.quizzesService.statusCounts();
   }
 
   /**

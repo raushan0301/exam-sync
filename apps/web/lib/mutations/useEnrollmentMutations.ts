@@ -3,7 +3,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { apiFetch } from '../api-client';
 import { downloadBulkImportTemplate, uploadBulkImportFile } from './bulk-import-helpers';
-import type { ImportJob, StudentSubjectEnrollment } from '../queries/types';
+import type { EnrollmentRow, ImportJob, StudentSubjectEnrollment } from '../queries/types';
 
 export interface CreateEnrollmentInput {
   student_id: string;
@@ -22,8 +22,7 @@ export interface CreateEnrollmentInput {
  */
 export function useCreateEnrollment() {
   return useMutation({
-    mutationFn: (input: CreateEnrollmentInput) =>
-      apiFetch<StudentSubjectEnrollment>('/enrollments', { method: 'POST', body: input }),
+    mutationFn: (input: CreateEnrollmentInput) => apiFetch<StudentSubjectEnrollment>('/enrollments', { method: 'POST', body: input }),
   });
 }
 
@@ -55,5 +54,13 @@ export function useBulkEnroll() {
       });
       return apiFetch<ImportJob>(`/import-jobs/${job_id}`);
     },
+  });
+}
+
+/** PATCH /enrollments/{id} — ADMIN: change an enrollment's status (Drop = `DROPPED`). */
+export function useUpdateEnrollmentStatus() {
+  return useMutation({
+    mutationFn: ({ id, status }: { id: string; status: EnrollmentRow['status'] }) =>
+      apiFetch<StudentSubjectEnrollment>(`/enrollments/${id}`, { method: 'PATCH', body: { status } }),
   });
 }

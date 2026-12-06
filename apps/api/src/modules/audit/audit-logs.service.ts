@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { AuditLog } from '@exam-sync/db';
+import { AuditAction, AuditLog } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   cursorFindManyArgs,
@@ -11,7 +11,13 @@ import {
 /** An AuditLog row with the acting user's email joined in — display-only,
  * doesn't change what's stored (the raw actorId remains the source of
  * truth); resolves the "who is this UUID" readability gap in the admin UI. */
-export type AuditLogWithActor = AuditLog & { actorEmail: string };
+export type AuditLogWithActor = AuditLog & {
+  actorEmail: string;
+  /** The actor's role names (ADMIN / FACULTY / STUDENT) — display only. */
+  actorRoles: string[];
+  /** A readable name for the changed record ("OS Quiz 2", "A-101", "CS301") when its type is one we can resolve. */
+  entityLabel: string | null;
+};
 
 export interface ListAuditLogsParams {
   cursor?: string;
@@ -21,6 +27,10 @@ export interface ListAuditLogsParams {
   actorId?: string;
   dateFrom?: string;
   dateTo?: string;
+  action?: AuditAction;
+  /** Part of the actor's email (case-insensitive). */
+  actorEmail?: string;
+  requestId?: string;
 }
 
 /**
@@ -48,6 +58,9 @@ export class AuditLogsService {
     if (params.entityType) where.entityType = params.entityType;
     if (params.entityId) where.entityId = params.entityId;
     if (params.actorId) where.actorId = params.actorId;
+    if (params.action) where.action = params.action;
+    if (params.requestId) where.requestId = params.requestId;
+    if (params.actorEmail) where.actor = { email: { contains: params.actorEmail, mode: 'insensitive' } };
     if (params.dateFrom || params.dateTo) {
       where.createdAt = {
         ...(params.dateFrom ? { gte: new Date(params.dateFrom) } : {}),
@@ -58,12 +71,54 @@ export class AuditLogsService {
     const rows = await this.prisma.auditLog.findMany({
       where,
       orderBy: { createdAt: 'desc' },
-      include: { actor: { select: { email: true } } },
+      include: { actor: { select: { email: true, roles: { select: { role: { select: { name: true } } } } } } },
       ...cursorFindManyArgs(params.cursor, limit),
     });
 
-    const flattened = rows.map(({ actor, ...row }) => ({ ...row, actorEmail: actor.email }));
+    const labels = await this.entityLabels(rows);
+    const flattened = rows.map(({ actor, ...row }) => ({
+      ...row,
+      actorEmail: actor.email,
+      actorRoles: (actor.roles ?? []).map((r) => r.role.name),
+      entityLabel: labels.get(`${row.entityType}:${row.entityId}`) ?? null,
+    }));
 
     return toPaginatedResult(flattened, limit);
+  }
+
+  /** One query per entity type on the page (never per row) to turn ids into names an admin recognises. */
+  private async entityLabels(rows: { entityType: string; entityId: string }[]): Promise<Map<string, string>> {
+    const idsOf = (type: string) => [...new Set(rows.filter((r) => r.entityType === type).map((r) => r.entityId))];
+    const out = new Map<string, string>();
+    const put = (type: string, items: { id: string; label: string }[]) => items.forEach((i) => out.set(`${type}:${i.id}`, i.label));
+    const p = this.prisma;
+    const jobs: Promise<void>[] = [];
+    const add = (type: string, load: (ids: string[]) => Promise<{ id: string; label: string }[]>) => {
+      const ids = idsOf(type);
+      if (ids.length) jobs.push(load(ids).then((items) => put(type, items)));
+    };
+    add('Quiz', async (ids) => (await p.quiz.findMany({ where: { id: { in: ids } }, select: { id: true, title: true } })).map((x) => ({ id: x.id, label: x.title })));
+    add('Room', async (ids) => (await p.room.findMany({ where: { id: { in: ids } }, select: { id: true, roomNumber: true } })).map((x) => ({ id: x.id, label: x.roomNumber })));
+    add('ExamSession', async (ids) => (await p.examSession.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((x) => ({ id: x.id, label: x.name })));
+    add('Student', async (ids) =>
+      (await p.student.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, rollNumber: true } })).map((x) => ({ id: x.id, label: `${x.rollNumber} · ${x.name}` })),
+    );
+    add('Faculty', async (ids) => (await p.faculty.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((x) => ({ id: x.id, label: x.name })));
+    add('Department', async (ids) => (await p.department.findMany({ where: { id: { in: ids } }, select: { id: true, code: true } })).map((x) => ({ id: x.id, label: x.code })));
+    add('Program', async (ids) => (await p.program.findMany({ where: { id: { in: ids } }, select: { id: true, code: true } })).map((x) => ({ id: x.id, label: x.code })));
+    add('Subject', async (ids) => (await p.subject.findMany({ where: { id: { in: ids } }, select: { id: true, code: true, name: true } })).map((x) => ({ id: x.id, label: `${x.code} · ${x.name}` })));
+    add('Batch', async (ids) =>
+      (await p.batch.findMany({ where: { id: { in: ids } }, select: { id: true, year: true, subsection: true } })).map((x) => ({ id: x.id, label: `${x.year} · ${x.subsection}` })),
+    );
+    add('StudentSubjectEnrollment', async (ids) =>
+      (
+        await p.studentSubjectEnrollment.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, academicYear: true, semester: true, subject: { select: { code: true } }, student: { select: { rollNumber: true } } },
+        })
+      ).map((x) => ({ id: x.id, label: `${x.student.rollNumber} · ${x.subject.code} · ${x.academicYear} Sem ${x.semester}` })),
+    );
+    await Promise.all(jobs);
+    return out;
   }
 }

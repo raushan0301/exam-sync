@@ -25,14 +25,6 @@ import RoomDetailPage from '@/app/admin/rooms/[id]/page';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 
-/** TimeInput renders three <select>s (Hour/Minute/AM-PM) inside a role="group" named by the field's label, instead of a single typeable text field. */
-async function setTimeField(groupName: RegExp, hour12: string, minute: string, period: 'AM' | 'PM') {
-  const group = screen.getByRole('group', { name: groupName });
-  await userEvent.selectOptions(within(group).getByLabelText('Hour'), hour12);
-  await userEvent.selectOptions(within(group).getByLabelText('Minute'), minute);
-  await userEvent.selectOptions(within(group).getByLabelText('AM or PM'), period);
-}
-
 function signInAsAdmin() {
   setTokens(VALID_ACCESS_TOKEN, VALID_REFRESH_TOKEN);
 }
@@ -76,8 +68,9 @@ describe('Rooms list', () => {
 
     renderWithProviders(<RoomsPage />);
 
-    expect(await screen.findByText('101')).toBeInTheDocument();
-    expect(screen.getByText('Main Hall')).toBeInTheDocument();
+    const row = await screen.findByTestId('room-row');
+    expect(within(row).getByText('101')).toBeInTheDocument();
+    expect(within(row).getByText('Main Hall')).toBeInTheDocument();
   });
 
   it('creates a new room', async () => {
@@ -86,9 +79,8 @@ describe('Rooms list', () => {
 
     renderWithProviders(<RoomsPage />);
 
-    await screen.findByText('No rooms yet');
-    const newRoomButtons = screen.getAllByRole('button', { name: /new room/i });
-    await userEvent.click(newRoomButtons[0]);
+    expect(await screen.findByTestId('rooms-empty')).toHaveTextContent(/No rooms yet/);
+    await userEvent.click(screen.getByRole('button', { name: /add room/i }));
 
     const dialog = await screen.findByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText(/building/i), 'North Wing');
@@ -98,9 +90,9 @@ describe('Rooms list', () => {
     await userEvent.type(within(dialog).getByLabelText(/^rows/i), '5');
     await userEvent.type(within(dialog).getByLabelText(/^columns/i), '8');
 
-    await userEvent.click(within(dialog).getByRole('button', { name: /^create$/i }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /^add room$/i }));
 
-    await waitFor(() => expect(screen.getByText('202')).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByTestId('room-row')).getByText('202')).toBeInTheDocument());
   });
 
   it('deactivates a room', async () => {
@@ -109,11 +101,12 @@ describe('Rooms list', () => {
 
     renderWithProviders(<RoomsPage />);
 
-    await screen.findByText('101');
-    await userEvent.click(screen.getByRole('button', { name: /deactivate/i }));
-    await userEvent.click(screen.getByRole('button', { name: /^deactivate$/i }));
+    await screen.findByTestId('room-row');
+    await userEvent.click(screen.getByRole('button', { name: 'Actions for 101' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Deactivate' }));
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^deactivate$/i }));
 
-    await waitFor(() => expect(screen.getByText('Inactive', { selector: 'span' })).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByTestId('room-row')).getByText('Inactive')).toBeInTheDocument());
   });
 });
 
@@ -127,13 +120,11 @@ describe('Room detail', () => {
 
     renderWithProviders(<RoomDetailPage />);
 
-    await screen.findByText(/Room 101/);
-    const seatButton = await screen.findByTitle('A1');
-    await userEvent.click(seatButton);
+    expect(await screen.findByRole('heading', { level: 1, name: '101' })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Seat A1' }));
+    await userEvent.click(within(screen.getByTestId('seat-actions')).getByRole('button', { name: /make inactive/i }));
 
-    await userEvent.click(screen.getByRole('button', { name: /disable seat/i }));
-
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Seat A1/i })).not.toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: 'Seat A1, inactive' })).toBeInTheDocument();
   });
 
   it('creates an availability block', async () => {
@@ -145,16 +136,17 @@ describe('Room detail', () => {
 
     renderWithProviders(<RoomDetailPage />);
 
-    await screen.findByText(/Room 101/);
-    await userEvent.click(screen.getByRole('button', { name: /add block/i }));
+    const card = await screen.findByTestId('blackouts');
+    expect(await within(card).findByText('No blackout times coming up.')).toBeInTheDocument();
 
-    await userEvent.type(screen.getByLabelText(/^date/i), '2026-05-01');
-    await setTimeField(/start time/i, '9', '00', 'AM');
-    await setTimeField(/end time/i, '11', '00', 'AM');
-    await userEvent.type(screen.getByLabelText(/reason/i), 'Maintenance');
+    await userEvent.type(within(card).getByLabelText(/^date/i), '2099-05-01');
+    await userEvent.type(within(card).getByLabelText('Start time'), '09:00');
+    await userEvent.type(within(card).getByLabelText('End time'), '11:00');
+    await userEvent.selectOptions(within(card).getByLabelText(/reason/i), 'Event');
 
-    await userEvent.click(screen.getByRole('button', { name: /^add block$/i }));
+    await userEvent.click(within(card).getByRole('button', { name: /add blackout/i }));
 
-    await waitFor(() => expect(screen.getByText('Maintenance')).toBeInTheDocument());
+    await waitFor(() => expect(within(card).getByText('1 scheduled')).toBeInTheDocument());
+    expect(within(card).getByRole('listitem')).toHaveTextContent(/Event/);
   });
 });

@@ -5,6 +5,7 @@ import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
 import { ImportJobsService } from '../../common/import-jobs/import-jobs.service';
 import { ImportRowResult } from '../../common/import-jobs/import-jobs.types';
+import { cursorFindManyArgs, PaginatedResult, resolveLimit, toPaginatedResult } from '../../common/pagination/paginate';
 import { parseExcelBuffer } from '../../common/bulk-import/parse-excel';
 import { generateExcelTemplate } from '../../common/bulk-import/generate-template';
 import { StudentsService } from '../students';
@@ -20,6 +21,25 @@ import { UpdateEnrollmentDto } from './dto/update-enrollment.dto';
  * ("batch membership alone does NOT grant subject eligibility") and is the
  * most safety-critical piece of this phase — see its tests.
  */
+export interface ListEnrollmentsParams {
+  subjectId?: string;
+  academicYear?: string;
+  semester?: number;
+  batchIds?: string[];
+  status?: EnrollmentStatus;
+  search?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export type EnrollmentRow = StudentSubjectEnrollment & {
+  studentName: string;
+  rollNumber: string;
+  batchLabel: string;
+  subjectCode: string;
+  subjectName: string;
+};
+
 @Injectable()
 export class EnrollmentsService {
   constructor(
@@ -96,6 +116,51 @@ export class EnrollmentsService {
       throw new NotFoundException();
     }
     return enrollment;
+  }
+
+  /**
+   * `GET /enrollments` (ADMIN) — enrollments for the admin's Enrollments page: one subject and term (or any), optionally
+   * narrowed to some batches, a status, and a roll-number / name search. Newest first, cursor-paged; each row carries
+   * the student, batch and subject labels so the page never renders raw ids.
+   */
+  async list(params: ListEnrollmentsParams): Promise<PaginatedResult<EnrollmentRow>> {
+    const limit = resolveLimit(params.limit);
+    const search = params.search?.trim();
+    const rows = await this.prisma.studentSubjectEnrollment.findMany({
+      where: {
+        ...(params.subjectId ? { subjectId: params.subjectId } : {}),
+        ...(params.academicYear ? { academicYear: params.academicYear } : {}),
+        ...(params.semester ? { semester: params.semester } : {}),
+        ...(params.batchIds?.length ? { batchId: { in: params.batchIds } } : {}),
+        ...(params.status ? { status: params.status } : {}),
+        ...(search
+          ? {
+              student: {
+                OR: [
+                  { rollNumber: { contains: search, mode: 'insensitive' as const } },
+                  { name: { contains: search, mode: 'insensitive' as const } },
+                ],
+              },
+            }
+          : {}),
+      },
+      orderBy: { enrolledAt: 'desc' },
+      include: {
+        student: { select: { name: true, rollNumber: true } },
+        batch: { select: { year: true, section: true, subsection: true } },
+        subject: { select: { code: true, name: true } },
+      },
+      ...cursorFindManyArgs(params.cursor, limit),
+    });
+    const mapped = rows.map(({ student, batch, subject, ...e }) => ({
+      ...e,
+      studentName: student.name,
+      rollNumber: student.rollNumber,
+      batchLabel: `${batch.year} · ${batch.subsection}`,
+      subjectCode: subject.code,
+      subjectName: subject.name,
+    }));
+    return toPaginatedResult(mapped, limit);
   }
 
   /**

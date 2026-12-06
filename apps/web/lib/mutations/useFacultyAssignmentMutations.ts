@@ -23,6 +23,7 @@ export function useCreateFacultyAssignment() {
       apiFetch<FacultyAssignment>('/faculty-assignments', { method: 'POST', body: input }),
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.facultyAssignments(variables.faculty_id) });
+      queryClient.invalidateQueries({ queryKey: ['faculty', 'list'] });
     },
   });
 }
@@ -37,6 +38,7 @@ export function useEndFacultyAssignment(facultyId: string) {
     mutationFn: (id: string) => apiFetch<FacultyAssignment>(`/faculty-assignments/${id}`, { method: 'DELETE' }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.facultyAssignments(facultyId) });
+      queryClient.invalidateQueries({ queryKey: ['faculty', 'list'] });
     },
   });
 }

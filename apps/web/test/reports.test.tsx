@@ -1,16 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
-import {
-  SESSION_TOKENS,
-  ADMIN_USER,
-  STUDENT_REFRESH_TOKEN,
-  setMockReportJobs,
-  setReportJobShouldFail,
-  setMockExamSessions,
-} from './msw/handlers';
+import { SESSION_TOKENS, ADMIN_USER, STUDENT_REFRESH_TOKEN, setMockReportJobs, setReportJobShouldFail, setMockExamSessions } from './msw/handlers';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -46,15 +39,12 @@ function seedSessions() {
   ]);
 }
 
-/** The exam session is picked from a dropdown of real sessions (GET /exam-sessions), not typed as a UUID. */
 async function pickSession() {
-  const select = await screen.findByLabelText(/^exam session/i);
-  await waitFor(() => expect(select).toBeEnabled());
-  await userEvent.selectOptions(select, VALID_SESSION_ID);
+  await userEvent.click(await screen.findByRole('radio', { name: /Cyber quiz 1/ }));
 }
 
-describe('Admin: report generation', () => {
-  it('shows polling progress then a download link on completion', async () => {
+describe('Admin: reports (screen 43)', () => {
+  it('generates a report and the Recent reports row moves from queued to a Download link', async () => {
     signInAsAdmin();
     setMockReportJobs({});
     setReportJobShouldFail(false);
@@ -62,19 +52,18 @@ describe('Admin: report generation', () => {
     renderWithProviders(<AdminReportsPage />);
 
     await pickSession();
+    await userEvent.click(screen.getByRole('radio', { name: /Seating plan/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Excel' }));
     await userEvent.click(screen.getByRole('button', { name: /generate report/i }));
 
-    // PENDING/RUNNING indeterminate progress shown while polling
-    expect(await screen.findByText(/report queued|report is generating/i)).toBeInTheDocument();
-
-    // Eventually reaches COMPLETED and exposes a Download button.
-    await waitFor(
-      () => expect(screen.getByRole('button', { name: /^download$/i })).toBeInTheDocument(),
-      { timeout: 10000 },
-    );
+    const table = await screen.findByTestId('recent-reports');
+    expect(await within(table).findByText(/Queued|Generating/)).toBeInTheDocument();
+    expect(within(table).getByText('Seating plan')).toBeInTheDocument();
+    expect(within(table).getByText('XLSX')).toBeInTheDocument();
+    await waitFor(() => expect(within(table).getByRole('button', { name: /download/i })).toBeInTheDocument(), { timeout: 12000 });
   }, 15000);
 
-  it('shows the real error on failure with a working retry', async () => {
+  it('shows the failure reason with a working Retry', async () => {
     signInAsAdmin();
     setMockReportJobs({});
     setReportJobShouldFail(true);
@@ -84,34 +73,46 @@ describe('Admin: report generation', () => {
     await pickSession();
     await userEvent.click(screen.getByRole('button', { name: /generate report/i }));
 
-    expect(
-      await screen.findByText(/no attendance records to export/i, {}, { timeout: 10000 }),
-    ).toBeInTheDocument();
-
-    const retryButton = screen.getByRole('button', { name: /^retry$/i });
-    await userEvent.click(retryButton);
-
-    // Retry clears the active job's status panel back to just the form.
-    expect(screen.queryByText(/no attendance records to export/i)).not.toBeInTheDocument();
+    const table = await screen.findByTestId('recent-reports');
+    expect(await within(table).findByText(/no attendance records to export/i, {}, { timeout: 12000 })).toBeInTheDocument();
     setReportJobShouldFail(false);
+    await userEvent.click(within(table).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3)); // header + failed + retried
   }, 15000);
 
-  it('lists the real exam sessions in the dropdown, labelled by name and date', async () => {
+  it('marks reports requested by the signed-in admin as (You)', async () => {
     signInAsAdmin();
+    setMockReportJobs({
+      j1: {
+        id: 'j1',
+        reportType: 'INCIDENT_REPORT',
+        format: 'CSV',
+        examSessionId: VALID_SESSION_ID,
+        status: 'COMPLETED',
+        resultUrl: '/report-jobs/j1/download',
+        errorMessage: null,
+        pollCount: 3,
+        requestedByAdminId: ADMIN_USER.id,
+        requestedByEmail: ADMIN_USER.email,
+      },
+    });
     seedSessions();
     renderWithProviders(<AdminReportsPage />);
 
-    expect(await screen.findByRole('option', { name: 'Cyber quiz 1 — Exam · 2026-09-22' })).toBeInTheDocument();
+    const table = await screen.findByTestId('recent-reports');
+    expect(await within(table).findByText(`${ADMIN_USER.email} (You)`)).toBeInTheDocument();
+    expect(within(table).getByText('Cyber quiz 1 — Exam')).toBeInTheDocument();
   });
 
-  it('requires choosing an exam session before submitting', async () => {
+  it('keeps Generate disabled until an exam session is picked', async () => {
     signInAsAdmin();
+    setMockReportJobs({});
     seedSessions();
     renderWithProviders(<AdminReportsPage />);
 
-    await screen.findByRole('option', { name: /cyber quiz 1/i });
-    await userEvent.click(screen.getByRole('button', { name: /generate report/i }));
-
-    expect(await screen.findByText(/select an exam session/i)).toBeInTheDocument();
+    await screen.findByRole('radio', { name: /Cyber quiz 1/ });
+    expect(screen.getByRole('button', { name: /generate report/i })).toBeDisabled();
+    await pickSession();
+    expect(screen.getByRole('button', { name: /generate report/i })).toBeEnabled();
   });
 });

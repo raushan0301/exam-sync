@@ -67,6 +67,8 @@ export interface RoomRequestView extends ExamSessionRoomRequest {
   approvedRoomLabels: string[];
   currentRooms: SessionRoomView[];
   studentsToPlace: number;
+  /** Every student assigned to the session (finalized rooms included) — the capacity bar's target. */
+  totalStudents: number;
 }
 
 export interface ExtraRoomsState {
@@ -653,6 +655,7 @@ export class RoomExtensionService {
       approvedRoomLabels: row.approvedRoomIds.map((roomId) => labels.get(roomId) ?? 'a room'),
       currentRooms: this.roomViews(analysis),
       studentsToPlace: analysis.totalAssigned - analysis.finalizedStudents.length,
+      totalStudents: analysis.totalAssigned,
     };
   }
 
