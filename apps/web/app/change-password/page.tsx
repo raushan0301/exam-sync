@@ -13,6 +13,7 @@ import { useIdentity } from '@/lib/identity/IdentityProvider';
 import { useChangePassword } from '@/lib/mutations/useChangePassword';
 import { useLogout } from '@/lib/mutations/useLogout';
 import { ApiError, NetworkError } from '@/lib/api-client';
+import { passwordChecks, passwordStrength } from '@/lib/password-rules';
 
 // Mirrors the backend's ChangePasswordDto (min 8 chars, at least one digit); the live checklist shows the same rules.
 const changePasswordSchema = z
@@ -25,25 +26,6 @@ const changePasswordSchema = z
   .refine((v) => v.new_password !== v.current_password, { message: 'Pick a password different from the current one.', path: ['new_password'] });
 
 type ChangePasswordFormValues = z.infer<typeof changePasswordSchema>;
-
-export function passwordChecks(password: string, current: string, temporary = false) {
-  return [
-    { label: 'At least 8 characters', ok: password.length >= 8 },
-    { label: 'One number', ok: /\d/.test(password) },
-    { label: 'One letter', ok: /[a-z]/i.test(password) },
-    { label: temporary ? 'Not the same as the temporary one' : 'Not the same as the current one', ok: !!password && password !== current },
-  ];
-}
-
-/** 0–3: how many of length ≥ 8, letters+digits, and (length ≥ 12 or a symbol) hold. */
-export function passwordStrength(password: string): number {
-  if (!password) return 0;
-  let score = 0;
-  if (password.length >= 8) score++;
-  if (/\d/.test(password) && /[a-z]/i.test(password)) score++;
-  if (password.length >= 12 || /[^a-z0-9]/i.test(password)) score++;
-  return score;
-}
 
 const STRENGTH = [
   { label: '', bar: 'bg-neutral-200', text: '' },
