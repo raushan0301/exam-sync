@@ -296,7 +296,7 @@ export function AppShell({ nav, hasSidebar, sidebarStorageKey = 'exam_sync_sideb
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-background">
+    <div className="fixed inset-0 flex flex-col bg-background print:static print:h-auto">
       <TopBar
         onMenuClick={() => setMobileOpen(true)}
         showMenuButton={hasSidebar}
@@ -304,7 +304,7 @@ export function AppShell({ nav, hasSidebar, sidebarStorageKey = 'exam_sync_sideb
         collapsed={collapsed}
         showCollapseButton={hasSidebar}
       />
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden print:overflow-visible">
         {hasSidebar && (
           <aside
             className="hidden shrink-0 overflow-y-auto border-r border-border bg-surface py-3 transition-[width] duration-150 ease md:block"
@@ -329,7 +329,7 @@ export function AppShell({ nav, hasSidebar, sidebarStorageKey = 'exam_sync_sideb
           </Drawer>
         )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-6">{children}</main>
+        <main className="min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-6 print:overflow-visible">{children}</main>
       </div>
 
       {!hasSidebar && (

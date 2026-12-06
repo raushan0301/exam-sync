@@ -14,12 +14,14 @@ export interface SeatGridProps<S extends GridSeat> {
   /** Draws one seat. Return `null` to leave the cell blank (e.g. an inactive seat). */
   renderSeat: (seat: S) => ReactNode;
   /** `sm` (32px) for review screens, `lg` (44px) touch targets, `name` (wide 88×44px) for cells showing a student's name. */
-  size?: 'sm' | 'lg' | 'name';
+  size?: 'sm' | 'lg' | 'name' | 'tile';
   /** Shows the "front of the room" bar above the seats. Default true. */
   showFront?: boolean;
+  /** Text of the front bar. Default "Front of the room". */
+  frontLabel?: string;
 }
 
-const CELL_PX = { sm: { w: 32, h: 32 }, lg: { w: 44, h: 44 }, name: { w: 88, h: 44 } } as const;
+const CELL_PX = { sm: { w: 32, h: 32 }, lg: { w: 44, h: 44 }, name: { w: 88, h: 44 }, tile: { w: 80, h: 48 } } as const;
 
 /** Row letter as used in seat labels ("A" for "A12"), if the label starts with letters. */
 function rowLetter(label: string | undefined): string | null {
@@ -32,7 +34,13 @@ function rowLetter(label: string | undefined): string | null {
  * down both sides, and each seat placed at its real row/column, so gaps (missing or inactive seats) stay aligned.
  * Row and column numbers start at 1 (the database's indexes start at 0).
  */
-export function SeatGrid<S extends GridSeat>({ seats, renderSeat, size = 'sm', showFront = true }: SeatGridProps<S>) {
+export function SeatGrid<S extends GridSeat>({
+  seats,
+  renderSeat,
+  size = 'sm',
+  showFront = true,
+  frontLabel = 'Front of the room',
+}: SeatGridProps<S>) {
   if (seats.length === 0) return null;
 
   const minRow = Math.min(...seats.map((s) => s.rowIndex));
@@ -63,7 +71,7 @@ export function SeatGrid<S extends GridSeat>({ seats, renderSeat, size = 'sm', s
             className="flex items-center justify-center rounded border border-neutral-300 bg-neutral-200 text-[10px] font-semibold uppercase tracking-wider text-text-muted"
             style={{ gridColumn: `2 / span ${colCount}`, gridRow: 1 }}
           >
-            Front of the room
+            {frontLabel}
           </div>
         )}
 
@@ -74,12 +82,7 @@ export function SeatGrid<S extends GridSeat>({ seats, renderSeat, size = 'sm', s
           </div>
         ))}
         {Array.from({ length: colCount }, (_, i) => (
-          <div
-            key={`cb${i}`}
-            className={gutter}
-            style={{ gridColumn: i + 2, gridRow: (showFront ? 3 : 2) + rowCount }}
-            aria-hidden="true"
-          >
+          <div key={`cb${i}`} className={gutter} style={{ gridColumn: i + 2, gridRow: (showFront ? 3 : 2) + rowCount }} aria-hidden="true">
             {minCol + i + 1}
           </div>
         ))}
@@ -96,7 +99,13 @@ export function SeatGrid<S extends GridSeat>({ seats, renderSeat, size = 'sm', s
             </span>
           );
           return [
-            <div key={`rl${i}`} className={gutter} style={{ gridColumn: 1, gridRow }} title={`Row ${rowIndex + 1}${letter ? ` (${letter})` : ''}`} aria-hidden="true">
+            <div
+              key={`rl${i}`}
+              className={gutter}
+              style={{ gridColumn: 1, gridRow }}
+              title={`Row ${rowIndex + 1}${letter ? ` (${letter})` : ''}`}
+              aria-hidden="true"
+            >
               {label}
             </div>,
             <div key={`rr${i}`} className={gutter} style={{ gridColumn: colCount + 2, gridRow }} aria-hidden="true">
@@ -124,7 +133,7 @@ export function SeatGrid<S extends GridSeat>({ seats, renderSeat, size = 'sm', s
 }
 
 /** Shared look for one seat box inside `SeatGrid`; callers add colors and click behaviour. */
-export function seatBoxClass(size: 'sm' | 'lg' | 'name' = 'sm'): string {
+export function seatBoxClass(size: 'sm' | 'lg' | 'name' | 'tile' = 'sm'): string {
   return [
     'flex h-full w-full items-center justify-center rounded-md border font-medium transition',
     size === 'name' ? 'px-1 text-center text-[10px] leading-tight' : size === 'lg' ? 'font-mono text-xs' : 'font-mono text-[10px]',

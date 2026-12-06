@@ -34,6 +34,7 @@ import { ExamSessionOwnershipService } from './exam-session-ownership.service';
 import { CreateExamSessionDto } from './dto/create-exam-session.dto';
 import { RescheduleExamSessionDto } from './dto/reschedule-exam-session.dto';
 import { UpdateSessionQuizzesDto } from './dto/update-session-quizzes.dto';
+import { PreviewSessionConflictsDto } from './dto/preview-session-conflicts.dto';
 
 /**
  * Cancelling releases quizzes, rooms, invigilators and seating plans, notifies
@@ -186,9 +187,28 @@ export class ExamSessionsService {
       return toPaginatedResult(rows, limit);
     }
 
+    const ownedSessionIds = await this.scopedSessionIds(actor);
+    if (!ownedSessionIds || ownedSessionIds.length === 0) {
+      return toPaginatedResult([], limit);
+    }
+
+    const rows = await this.prisma.examSession.findMany({
+      ...cursorFindManyArgs(params.cursor, limit),
+      where: { id: { in: ownedSessionIds } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return toPaginatedResult(rows, limit);
+  }
+
+  /**
+   * Ids of the sessions a FACULTY actor may see (own/co-instruct an actively-attached quiz, or created it) — the same
+   * rule as `list` and the access repository. Returns `null` for ADMIN, meaning "every session, unscoped".
+   */
+  async scopedSessionIds(actor: AuthenticatedUser): Promise<string[] | null> {
+    if (actor.roles.includes(ROLE.ADMIN)) return null;
     const actingFaculty = await this.facultyService.findByUserId(actor.id);
     if (!actingFaculty) {
-      return toPaginatedResult([], limit);
+      return [];
     }
 
     // Every currently-active attachment across every session, resolved
@@ -229,16 +249,7 @@ export class ExamSessionsService {
       ownedSessionIds.add(s.id);
     }
 
-    if (ownedSessionIds.size === 0) {
-      return toPaginatedResult([], limit);
-    }
-
-    const rows = await this.prisma.examSession.findMany({
-      ...cursorFindManyArgs(params.cursor, limit),
-      where: { id: { in: [...ownedSessionIds] } },
-      orderBy: { createdAt: 'desc' },
-    });
-    return toPaginatedResult(rows, limit);
+    return [...ownedSessionIds];
   }
 
   /**
@@ -878,6 +889,66 @@ export class ExamSessionsService {
   }
 
   /** `GET /exam-sessions/{id}/conflicts` — dry-run, no commit. Scoped identically to `GET /exam-sessions/{id}` (ADMIN unscoped, FACULTY owner/co-instructor only) — previously ADMIN-only with no scoping check at all. */
+  /**
+   * `POST /exam-sessions/conflict-preview` — a dry run of what attaching these quizzes to a NEW session in this slot
+   * would hit, for the "New exam session" wizard's review step (before anything is created). Runs the same checks as
+   * `attachAndDetachQuizzes`: the faculty must own/co-instruct every quiz (403 otherwise — the result names students),
+   * each must be APPROVED, fit the window and not be attached elsewhere, and then the session-assembly check (shared
+   * students between the quizzes, students busy in an overlapping session). Writes nothing.
+   */
+  async previewConflicts(dto: PreviewSessionConflictsDto, actor: AuthenticatedUser): Promise<ConflictCheckResult> {
+    this.assertMinimumLength(dto.start_time, dto.end_time);
+    const sessionDate = this.toDate(dto.session_date);
+    const startTime = this.toTime(dto.start_time);
+    const endTime = this.toTime(dto.end_time);
+    const hard: ConflictDetail[] = [];
+    const assemblable: string[] = [];
+
+    for (const quizId of dto.quiz_ids) {
+      const quiz = await this.quizzesService.findById(quizId);
+      if (!(await this.quizOwnershipService.isOwnerOrCoInstructor(quiz, actor))) {
+        throw new ForbiddenException(`You do not own or co-instruct quiz "${quiz.title}".`);
+      }
+      if (quiz.status !== QuizStatus.APPROVED) {
+        hard.push({
+          type: 'UNAPPROVED_QUIZ',
+          quizId,
+          message: `Quiz "${quiz.title}" is in status "${quiz.status}", not APPROVED, and cannot be attached (BR-011/BR-017).`,
+        });
+        continue;
+      }
+      const tooLong = this.quizTooLong(quiz, startTime, endTime);
+      if (tooLong) {
+        hard.push(tooLong);
+        continue;
+      }
+      const activeElsewhere = await this.prisma.examSessionQuiz.findFirst({ where: { quizId, isActiveAttachment: true } });
+      if (activeElsewhere) {
+        hard.push({
+          type: 'QUIZ_ALREADY_ATTACHED_ELSEWHERE',
+          quizId,
+          message: `Quiz "${quiz.title}" is already actively attached to a different exam session (BR-053).`,
+        });
+        continue;
+      }
+      assemblable.push(quizId);
+    }
+
+    if (assemblable.length > 0) {
+      const assembly = await this.conflictEngine.checkSessionAssembly({
+        // No session exists yet: a nil id never matches, so every overlapping session counts.
+        examSessionId: '00000000-0000-0000-0000-000000000000',
+        quizIds: assemblable,
+        sessionDate,
+        startTime,
+        endTime,
+      });
+      hard.push(...assembly.hard);
+      return { hard, warnings: assembly.warnings };
+    }
+    return { hard, warnings: [] };
+  }
+
   async getConflicts(id: string, actor: AuthenticatedUser): Promise<ConflictCheckResult> {
     const session = await this.findByIdScoped(id, actor);
     const attachedQuizIds = (

@@ -6,6 +6,7 @@ import {
   Prisma,
   QuizStudentAssignment,
   QuizStudentAssignmentStatus,
+  SeatingPlanStatus,
 } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { runSerializable } from '../../common/prisma/serializable-transaction';
@@ -20,12 +21,54 @@ import { QuizzesService } from '../quiz';
 import { StudentsService } from '../students';
 import { EnrollmentsService } from '../enrollment';
 import { AddRosterEntryDto } from './dto/add-roster-entry.dto';
+import { AddRosterEntriesDto } from './dto/add-roster-entries.dto';
 import { ROSTER_CHANGEABLE_STATUSES, assertNoFinalizedSeating, clearGeneratedSeating, releaseListedPlace, reserveRoomSpace } from './roster-seating-guards';
 import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
 import { RemoveRosterEntryDto } from './dto/remove-roster-entry.dto';
 
 /** Either the top-level PrismaService or an interactive-transaction client. */
 type PrismaOrTx = PrismaService | Prisma.TransactionClient;
+
+export type RosterView = 'all' | 'active' | 'detained' | 'removed';
+export const ROSTER_VIEWS: RosterView[] = ['all', 'active', 'detained', 'removed'];
+
+export type RosterRow = QuizStudentAssignment & {
+  quizTitle: string;
+  subjectCode: string;
+  studentName: string;
+  studentRollNumber: string;
+  batchLabel: string;
+  seat: { room: string; seatLabel: string; finalized: boolean } | null;
+};
+export type RosterPage = PaginatedResult<RosterRow> & { counts: { all: number; active: number; detained: number; removed: number } };
+
+export interface RosterCandidates {
+  batches: { id: string; label: string; total: number; onRoster: number }[];
+  students: { id: string; name: string; rollNumber: string; batchId: string; batchLabel: string; onRoster: boolean; otherQuizTitle: string | null }[];
+}
+
+export interface RosterSkip {
+  student_id: string;
+  name: string | null;
+  roll_number: string | null;
+  reason: 'NOT_FOUND' | 'NOT_ELIGIBLE' | 'CLASH' | 'OTHER_QUIZ';
+  message: string;
+}
+export interface AddRosterEntriesResult {
+  added: number;
+  already_on_roster: number;
+  skipped: RosterSkip[];
+}
+
+/** "2024 A/A1" — year, section, and the subsection when it differs (same as the quiz list). */
+function batchLabel(batch: { year: string; section: string; subsection: string }): string {
+  return `${batch.year} ${batch.section}${batch.subsection && batch.subsection !== batch.section ? `/${batch.subsection}` : ''}`;
+}
+
+/** Room number alone when it already names the block ("A-101"), else "Building 101" (same rule as the overview). */
+function roomLabel(room: { building: string; roomNumber: string }): string {
+  return /[a-z]/i.test(room.roomNumber) ? room.roomNumber : `${room.building} ${room.roomNumber}`;
+}
 
 /** Chunk size for the assignment-generation loop (EC-034: "chunked into sub-transactions ... e.g., batches of 500" — the doc gives this as an example, not a mandated exact number; 200 keeps each transaction small while still batching). */
 const ASSIGNMENT_CHUNK_SIZE = 200;
@@ -316,37 +359,263 @@ export class StudentAssignmentService {
   async getRoster(
     examSessionId: string,
     actor: AuthenticatedUser,
-    params: PaginationParams & { status?: QuizStudentAssignmentStatus; detained?: boolean },
-  ): Promise<PaginatedResult<QuizStudentAssignment & { quizTitle: string; studentName: string; studentRollNumber: string }>> {
+    params: PaginationParams & { status?: QuizStudentAssignmentStatus; detained?: boolean; view?: RosterView; q?: string },
+  ): Promise<RosterPage> {
     await this.examSessionsService.findByIdScoped(examSessionId, actor);
 
     const limit = resolveLimit(params.limit);
-    const rows = await this.prisma.quizStudentAssignment.findMany({
-      where: {
-        examSessionId,
-        ...(params.status ? { status: params.status } : {}),
-        ...(params.detained === undefined ? {} : { detainedAt: params.detained ? { not: null } : null }),
-      },
-      orderBy: { id: 'asc' },
-      // Joined for display labels below. Session cancellation detaches
-      // every quiz (`isActiveAttachment: false`), so a roster row's quiz
-      // can no longer be found in the exam session's own `quizzes` list —
-      // the frontend previously cross-referenced that list and fell back
-      // to the raw quizId once it came up empty. Reading the title
-      // straight off this row's own quiz relation instead means it stays
-      // correct regardless of the quiz's current attachment state.
-      include: {
-        quiz: { select: { title: true } },
-        student: { select: { name: true, rollNumber: true } },
-      },
-      ...cursorFindManyArgs(params.cursor, limit),
+    const q = params.q?.trim();
+    const viewWhere: Prisma.QuizStudentAssignmentWhereInput =
+      params.view === 'active'
+        ? { status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null }
+        : params.view === 'detained'
+          ? { status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: { not: null } }
+          : params.view === 'removed'
+            ? { status: QuizStudentAssignmentStatus.CANCELLED }
+            : params.view === 'all'
+              ? { status: { not: QuizStudentAssignmentStatus.CANCELLED } }
+              : {};
+    const where: Prisma.QuizStudentAssignmentWhereInput = {
+      examSessionId,
+      ...viewWhere,
+      ...(params.status ? { status: params.status } : {}),
+      ...(params.detained === undefined ? {} : { detainedAt: params.detained ? { not: null } : null }),
+      ...(q
+        ? {
+            student: {
+              OR: [{ name: { contains: q, mode: 'insensitive' } }, { rollNumber: { contains: q, mode: 'insensitive' } }],
+            },
+          }
+        : {}),
+    };
+
+    const [rows, grouped] = await Promise.all([
+      this.prisma.quizStudentAssignment.findMany({
+        where,
+        // Roll-number order (id breaks ties so the cursor stays stable).
+        orderBy: [{ student: { rollNumber: 'asc' } }, { id: 'asc' }],
+        // Labels come from this row's own quiz/student relations, so they stay right after a quiz is detached.
+        include: {
+          quiz: { select: { title: true, subject: { select: { code: true } } } },
+          student: { select: { name: true, rollNumber: true, batch: { select: { year: true, section: true, subsection: true } } } },
+        },
+        ...cursorFindManyArgs(params.cursor, limit),
+      }),
+      this.prisma.quizStudentAssignment.groupBy({
+        by: ['status'],
+        where: { examSessionId },
+        _count: { _all: true },
+      }),
+    ]);
+    const detainedCount = await this.prisma.quizStudentAssignment.count({
+      where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: { not: null } },
     });
+    const countOf = (status: QuizStudentAssignmentStatus) => grouped.find((g) => g.status === status)?._count._all ?? 0;
+    const removed = countOf(QuizStudentAssignmentStatus.CANCELLED);
+    const all = grouped.reduce((sum, g) => sum + g._count._all, 0) - removed;
+
+    // Seats from the seating generated so far (validated or finalized), so faculty see where each student sits.
+    const page = rows.slice(0, limit);
+    const seated = page.filter((r) => r.status === QuizStudentAssignmentStatus.ASSIGNED && !r.detainedAt);
+    const seats = seated.length
+      ? await this.prisma.seatingAssignment.findMany({
+          where: {
+            studentId: { in: seated.map((r) => r.studentId) },
+            seatingPlan: { examSessionId, status: { in: [SeatingPlanStatus.VALIDATED, SeatingPlanStatus.FINALIZED] } },
+          },
+          select: {
+            studentId: true,
+            quizId: true,
+            seat: { select: { seatLabel: true } },
+            seatingPlan: { select: { status: true, room: { select: { building: true, roomNumber: true } } } },
+          },
+        })
+      : [];
+    const seatFor = new Map(seats.map((s) => [`${s.quizId}|${s.studentId}`, s]));
+
     const withLabels = rows.map((row) => {
       const { quiz, student, ...assignment } = row;
-      return { ...assignment, quizTitle: quiz.title, studentName: student.name, studentRollNumber: student.rollNumber };
+      const seat = assignment.detainedAt ? undefined : seatFor.get(`${row.quizId}|${row.studentId}`);
+      return {
+        ...assignment,
+        quizTitle: quiz.title,
+        subjectCode: quiz.subject.code,
+        studentName: student.name,
+        studentRollNumber: student.rollNumber,
+        batchLabel: batchLabel(student.batch),
+        seat: seat
+          ? {
+              room: roomLabel(seat.seatingPlan.room),
+              seatLabel: seat.seat.seatLabel,
+              finalized: seat.seatingPlan.status === SeatingPlanStatus.FINALIZED,
+            }
+          : null,
+      };
     });
 
-    return toPaginatedResult(withLabels, limit);
+    return { ...toPaginatedResult(withLabels, limit), counts: { all, active: all - detainedCount, detained: detainedCount, removed } };
+  }
+
+  /**
+   * `GET /exam-sessions/{id}/roster/candidates?quiz_id=` — who could be added to one attached quiz: every student eligible
+   * for it (BR-005), grouped by section, each flagged when already on this quiz's roster or sitting another quiz of this
+   * session. Clashes with other exams are only found when adding (they are skipped and reported then).
+   */
+  async getRosterCandidates(examSessionId: string, quizId: string, actor: AuthenticatedUser): Promise<RosterCandidates> {
+    await this.examSessionsService.findById(examSessionId);
+    if (!(await this.examSessionOwnershipService.isOwnerOrCoInstructor(examSessionId, actor))) {
+      throw new NotFoundException();
+    }
+    const attachment = await this.prisma.examSessionQuiz.findFirst({ where: { examSessionId, quizId, isActiveAttachment: true } });
+    if (!attachment) {
+      throw new NotFoundException('Quiz is not actively attached to this exam session.');
+    }
+    const quiz = await this.quizzesService.findById(quizId);
+    const batchIds = await this.quizzesService.getBatchIds(quizId);
+    const eligibleIds = await this.enrollmentsService.findEligibleStudentIds(quiz.subjectId, batchIds, quiz.academicYear, quiz.semester);
+
+    const [students, sitting] = await Promise.all([
+      eligibleIds.length
+        ? this.prisma.student.findMany({
+            where: { id: { in: eligibleIds } },
+            orderBy: { rollNumber: 'asc' },
+            select: { id: true, name: true, rollNumber: true, batchId: true, batch: { select: { year: true, section: true, subsection: true } } },
+          })
+        : Promise.resolve([]),
+      this.prisma.quizStudentAssignment.findMany({
+        where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED },
+        select: { studentId: true, quizId: true, quiz: { select: { title: true } } },
+      }),
+    ]);
+    const sittingByStudent = new Map(sitting.map((s) => [s.studentId, s]));
+
+    const batches = new Map<string, { id: string; label: string; total: number; onRoster: number }>();
+    const items = students.map((s) => {
+      const label = batchLabel(s.batch);
+      const entry = batches.get(s.batchId) ?? { id: s.batchId, label, total: 0, onRoster: 0 };
+      const here = sittingByStudent.get(s.id);
+      const onRoster = here?.quizId === quizId;
+      entry.total += 1;
+      if (onRoster) entry.onRoster += 1;
+      batches.set(s.batchId, entry);
+      return {
+        id: s.id,
+        name: s.name,
+        rollNumber: s.rollNumber,
+        batchId: s.batchId,
+        batchLabel: label,
+        onRoster,
+        otherQuizTitle: here && !onRoster ? here.quiz.title : null,
+      };
+    });
+
+    return { batches: [...batches.values()].sort((a, b) => a.label.localeCompare(b.label)), students: items };
+  }
+
+  /**
+   * `POST /exam-sessions/{id}/roster` — add many students to one attached quiz at once. Same rules as the single add
+   * (eligibility, BR-019 clashes with other exams and with this session's other quizzes, room space, seating cleared),
+   * but students who can't be added are skipped and reported instead of failing the whole request.
+   */
+  async addRosterEntries(examSessionId: string, dto: AddRosterEntriesDto, actor: AuthenticatedUser): Promise<AddRosterEntriesResult> {
+    const session = await this.examSessionsService.findById(examSessionId);
+    if (!(await this.examSessionOwnershipService.isOwnerOrCoInstructor(examSessionId, actor))) {
+      throw new NotFoundException();
+    }
+    if (session.status === ExamSessionStatus.CANCELLED) {
+      throw new ConflictException('Exam session is CANCELLED and its roster cannot be modified.');
+    }
+    if (!ROSTER_CHANGEABLE_STATUSES.includes(session.status)) {
+      throw new ConflictException('Students can only be added before seating is finalized. This session is already past that step.');
+    }
+    const attachment = await this.prisma.examSessionQuiz.findFirst({
+      where: { examSessionId, quizId: dto.quiz_id, isActiveAttachment: true },
+    });
+    if (!attachment) {
+      throw new NotFoundException('Quiz is not actively attached to this exam session.');
+    }
+
+    const quiz = await this.quizzesService.findById(dto.quiz_id);
+    const batchIds = await this.quizzesService.getBatchIds(dto.quiz_id);
+    const eligible = new Set(
+      await this.enrollmentsService.findEligibleStudentIds(quiz.subjectId, batchIds, quiz.academicYear, quiz.semester),
+    );
+    const students = await this.prisma.student.findMany({
+      where: { id: { in: dto.student_ids } },
+      select: { id: true, name: true, rollNumber: true },
+    });
+    const studentById = new Map(students.map((s) => [s.id, s]));
+    const skipped: RosterSkip[] = [];
+    const skip = (studentId: string, reason: RosterSkip['reason'], message: string) => {
+      const s = studentById.get(studentId);
+      skipped.push({ student_id: studentId, name: s?.name ?? null, roll_number: s?.rollNumber ?? null, reason, message });
+    };
+
+    const existing = await this.prisma.quizStudentAssignment.findMany({
+      where: { quizId: dto.quiz_id, studentId: { in: dto.student_ids } },
+    });
+    const existingByStudent = new Map(existing.map((e) => [e.studentId, e]));
+    let alreadyOnRoster = 0;
+    const candidates: string[] = [];
+    for (const id of dto.student_ids) {
+      if (!studentById.has(id)) skip(id, 'NOT_FOUND', 'Student not found.');
+      else if (!eligible.has(id)) skip(id, 'NOT_ELIGIBLE', `Not enrolled in the subject or sections of "${quiz.title}" (BR-005).`);
+      else if (existingByStudent.get(id)?.status === QuizStudentAssignmentStatus.ASSIGNED && existingByStudent.get(id)?.examSessionId === examSessionId)
+        alreadyOnRoster += 1;
+      else candidates.push(id);
+    }
+
+    const added = candidates.length
+      ? await runSerializable(
+          this.prisma,
+          async (tx) => {
+            const conflicts = await this.conflictEngine.checkSessionAssembly(
+              { examSessionId, quizIds: [dto.quiz_id], sessionDate: session.sessionDate, startTime: session.startTime, endTime: session.endTime },
+              tx,
+            );
+            const clashMessage = new Map(
+              conflicts.hard.filter((d) => d.type === 'STUDENT_OVERLAP' && d.studentId).map((d) => [d.studentId!, d.message]),
+            );
+            const otherHere = await tx.quizStudentAssignment.findMany({
+              where: { examSessionId, studentId: { in: candidates }, status: QuizStudentAssignmentStatus.ASSIGNED, quizId: { not: dto.quiz_id } },
+              select: { studentId: true, quiz: { select: { title: true } } },
+            });
+            const otherQuizOf = new Map(otherHere.map((o) => [o.studentId, o.quiz.title]));
+            const toAdd: string[] = [];
+            for (const id of candidates) {
+              const clash = clashMessage.get(id);
+              const other = otherQuizOf.get(id);
+              if (clash) skip(id, 'CLASH', clash);
+              else if (other) skip(id, 'OTHER_QUIZ', `Already sits "${other}" in this exam session (BR-019).`);
+              else toAdd.push(id);
+            }
+            if (toAdd.length === 0) return 0;
+
+            await assertNoFinalizedSeating(tx, examSessionId, 'students can no longer be added');
+            await reserveRoomSpace(tx, this.roomHolds, examSessionId, toAdd.map((studentId) => ({ quizId: dto.quiz_id, studentId })), 'added');
+            for (const studentId of toAdd) {
+              const before = existingByStudent.get(studentId);
+              const created = await this.upsertAssignment(dto.quiz_id, examSessionId, studentId, tx);
+              await this.auditHook.record(
+                {
+                  actor,
+                  action: before ? 'REACTIVATE' : 'CREATE',
+                  entityType: 'QuizStudentAssignment',
+                  entityId: created.id,
+                  oldValue: before ?? undefined,
+                  newValue: created,
+                },
+                tx,
+              );
+            }
+            await clearGeneratedSeating(tx, examSessionId);
+            return toAdd.length;
+          },
+          { maxWait: 10_000, timeout: 60_000 },
+        )
+      : 0;
+
+    return { added, already_on_roster: alreadyOnRoster, skipped };
   }
 
   /**

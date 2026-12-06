@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../api-client';
 import { queryKeys } from '../queries/queryKeys';
-import type { AssignStudentsResult, DetainReason, RosterEntry } from '../queries/types';
+import type { AddRosterEntriesResult, AssignStudentsResult, DetainReason, RosterEntry } from '../queries/types';
 
 /**
  * POST /exam-sessions/{id}/assign-students — ADMIN only, no body. Despite
@@ -34,6 +34,16 @@ export function useAddRosterEntry(examSessionId: string) {
         method: 'POST',
         body: { quiz_id },
       }),
+    onSuccess: () => invalidateAfterRosterChange(queryClient, examSessionId),
+  });
+}
+
+/** POST /exam-sessions/{id}/roster — FACULTY. Add many students to one quiz; ones that can't be added come back as skipped. */
+export function useAddRosterEntries(examSessionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { quiz_id: string; student_ids: string[] }) =>
+      apiFetch<AddRosterEntriesResult>(`/exam-sessions/${examSessionId}/roster`, { method: 'POST', body: input }),
     onSuccess: () => invalidateAfterRosterChange(queryClient, examSessionId),
   });
 }

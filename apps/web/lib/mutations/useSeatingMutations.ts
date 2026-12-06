@@ -40,6 +40,8 @@ export function useGenerateSeating(examSessionId: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.examSession(examSessionId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.seatingPlan(data.seating_plan_id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.seatingJob(data.job_id) });
+      // The room tabs read each room's current plan — a new or replaced plan changes it.
+      queryClient.invalidateQueries({ queryKey: ['seating-plans', 'current', examSessionId] });
     },
   });
 }
@@ -64,6 +66,8 @@ export function useRegenerateSeating(examSessionId: string) {
       queryClient.invalidateQueries({ queryKey: queryKeys.examSession(examSessionId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.seatingPlan(data.seating_plan_id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.seatingJob(data.job_id) });
+      // The room tabs read each room's current plan — a new or replaced plan changes it.
+      queryClient.invalidateQueries({ queryKey: ['seating-plans', 'current', examSessionId] });
     },
   });
 }
@@ -93,8 +97,7 @@ export function useRegenerateSeating(examSessionId: string) {
 export function useFinalizeSeatingPlan(examSessionId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (planId: string) =>
-      apiFetch<SeatingPlan>(`/seating-plans/${planId}/finalize`, { method: 'POST' }),
+    mutationFn: (planId: string) => apiFetch<SeatingPlan>(`/seating-plans/${planId}/finalize`, { method: 'POST' }),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: queryKeys.examSession(examSessionId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.seatingPlan(data.id) });
@@ -103,8 +106,7 @@ export function useFinalizeSeatingPlan(examSessionId: string) {
 }
 
 /** BR-026's exact message substring — used to distinguish the two finalize 409 cases. */
-export const FINALIZE_HARD_VIOLATIONS_MESSAGE =
-  'This seating plan has hard constraint violations and cannot be finalized (BR-026).';
+export const FINALIZE_HARD_VIOLATIONS_MESSAGE = 'This seating plan has hard constraint violations and cannot be finalized (BR-026).';
 
 export function isFinalizeHardViolations409(err: unknown): boolean {
   return (

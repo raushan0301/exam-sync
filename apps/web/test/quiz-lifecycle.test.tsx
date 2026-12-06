@@ -36,6 +36,7 @@ let currentQuizId = 'quiz-1';
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push, replace: push }),
   useParams: () => ({ id: currentQuizId }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 import FacultyQuizzesPage from '@/app/faculty/quizzes/page';
@@ -92,7 +93,7 @@ function makeQuiz(overrides: Partial<MockQuiz> = {}): MockQuiz {
 }
 
 describe('Quiz list', () => {
-  it('loads quizzes and filters by status', async () => {
+  it('loads quizzes, counts them per status tab and filters by tab and search', async () => {
     await loginAs('faculty@exam-sync.test');
     seedSubjectAndBatch();
     setMockQuizzes([
@@ -104,27 +105,42 @@ describe('Quiz list', () => {
 
     expect(await screen.findByText('Draft Quiz')).toBeInTheDocument();
     expect(screen.getByText('Approved Quiz')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /All\s*2/ })).toHaveAttribute('aria-selected', 'true');
 
     const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText('Filter by status'), 'DRAFT');
-
-    await waitFor(() => expect(screen.queryByText('Approved Quiz')).not.toBeInTheDocument());
+    await user.click(screen.getByRole('tab', { name: /Draft\s*1/ }));
+    expect(screen.queryByText('Approved Quiz')).not.toBeInTheDocument();
     expect(screen.getByText('Draft Quiz')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: /All/ }));
+    await user.type(screen.getByPlaceholderText('Search quizzes or subject codes'), 'approved');
+    expect(screen.getByText('Approved Quiz')).toBeInTheDocument();
+    expect(screen.queryByText('Draft Quiz')).not.toBeInTheDocument();
+
+    await user.clear(screen.getByPlaceholderText('Search quizzes or subject codes'));
+    await user.type(screen.getByPlaceholderText('Search quizzes or subject codes'), 'nothing like this');
+    await user.click(await screen.findByRole('button', { name: 'Clear filters' }));
+    expect(screen.getAllByTestId('quiz-row')).toHaveLength(2);
   });
-  it('lists a rejected quiz under History, not with the active quizzes', async () => {
+
+  it("shows the admin's reason and a resubmit link on a rejected quiz", async () => {
     await loginAs('faculty@exam-sync.test');
     seedSubjectAndBatch();
-    setMockQuizzes([
-      makeQuiz({ id: 'q-draft', title: 'Draft Quiz', status: 'DRAFT' }),
-      makeQuiz({ id: 'q-rejected', title: 'Rejected Quiz', status: 'REJECTED' }),
-    ]);
+    setMockQuizzes([makeQuiz({ id: 'q-rejected', title: 'Rejected Quiz', status: 'REJECTED', rejectionReason: 'Section B missing' })]);
 
     renderWithProviders(<FacultyQuizzesPage />);
 
-    const historyHeading = await screen.findByRole('heading', { name: 'History' });
-    const historyCard = historyHeading.closest('div')!.parentElement!;
-    expect(within(historyCard).getByText('Rejected Quiz')).toBeInTheDocument();
-    expect(within(historyCard).queryByText('Draft Quiz')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('rejection-reason')).toHaveTextContent('Admin reason: Section B missing');
+    expect(screen.getByRole('link', { name: 'Fix and resubmit' })).toHaveAttribute('href', '/faculty/quizzes/q-rejected?edit=1');
+  });
+
+  it('shows the first-quiz empty state', async () => {
+    await loginAs('faculty@exam-sync.test');
+    setMockQuizzes([]);
+
+    renderWithProviders(<FacultyQuizzesPage />);
+
+    expect(await screen.findByTestId('quizzes-empty')).toHaveTextContent('No quizzes yet');
   });
 });
 
@@ -145,10 +161,10 @@ describe('Create quiz', () => {
     await user.clear(semesterInput);
     await user.type(semesterInput, '1');
     await user.type(screen.getByLabelText(/Number of Students/i), '60');
-    await user.type(screen.getByLabelText(/Exam Type/i), 'QUIZ');
+    await user.click(screen.getByRole('radio', { name: 'Quiz' }));
     await user.type(screen.getByLabelText(/Preferred Date/i), '2026-05-01');
     await setTimeField('Preferred Time', '10', '00', 'AM');
-    await user.click(screen.getByRole('button', { name: 'Create Quiz' }));
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
 
     await waitFor(() => expect(push).toHaveBeenCalled());
   });
@@ -170,10 +186,9 @@ describe('Create quiz', () => {
     await user.clear(semesterInput);
     await user.type(semesterInput, '1');
     await user.type(screen.getByLabelText(/Number of Students/i), '60');
-    await user.type(screen.getByLabelText(/Exam Type/i), '   ');
     await user.type(screen.getByLabelText(/Preferred Date/i), '2026-05-01');
     await setTimeField('Preferred Time', '10', '00', 'AM');
-    await user.click(screen.getByRole('button', { name: 'Create Quiz' }));
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
 
     expect(await screen.findByText('Exam type is required.')).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
@@ -197,7 +212,7 @@ describe('Create quiz', () => {
     await user.type(semesterInput, '1');
 
     await waitFor(() => expect(screen.getByLabelText(/Number of Students/i)).toHaveValue(42));
-    expect(await screen.findByText(/Auto-filled from 42 enrolled students/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Enrolled in this subject: 42/i)).toBeInTheDocument();
 
     // Faculty overrides it — a later re-fetch (e.g. toggling a batch) must not clobber their own value.
     await user.clear(screen.getByLabelText(/Number of Students/i));
@@ -217,10 +232,45 @@ describe('Create quiz', () => {
     const user = userEvent.setup();
 
     renderWithProviders(<NewQuizPage />);
-    await user.click(screen.getByRole('button', { name: 'Create Quiz' }));
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
 
     expect(await screen.findByText('Title is required.')).toBeInTheDocument();
     expect(screen.getByText('Select at least one batch.')).toBeInTheDocument();
+    expect(screen.getByTestId('quiz-form-errors')).toHaveTextContent(/errors prevent saving/);
+  });
+
+  it('"Submit for approval" creates the quiz and submits it in one go', async () => {
+    push.mockClear();
+    await loginAs('faculty@exam-sync.test');
+    seedSubjectAndBatch();
+    setMockQuizzes([]);
+    const calls: string[] = [];
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'POST') calls.push(new URL(request.url).pathname);
+    });
+    const user = userEvent.setup();
+
+    renderWithProviders(<NewQuizPage />);
+
+    await user.type(screen.getByLabelText(/Title/i), 'New Quiz');
+    await user.selectOptions(screen.getByLabelText(/Subject/i), SUBJECT_ID);
+    await user.click(screen.getByLabelText('A/A1 (2026)'));
+    await user.type(screen.getByLabelText(/Academic Year/i), '2025-2026');
+    const semesterInput = screen.getByLabelText(/Semester/i);
+    await user.clear(semesterInput);
+    await user.type(semesterInput, '1');
+    await user.type(screen.getByLabelText(/Duration/i), '90');
+    await user.type(screen.getByLabelText(/Number of Students/i), '60');
+    await user.click(screen.getByRole('radio', { name: 'Mid-Term' }));
+    await user.type(screen.getByLabelText(/Preferred Date/i), '2026-05-01');
+    await setTimeField('Preferred Time', '10', '00', 'AM');
+    expect(within(screen.getByTestId('quiz-form-checklist')).getAllByLabelText('Done')).toHaveLength(4);
+    await user.click(screen.getByRole('button', { name: 'Submit for approval' }));
+
+    await waitFor(() => expect(push).toHaveBeenCalled());
+    server.events.removeAllListeners();
+    expect(calls[0]).toBe('/quizzes');
+    expect(calls[1]).toMatch(/^\/quizzes\/.+\/submit$/);
   });
 });
 
@@ -235,12 +285,37 @@ describe('Submit for approval', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-submit" role="FACULTY" />);
 
-    await screen.findByText('Midterm');
-    await user.click(screen.getByRole('button', { name: 'Submit for Approval' }));
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
+    await user.click(screen.getByRole('button', { name: 'Submit for approval' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
 
     await waitFor(() => expect(screen.getAllByText('Submitted').length).toBeGreaterThan(0));
+  });
+
+  it("a REJECTED quiz shows the admin's reason, newest-first history with names, and resubmits from the editor", async () => {
+    await loginAs('faculty@exam-sync.test');
+    seedSubjectAndBatch();
+    currentQuizId = 'q-rej';
+    setMockQuizzes([makeQuiz({ id: 'q-rej', status: 'REJECTED' })]);
+    setMockQuizApprovalHistory([
+      { id: 'h1', quizId: 'q-rej', action: 'SUBMITTED', actorId: 'f', reason: null, previousStatus: 'DRAFT', newStatus: 'SUBMITTED', createdAt: '2026-01-02T09:00:00.000Z', actorName: 'Dr. Sharma' },
+      { id: 'h2', quizId: 'q-rej', action: 'REJECTED', actorId: 'a', reason: 'Section B missing', previousStatus: 'SUBMITTED', newStatus: 'REJECTED', createdAt: '2026-01-03T09:00:00.000Z', actorName: 'Admin' },
+    ]);
+    const user = userEvent.setup();
+
+    renderWithProviders(<QuizDetailView quizId="q-rej" role="FACULTY" />);
+
+    expect(await screen.findByTestId('rejected-banner')).toHaveTextContent('Rejected by Admin · Needs changes');
+    expect(screen.getByTestId('rejected-banner')).toHaveTextContent('Section B missing');
+    const entries = within(screen.getByTestId('approval-history')).getAllByRole('listitem');
+    expect(entries[0]).toHaveTextContent('Rejected');
+    expect(entries[1]).toHaveTextContent('Dr. Sharma');
+    expect(entries[2]).toHaveTextContent('Created');
+
+    await user.click(screen.getByRole('button', { name: 'Edit and resubmit' }));
+    expect(await screen.findByRole('button', { name: 'Resubmit for approval' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
   });
 
   it('a SUSPENDED quiz (its session was suspended) explains why and can be resubmitted', async () => {
@@ -255,7 +330,7 @@ describe('Submit for approval', () => {
 
     expect(await screen.findByText(/this quiz's exam session was suspended/i)).toBeInTheDocument();
     expect(screen.getAllByText('Suspended').length).toBeGreaterThan(0);
-    await user.click(screen.getByRole('button', { name: 'Submit for Approval' }));
+    await user.click(screen.getByRole('button', { name: 'Submit for approval' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
 
@@ -271,8 +346,8 @@ describe('Submit for approval', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-incomplete" role="FACULTY" />);
 
-    await screen.findByText('Midterm');
-    await user.click(screen.getByRole('button', { name: 'Submit for Approval' }));
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
+    await user.click(screen.getByRole('button', { name: 'Submit for approval' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Submit' }));
 
@@ -300,7 +375,7 @@ describe('Approve / reject', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-approve" role="ADMIN" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     await user.click(screen.getByRole('button', { name: 'Approve' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
@@ -323,7 +398,7 @@ describe('Approve / reject', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-conflict" role="ADMIN" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     await user.click(screen.getByRole('button', { name: 'Approve' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Approve' }));
@@ -341,7 +416,7 @@ describe('Approve / reject', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-reject" role="ADMIN" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     await user.click(screen.getByRole('button', { name: 'Reject' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Reject' })).toBeDisabled();
@@ -365,7 +440,7 @@ describe('Quiz-stage room suggestion', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-rooms" role="FACULTY" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     // The empty-column question comes first; no rooms are suggested until it is answered.
     expect(screen.queryByText(/Fewest Classes/i)).not.toBeInTheDocument();
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
@@ -386,7 +461,7 @@ describe('Quiz-stage room suggestion', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-shared" role="FACULTY" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await screen.findByText(/Fewest Classes/i);
     const notes = await screen.findAllByTestId('shared-room-note');
@@ -404,7 +479,7 @@ describe('Quiz-stage room suggestion', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-edit" role="FACULTY" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     await user.click(await screen.findByLabelText(/no — use every column/i));
     await screen.findByText(/Fewest Classes/i);
     // As suggested: room 101 holds all 60, nothing edited yet.
@@ -436,7 +511,7 @@ describe('Quiz-stage room suggestion', () => {
     setMockRooms([ROOM_A]);
     renderWithProviders(<QuizDetailView quizId="q-rooms-cols" role="FACULTY" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     await userEvent.click(await screen.findByLabelText(/yes — leave every second column empty/i));
 
     await screen.findByText(/Fewest Classes/i);
@@ -453,7 +528,7 @@ describe('Quiz-stage room suggestion', () => {
       setMockRooms([ROOM_A, { ...ROOM_A, id: 'room-b', roomNumber: '102' }]);
       renderWithProviders(<QuizDetailView quizId="q-rooms-choice" role="FACULTY" />);
 
-      await screen.findByText('Midterm');
+      await screen.findByRole('heading', { level: 1, name: 'Midterm' });
       await userEvent.click(await screen.findByLabelText(/no — use every column/i));
 
       const choice = await screen.findByTestId('location-choice');
@@ -491,7 +566,7 @@ describe('Quiz-stage room suggestion', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-rooms-draft-conflict" role="FACULTY" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     expect(await screen.findByText(/Student schedule conflict/i)).toBeInTheDocument();
   });
 
@@ -507,7 +582,7 @@ describe('Quiz-stage room suggestion', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-rooms-admin" role="ADMIN" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     expect(await screen.findByText(/Room 101/i)).toBeInTheDocument();
     expect(screen.getByText('Available')).toBeInTheDocument();
   });
@@ -523,7 +598,7 @@ describe('Quiz-stage room suggestion', () => {
       setMockRooms([ROOM_A, ROOM_B]);
       renderWithProviders(<QuizDetailView quizId="q-lock" role="FACULTY" />);
 
-      await screen.findByText('Midterm');
+      await screen.findByRole('heading', { level: 1, name: 'Midterm' });
       await userEvent.click(await screen.findByLabelText(/no — use every column/i));
       const choice = await screen.findByTestId('backup-lock-choice');
       expect(within(choice).getByText(/no other quiz can use those seats until your rooms are allocated/i)).toBeInTheDocument();
@@ -544,7 +619,7 @@ describe('Quiz-stage room suggestion', () => {
       setMockRoomAllocationConflict(false);
       renderWithProviders(<QuizDetailView quizId="q-adm-lock" role="ADMIN" />);
 
-      await screen.findByText('Midterm');
+      await screen.findByRole('heading', { level: 1, name: 'Midterm' });
       expect(await screen.findByText(/Approving holds these rooms/i)).toBeInTheDocument();
       await userEvent.click(within(await screen.findByTestId('backup-lock-choice')).getByLabelText(/lock it too/i));
       await waitFor(() => expect(getLastQuizRoomRequestBody()).toMatchObject({ backup_room_id: 'room-b', backup_locked: true }));
@@ -567,7 +642,7 @@ describe('Quiz-stage room suggestion', () => {
       const user = userEvent.setup();
       renderWithProviders(<QuizDetailView quizId="q-note-approve" role="ADMIN" />);
 
-      await screen.findByText('Midterm');
+      await screen.findByRole('heading', { level: 1, name: 'Midterm' });
       await user.click(await screen.findByRole('button', { name: 'Remove' }));
       await user.type(await screen.findByLabelText(/Note to faculty/i), 'Backup removed - double-booked.');
       await user.click(screen.getByRole('button', { name: 'Approve' }));
@@ -593,7 +668,7 @@ describe('Quiz-stage room suggestion', () => {
       const user = userEvent.setup();
       renderWithProviders(<QuizDetailView quizId="q-note-reject" role="ADMIN" />);
 
-      await screen.findByText('Midterm');
+      await screen.findByRole('heading', { level: 1, name: 'Midterm' });
       await user.type(await screen.findByLabelText(/Note to faculty/i), 'Pick a bigger room.');
       await user.click(screen.getByRole('button', { name: 'Reject' }));
       const dialog = await screen.findByRole('dialog');
@@ -614,7 +689,7 @@ describe('Quiz-stage room suggestion', () => {
 
       renderWithProviders(<QuizDetailView quizId="q-adm-shared" role="ADMIN" />);
 
-      await screen.findByText('Midterm');
+      await screen.findByRole('heading', { level: 1, name: 'Midterm' });
       expect(await screen.findByTestId('shared-room-note')).toHaveTextContent(/Quiz C holds 1 seat at this time.*shared, not full/i);
       expect(screen.getByText('Available')).toBeInTheDocument(); // still usable — it is shared, not blocked
       expect(await screen.findByTitle(/Seats held: 1 seat by Quiz C/i)).toBeInTheDocument();
@@ -635,7 +710,7 @@ describe('Quiz-stage room suggestion', () => {
       });
       renderWithProviders(<QuizDetailView quizId="q-held" role="ADMIN" />);
 
-      await screen.findByText('Midterm');
+      await screen.findByRole('heading', { level: 1, name: 'Midterm' });
       const alert = await screen.findByText(/Seats are held for this quiz/i);
       expect(alert.closest('div')).toHaveTextContent('30 seats');
       expect(alert.closest('div')).toHaveTextContent('(backup)');
@@ -656,7 +731,7 @@ describe('Quiz-stage room suggestion', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-rooms-swap" role="ADMIN" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     await screen.findByText('Unavailable');
     await userEvent.click(screen.getByRole('button', { name: /A 102 \(100\)/i }));
 
@@ -683,7 +758,7 @@ describe('Quiz-stage room suggestion', () => {
 
     const { unmount } = renderWithProviders(<QuizDetailView quizId="q-rooms-backup-remove" role="ADMIN" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     await screen.findByText(/Backup room \(faculty-nominated\)/i);
     await userEvent.type(screen.getByLabelText(/Note to faculty/i), 'Backup room removed — it was double-booked.');
     await userEvent.click(screen.getByRole('button', { name: /^remove$/i }));
@@ -692,7 +767,7 @@ describe('Quiz-stage room suggestion', () => {
     unmount();
 
     renderWithProviders(<QuizDetailView quizId="q-rooms-backup-remove" role="FACULTY" />);
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     expect(await screen.findByText(/Backup room removed — it was double-booked\./i)).toBeInTheDocument();
   });
 
@@ -719,7 +794,7 @@ describe('Quiz-stage room suggestion', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-student-conflict" role="ADMIN" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     expect(await screen.findByText(/Student schedule conflict/i)).toBeInTheDocument();
   });
 
@@ -735,7 +810,7 @@ describe('Quiz-stage room suggestion', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-rooms-faculty" role="FACULTY" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     expect(await screen.findByText(/Requested Rooms/i)).toBeInTheDocument();
     expect(await screen.findByText(/Room 101/i)).toBeInTheDocument();
   });
@@ -752,7 +827,7 @@ describe('Quiz-stage room suggestion', () => {
 
     renderWithProviders(<QuizDetailView quizId="q-rooms-approved" role="FACULTY" />);
 
-    await screen.findByText('Midterm');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
     expect(await screen.findByText(/Requested Rooms \(at approval time\)/i)).toBeInTheDocument();
     expect(await screen.findByText(/Room 101/i)).toBeInTheDocument();
   });

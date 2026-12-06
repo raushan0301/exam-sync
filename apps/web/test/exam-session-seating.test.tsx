@@ -161,7 +161,7 @@ describe('Seating — empty-column question and room layout', () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(await screen.findByText(/Room 101 layout/i)).toBeInTheDocument();
     expect(await screen.findByText(/leave an empty seat column between students/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^generate seating$/i })).toBeDisabled();
@@ -174,7 +174,7 @@ describe('Seating — empty-column question and room layout', () => {
     setUpBaseFixtures(); // 4 students allocated, 2x2 seats -> only 2 usable
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(await screen.findByLabelText(/leave every second column empty/i)).toBeDisabled();
     expect(screen.getByText(/not enough seats: 2 usable for 4 students/i)).toBeInTheDocument();
   });
@@ -192,7 +192,7 @@ describe('Seating — empty-column question and room layout', () => {
     );
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(await screen.findByLabelText(/leave every second column empty/i));
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
@@ -205,7 +205,7 @@ describe('Seating generation', () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
@@ -214,15 +214,36 @@ describe('Seating generation', () => {
     expect(await screen.findByLabelText(/seat a1, occupied by jane doe/i)).toBeInTheDocument();
   });
 
+  it('shows each seat as a tile with its roll number and subject letter, the room tab status, and the validation panel', async () => {
+    setUpBaseFixtures();
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
+    await userEvent.click(await screen.findByLabelText(/no — use every column/i));
+    await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
+
+    const seat = await screen.findByLabelText(/seat a1, occupied by jane doe/i);
+    expect(seat).toHaveTextContent('A1');
+    expect(seat).toHaveTextContent(/\d/); // the roll number
+    await waitFor(() => expect(screen.getByRole('tab', { name: /101.*validated/i })).toHaveAttribute('aria-selected', 'true'));
+    expect(screen.getByText('Front / Board')).toBeInTheDocument();
+    const validation = screen.getByRole('complementary', { name: /room 101 validation/i });
+    expect(within(validation).getByText(/0 hard-constraint violations/i)).toBeInTheDocument();
+    expect(within(validation).getByRole('button', { name: /^finalize seating$/i })).toBeEnabled();
+    expect(within(validation).getByRole('button', { name: /print seating plan/i })).toBeInTheDocument();
+
+    await userEvent.click(seat);
+    const popover = screen.getByRole('dialog', { name: /seat a1 details/i });
+    expect(popover).toHaveTextContent(/jane doe/i);
+  });
+
   it('is blocked with a clear reason when the session is not in SEATING_GENERATION', async () => {
     setUpBaseFixtures();
     setMockExamSessions([makeSession({ status: 'ROOM_ALLOCATION' })]);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
-    expect(
-      await screen.findByText(/seating can only be generated while SEATING_GENERATION/i),
-    ).toBeInTheDocument();
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
+    expect(await screen.findByText(/seating can only be generated while SEATING_GENERATION/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^generate seating$/i })).toBeDisabled();
   });
 
@@ -230,8 +251,10 @@ describe('Seating generation', () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
-    const options = within(await screen.findByLabelText(/strategy/i)).getAllByRole('option').map((o) => o.textContent);
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
+    const options = within(await screen.findByRole('combobox', { name: /^strategy$/i }))
+      .getAllByRole('option')
+      .map((o) => o.textContent);
     expect(options).toEqual(['Sequential', 'Alternate Subject', 'Alternate Batch', 'Subject + Batch Mix']);
     expect(screen.getByText(/fills seats row by row in roster order/i)).toBeInTheDocument();
     expect(screen.getByText(/one student from each subject in turn/i)).toBeInTheDocument();
@@ -244,7 +267,7 @@ describe('Seating generation', () => {
     setMockSeatingGenerateHardViolations(true);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
@@ -256,7 +279,7 @@ describe('Seating generation', () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
@@ -284,7 +307,7 @@ describe('Seating — empty-column default from the room request', () => {
     setMockExamSessionRooms([{ ...room, allocatedCapacity: 2 }]); // 2 students fit even with empty columns
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(await screen.findByLabelText(label)).toBeChecked();
     expect(screen.getByRole('button', { name: /^generate seating$/i })).toBeEnabled();
   });
@@ -293,7 +316,7 @@ describe('Seating — empty-column default from the room request', () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(await screen.findByLabelText(/no — use every column/i)).not.toBeChecked();
     expect(screen.getByRole('button', { name: /^generate seating$/i })).toBeDisabled();
   });
@@ -304,7 +327,7 @@ describe('Seating — score explanation', () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
@@ -316,7 +339,7 @@ describe('Seating — score explanation', () => {
 });
 
 describe('Seating after a page reload', () => {
-  it('shows the room\'s existing plan instead of offering a fresh Generate (which would hand back the old plan and ignore new choices)', async () => {
+  it("shows the room's existing plan instead of offering a fresh Generate (which would hand back the old plan and ignore new choices)", async () => {
     setUpBaseFixtures();
     setMockSeatingPlans([
       {
@@ -334,12 +357,12 @@ describe('Seating after a page reload', () => {
     ]);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await waitFor(() => expect(screen.getAllByText('Validated').length).toBeGreaterThan(0));
     expect(screen.queryByRole('button', { name: /^generate seating$/i })).not.toBeInTheDocument();
     // The "all rooms at once" button stays on screen, greyed out: nothing is left to generate.
     expect(screen.getByRole('button', { name: /^generate seating for all rooms$/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /change strategy/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^regenerate$/i })).toBeInTheDocument();
   });
 });
 
@@ -348,14 +371,14 @@ describe('Seating finalization', () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
     await screen.findByText('Validated');
 
-    await userEvent.click(screen.getByRole('button', { name: /^finalize$/i }));
-    const dialog = await screen.findByRole('dialog', { name: /finalize seating plan/i });
-    await userEvent.click(within(dialog).getByRole('button', { name: /^finalize$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^finalize seating$/i }));
+    const dialog = await screen.findByRole('dialog', { name: /finalize seating for room/i });
+    await userEvent.click(within(dialog).getByRole('button', { name: /^finalize seating$/i }));
 
     await waitFor(() => expect(screen.getAllByText('Finalized').length).toBeGreaterThan(0));
   });
@@ -378,12 +401,12 @@ describe('Seating finalization', () => {
     ]);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     // The existing FINALIZED plan is found again on load — no Generate form is offered.
     await waitFor(() => expect(screen.getAllByText('Finalized').length).toBeGreaterThan(0));
 
     // A FINALIZED plan offers no Finalize action at all (read-only).
-    expect(screen.queryByRole('button', { name: /^finalize$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^finalize seating$/i })).not.toBeInTheDocument();
   });
 
   it('shows the fresh-hard-violations 409 distinctly from the wrong-status case', async () => {
@@ -391,14 +414,14 @@ describe('Seating finalization', () => {
     setMockSeatingFinalizeHardViolations(true);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
     await waitFor(() => expect(screen.getAllByText('Validated').length).toBeGreaterThan(0));
 
-    await userEvent.click(screen.getByRole('button', { name: /^finalize$/i }));
-    const dialog = await screen.findByRole('dialog', { name: /finalize seating plan/i });
-    await userEvent.click(within(dialog).getByRole('button', { name: /^finalize$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^finalize seating$/i }));
+    const dialog = await screen.findByRole('dialog', { name: /finalize seating for room/i });
+    await userEvent.click(within(dialog).getByRole('button', { name: /^finalize seating$/i }));
 
     expect(await screen.findByText(/hard constraint violations and cannot be finalized \(BR-026\)/i)).toBeInTheDocument();
     expect(await screen.findByText(/newly-added roster entry now conflicts/i)).toBeInTheDocument();

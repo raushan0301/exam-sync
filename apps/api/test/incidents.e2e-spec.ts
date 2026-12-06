@@ -53,9 +53,7 @@ describe('Incident Management (e2e) — Phase 18', () => {
       update: {},
     });
 
-    adminToken = (
-      await request(app.getHttpServer()).post('/auth/login').send({ email: adminEmail, password }).expect(200)
-    ).body.access_token;
+    adminToken = (await request(app.getHttpServer()).post('/auth/login').send({ email: adminEmail, password }).expect(200)).body.access_token;
 
     const dept = await prisma.department.create({ data: { name: 'CSE', code: deptCode } });
     departmentId = dept.id;
@@ -90,7 +88,9 @@ describe('Incident Management (e2e) — Phase 18', () => {
 
   afterAll(async () => {
     // Sessions are created by faculty now (createdByAdminId holds the creating user's id despite its name).
-    const __testUserIds = (await prisma.user.findMany({ where: { OR: [{ email: adminEmail }, { email: { contains: suffix } }] }, select: { id: true } })).map((u) => u.id);
+    const __testUserIds = (
+      await prisma.user.findMany({ where: { OR: [{ email: adminEmail }, { email: { contains: suffix } }] }, select: { id: true } })
+    ).map((u) => u.id);
     await prisma.examSessionSuspensionRequest.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
     await prisma.incidentHistory.deleteMany({ where: { incident: { examSession: { createdByAdminId: { in: __testUserIds } } } } });
     await prisma.incident.deleteMany({ where: { examSession: { createdByAdminId: { in: __testUserIds } } } });
@@ -123,7 +123,6 @@ describe('Incident Management (e2e) — Phase 18', () => {
     await app.close();
   });
 
-
   /** There is no direct cancel: the owning faculty asks for a suspension, an ADMIN approves it. */
 
   /** Faculty step: ask for rooms (ASSIGNING_STUDENTS -> ROOM_ALLOCATION). The ADMIN then allocates (approves). */
@@ -149,7 +148,9 @@ describe('Incident Management (e2e) — Phase 18', () => {
   }
 
   async function createIsolatedBatch() {
-    const batch = await prisma.batch.create({ data: { programId, year: '2026', section: `P18-${Date.now()}-${Math.random()}`, subsection: `P18-${Date.now()}-${Math.random()}` } });
+    const batch = await prisma.batch.create({
+      data: { programId, year: '2026', section: `P18-${Date.now()}-${Math.random()}`, subsection: `P18-${Date.now()}-${Math.random()}` },
+    });
     await request(app.getHttpServer())
       .post('/faculty-assignments')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -457,10 +458,7 @@ describe('Incident Management (e2e) — Phase 18', () => {
         .send({ action: 'INVESTIGATE' })
         .expect(409);
 
-      const history = await request(app.getHttpServer())
-        .get(`/incidents/${id}/history`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
+      const history = await request(app.getHttpServer()).get(`/incidents/${id}/history`).set('Authorization', `Bearer ${adminToken}`).expect(200);
       expect(history.body.map((h: any) => h.action)).toEqual(['CREATE', 'INVESTIGATE', 'ESCALATE', 'INVESTIGATE', 'RESOLVE']);
     });
 
@@ -512,10 +510,7 @@ describe('Incident Management (e2e) — Phase 18', () => {
         .send({ exam_session_id: sessionId, incident_type: 'OTHER', severity: 'LOW', description: 'Visibility test' })
         .expect(201);
 
-      const asAdmin = await request(app.getHttpServer())
-        .get('/incidents')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .expect(200);
+      const asAdmin = await request(app.getHttpServer()).get('/incidents').set('Authorization', `Bearer ${adminToken}`).expect(200);
       expect(asAdmin.body.items.some((i: any) => i.id === created.body.id)).toBe(true);
 
       const asOtherFaculty = await request(app.getHttpServer())
@@ -524,10 +519,7 @@ describe('Incident Management (e2e) — Phase 18', () => {
         .expect(200);
       expect(asOtherFaculty.body.items.some((i: any) => i.id === created.body.id)).toBe(false);
 
-      const asReporter = await request(app.getHttpServer())
-        .get('/incidents')
-        .set('Authorization', `Bearer ${invigilatorToken}`)
-        .expect(200);
+      const asReporter = await request(app.getHttpServer()).get('/incidents').set('Authorization', `Bearer ${invigilatorToken}`).expect(200);
       expect(asReporter.body.items.some((i: any) => i.id === created.body.id)).toBe(true);
     });
 
@@ -548,8 +540,8 @@ describe('Incident Management (e2e) — Phase 18', () => {
     });
   });
 
-  describe('GET /incidents/{id}/history — ADMIN only', () => {
-    it('rejects FACULTY (even the reporter) and unauthenticated callers', async () => {
+  describe('GET /incidents/{id}/history — ADMIN, or the reporting FACULTY', () => {
+    it('lets the reporter read it and rejects unauthenticated callers', async () => {
       const { sessionId } = await buildSessionWithInvigilator();
       const created = await request(app.getHttpServer())
         .post('/incidents')
@@ -561,7 +553,8 @@ describe('Incident Management (e2e) — Phase 18', () => {
       await request(app.getHttpServer())
         .get(`/incidents/${created.body.id}/history`)
         .set('Authorization', `Bearer ${invigilatorToken}`)
-        .expect(403);
+        .expect(200)
+        .expect((res) => expect(res.body.map((h: any) => h.action)).toEqual(['CREATE']));
     });
   });
 

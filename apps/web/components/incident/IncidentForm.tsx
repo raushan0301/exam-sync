@@ -1,6 +1,21 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import {
+  BadgeAlert,
+  Clock,
+  DoorOpen,
+  Eye,
+  FileQuestion,
+  FileWarning,
+  Fingerprint,
+  HeartPulse,
+  LayoutGrid,
+  MonitorX,
+  MoreHorizontal,
+  UserX,
+} from 'lucide-react';
 import { useForm, FormProvider } from 'react-hook-form';
 import { z } from 'zod';
 import { Textarea, FormField, Button, Alert, Select, SkeletonText } from '@/components/ui';
@@ -29,6 +44,21 @@ const INCIDENT_TYPE_OPTIONS: { value: IncidentType; label: string }[] = [
   { value: 'OTHER', label: 'Other' },
 ];
 
+const INCIDENT_TYPE_ICONS: Record<IncidentType, LucideIcon> = {
+  CHEATING_SUSPICION: Eye,
+  UNAUTHORIZED_MATERIAL: FileWarning,
+  MISCONDUCT: BadgeAlert,
+  MISSING: UserX,
+  LATE: Clock,
+  MEDICAL: HeartPulse,
+  SEATING: LayoutGrid,
+  TECHNICAL: MonitorX,
+  ROOM: DoorOpen,
+  IDENTITY: Fingerprint,
+  PAPER: FileQuestion,
+  OTHER: MoreHorizontal,
+};
+
 const SEVERITY_OPTIONS: { value: IncidentSeverity; label: string; classes: string }[] = [
   { value: 'LOW', label: 'Low', classes: 'border-statusneutral-border bg-statusneutral-bg text-statusneutral-text' },
   { value: 'MEDIUM', label: 'Medium', classes: 'border-warning-border bg-warning-bg text-warning-text' },
@@ -43,10 +73,9 @@ const optionalUuid = z
 
 export const incidentFormSchema = z.object({
   exam_session_id: z.string().uuid('Select the exam session you are invigilating.'),
-  incident_type: z.enum(
-    INCIDENT_TYPE_OPTIONS.map((o) => o.value) as [IncidentType, ...IncidentType[]],
-    { required_error: 'Select an incident type.' },
-  ),
+  incident_type: z.enum(INCIDENT_TYPE_OPTIONS.map((o) => o.value) as [IncidentType, ...IncidentType[]], {
+    required_error: 'Select an incident type.',
+  }),
   severity: z.enum(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'], { required_error: 'Select a severity.' }),
   description: z.string().min(1, 'Description is required.'),
   quiz_id: optionalUuid,
@@ -89,6 +118,8 @@ export interface IncidentFormProps {
   submitLabel: string;
   submitting?: boolean;
   rootError?: string;
+  /** Prefill from where the form was opened (exam-day monitor, attendance room, a seat). */
+  initial?: { sessionId?: string; roomId?: string; seatId?: string };
 }
 
 function dutyLabel(duty: InvigilatorDuty): string {
@@ -108,11 +139,14 @@ function IncidentSeatPicker({
   selectedSeatIds,
   onPick,
   onClear,
+  initialSeatId,
 }: {
   duty: InvigilatorDuty;
   selectedSeatIds: string[];
   onPick: (assignment: SeatingAssignment) => void;
   onClear: () => void;
+  /** Seat to select once the plan has loaded (opened from a seat). */
+  initialSeatId?: string;
 }) {
   const [planId, setPlanId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -120,6 +154,22 @@ function IncidentSeatPicker({
 
   const planQuery = useSeatingPlan(planId ?? undefined);
   const seatsQuery = useRoomSeats(planId ? duty.roomId : undefined);
+
+  // Load the room's seat map as soon as a room is chosen — no extra tap on exam day.
+  const autoLoaded = useRef(false);
+  useEffect(() => {
+    if (autoLoaded.current) return;
+    autoLoaded.current = true;
+    void loadSeatMap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const preselected = useRef(false);
+  useEffect(() => {
+    if (preselected.current || !initialSeatId || !planQuery.data) return;
+    preselected.current = true;
+    const a = planQuery.data.assignments.find((x) => x.seatId === initialSeatId);
+    if (a && !selectedSeatIds.includes(a.seatId)) onPick(a);
+  }, [initialSeatId, planQuery.data, selectedSeatIds, onPick]);
 
   async function loadSeatMap() {
     setLoading(true);
@@ -141,7 +191,11 @@ function IncidentSeatPicker({
   if (!planId) {
     return (
       <div className="flex flex-col gap-2">
-        {loadError && <Alert color="danger" title="Couldn't load the seat map">{loadError}</Alert>}
+        {loadError && (
+          <Alert color="danger" title="Couldn't load the seat map">
+            {loadError}
+          </Alert>
+        )}
         <Button type="button" variant="secondary" size="sm" loading={loading} onClick={loadSeatMap}>
           Load Seat Map
         </Button>
@@ -200,18 +254,17 @@ function IncidentSeatPicker({
  * "report an unfair thing about a specific student" now means clicking their
  * seat, not knowing their UUID.
  */
-export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootError }: IncidentFormProps) {
+export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootError, initial }: IncidentFormProps) {
   const myFacultyQuery = useMyFaculty();
   const dutiesQuery = useInvigilationDuties(myFacultyQuery.data?.id, { all: true });
   const [selectedDutyId, setSelectedDutyId] = useState<string>('');
   const [selectedAssignments, setSelectedAssignments] = useState<SeatingAssignment[]>([]);
+  const [openedAt] = useState(() => new Date());
 
   // Only sessions still active/in-process are reportable — a COMPLETED
   // session has attendance already locked (BR-035) and a CANCELLED one
   // never happened, so neither is a valid target for a new incident.
-  const duties = (dutiesQuery.data?.items ?? []).filter(
-    (d) => d.examSession.status !== 'COMPLETED' && d.examSession.status !== 'CANCELLED',
-  );
+  const duties = (dutiesQuery.data?.items ?? []).filter((d) => d.examSession.status !== 'COMPLETED' && d.examSession.status !== 'CANCELLED');
   const selectedDuty = duties.find((d) => d.id === selectedDutyId);
 
   function syncFormSelection(next: SeatingAssignment[]) {
@@ -224,11 +277,23 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
   function onDutyChange(dutyId: string) {
     setSelectedDutyId(dutyId);
     const duty = duties.find((d) => d.id === dutyId);
-    form.setValue('exam_session_id', duty?.examSessionId ?? '', { shouldValidate: true });
+    form.setValue('exam_session_id', duty?.examSessionId ?? '', { shouldValidate: !!duty });
     form.setValue('room_id', duty?.roomId ?? '');
     setSelectedAssignments([]);
     syncFormSelection([]);
   }
+
+  // Opened from a session / room: pick that duty once the duties have loaded.
+  const prefilled = useRef(false);
+  useEffect(() => {
+    if (prefilled.current || !initial?.sessionId || duties.length === 0) return;
+    prefilled.current = true;
+    const match =
+      duties.find((d) => d.examSessionId === initial.sessionId && (!initial.roomId || d.roomId === initial.roomId)) ??
+      duties.find((d) => d.examSessionId === initial.sessionId);
+    if (match) onDutyChange(match.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial?.sessionId, initial?.roomId, duties.length]);
 
   function onSeatPick(assignment: SeatingAssignment) {
     setSelectedAssignments((prev) => {
@@ -244,9 +309,11 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
     syncFormSelection([]);
   }
 
+  const first = selectedAssignments[0];
+
   return (
     <FormProvider {...form}>
-      <form className="flex flex-col gap-4" onSubmit={form.handleSubmit((values) => onSubmit(values, selectedAssignments))}>
+      <form className="flex flex-col gap-5" onSubmit={form.handleSubmit((values) => onSubmit(values, selectedAssignments))}>
         {rootError && <Alert color="danger">{rootError}</Alert>}
 
         {myFacultyQuery.isError && (
@@ -280,30 +347,94 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
           </Alert>
         )}
 
+        {/* ── Student & seat ── */}
+        {selectedDuty && (
+          <div className="flex flex-col gap-3 rounded-lg border border-border bg-neutral-50 p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Student &amp; seat</p>
+                {first ? (
+                  <>
+                    <p className="truncate text-base font-semibold text-text" data-testid="incident-student">
+                      {first.student.name}
+                      {selectedAssignments.length > 1 && <span className="font-normal text-text-muted"> +{selectedAssignments.length - 1} more</span>}
+                    </p>
+                    <p className="font-mono text-xs text-text-muted">
+                      {first.student.rollNumber} · {selectedDuty.room.roomNumber} · {first.seat.seatLabel}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-sm text-text-muted">Optional — tap a seat below to attach one or more students.</p>
+                )}
+              </div>
+              {first && (
+                <span className="shrink-0 rounded bg-danger-text px-1.5 py-0.5 font-mono text-xs font-semibold text-white">
+                  {first.seat.seatLabel}
+                </span>
+              )}
+            </div>
+            <IncidentSeatPicker
+              key={selectedDuty.id}
+              duty={selectedDuty}
+              selectedSeatIds={selectedAssignments.map((a) => a.seatId)}
+              onPick={onSeatPick}
+              onClear={onClearSeat}
+              initialSeatId={initial?.seatId}
+            />
+            {selectedAssignments.length > 1 && (
+              <ul className="flex flex-wrap gap-2" aria-label="Selected students">
+                {selectedAssignments.map((a) => (
+                  <li key={a.seatId} className="inline-flex items-center gap-2 rounded border border-border bg-surface px-2.5 py-1 text-xs">
+                    <span className="font-mono text-text-muted">{a.seat.seatLabel}</span>
+                    <span className="font-medium text-text">{a.student.name}</span>
+                    <span className="font-mono text-text-muted">({a.student.rollNumber})</span>
+                    <button
+                      type="button"
+                      onClick={() => onSeatPick(a)}
+                      aria-label={`Remove ${a.student.name}`}
+                      className="ml-0.5 text-text-muted hover:text-danger-text"
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <FormField<IncidentFormValues> name="incident_type" label="Incident Type" required>
           {(field) => (
-            <select
-              id={field.id}
-              value={(field.value as string) ?? ''}
-              onChange={(e) => field.onChange(e.target.value)}
-              aria-invalid={field['aria-invalid']}
-              className="h-11 w-full rounded border border-border-strong bg-surface px-3 text-base text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-            >
-              <option value="" disabled hidden>
-                Select an incident type
-              </option>
-              {INCIDENT_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Incident type" aria-invalid={field['aria-invalid']}>
+              {INCIDENT_TYPE_OPTIONS.map((opt) => {
+                const Icon = INCIDENT_TYPE_ICONS[opt.value];
+                const selected = field.value === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => field.onChange(opt.value)}
+                    className={cn(
+                      'flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-md border px-1.5 py-2 text-center text-[11px] font-medium leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
+                      selected
+                        ? 'border-primary-800 bg-primary-50 text-primary-900 ring-1 ring-primary-800'
+                        : 'border-border bg-surface text-text hover:bg-neutral-50',
+                    )}
+                  >
+                    <Icon size={18} aria-hidden="true" />
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           )}
         </FormField>
 
         <FormField<IncidentFormValues> name="severity" label="Severity" required>
           {(field) => (
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Severity">
+            <div className="grid grid-cols-4 rounded-md border border-border bg-neutral-100 p-0.5" role="radiogroup" aria-label="Severity">
               {SEVERITY_OPTIONS.map((opt) => {
                 const selected = field.value === opt.value;
                 return (
@@ -314,8 +445,14 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
                     aria-checked={selected}
                     onClick={() => field.onChange(opt.value)}
                     className={cn(
-                      'rounded-sm border px-3 py-2 text-sm font-medium transition-colors duration-150 ease focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
-                      selected ? opt.classes : 'border-border bg-surface text-text-muted hover:bg-neutral-50',
+                      'h-10 rounded text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
+                      selected
+                        ? opt.value === 'CRITICAL'
+                          ? 'bg-danger-text text-white shadow-sm'
+                          : cn('shadow-sm', opt.classes)
+                        : opt.value === 'CRITICAL'
+                          ? 'text-danger-text hover:bg-surface'
+                          : 'text-text-muted hover:bg-surface',
                     )}
                   >
                     {opt.label}
@@ -332,64 +469,23 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
               {...field}
               value={(field.value as string) ?? ''}
               onChange={(e) => field.onChange(e.target.value)}
-              placeholder="Describe what happened, including relevant times and identifying details."
-              rows={5}
+              placeholder="What happened — what you saw, what you did (e.g. confiscated and sealed in the envelope)."
+              rows={4}
             />
           )}
         </FormField>
 
-        {selectedDuty && (
-          <div className="flex flex-col gap-2 rounded border border-border p-3">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-text">Involve specific student(s) (optional)</p>
-              {selectedAssignments.length > 0 && (
-                <span className="text-xs font-medium text-primary-700">
-                  {selectedAssignments.length} student{selectedAssignments.length === 1 ? '' : 's'} selected
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-text-muted">
-              Load this room&apos;s seat map and click one or more student seats to attach them to this report. Click a selected seat again to deselect it.
-            </p>
-            <IncidentSeatPicker
-              duty={selectedDuty}
-              selectedSeatIds={selectedAssignments.map((a) => a.seatId)}
-              onPick={onSeatPick}
-              onClear={onClearSeat}
-            />
-            {selectedAssignments.length > 0 && (
-              <div className="mt-2 flex flex-col gap-1.5 rounded border border-border bg-neutral-50 p-2.5">
-                <span className="text-xs font-medium text-text">Selected Students</span>
-                <ul className="flex flex-wrap gap-2">
-                  {selectedAssignments.map((a) => (
-                    <li
-                      key={a.seatId}
-                      className="inline-flex items-center gap-2 rounded border border-border bg-surface px-2.5 py-1 text-xs"
-                    >
-                      <span className="font-mono text-text-muted">{a.seat.seatLabel}</span>
-                      <span className="font-medium text-text">{a.student.name}</span>
-                      <span className="font-mono text-text-muted">({a.student.rollNumber})</span>
-                      <button
-                        type="button"
-                        onClick={() => onSeatPick(a)}
-                        aria-label={`Remove ${a.student.name}`}
-                        className="ml-0.5 text-text-muted hover:text-danger-text"
-                      >
-                        ×
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="flex justify-end">
-          <Button type="submit" loading={submitting}>
-            {selectedAssignments.length > 1 ? `${submitLabel} (${selectedAssignments.length} Students)` : submitLabel}
-          </Button>
+        <div className="flex items-center justify-between rounded-md border border-border bg-neutral-50 px-3 py-2 text-sm">
+          <span className="text-text-muted">Time</span>
+          <span className="font-mono text-text" data-testid="incident-time">
+            {openedAt.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })} · recorded when you
+            submit
+          </span>
         </div>
+
+        <Button type="submit" variant="destructive" loading={submitting} className="h-12 w-full text-base">
+          {selectedAssignments.length > 1 ? `${submitLabel} (${selectedAssignments.length} Students)` : submitLabel}
+        </Button>
       </form>
     </FormProvider>
   );

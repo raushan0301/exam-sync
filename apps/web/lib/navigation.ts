@@ -95,7 +95,7 @@ export const FACULTY_NAV: NavEntry[] = [
 ];
 
 export const STUDENT_NAV: NavEntry[] = [
-  { label: 'Dashboard', href: '/student/dashboard' },
+  { label: 'My exams', href: '/student/dashboard' },
   { label: 'Notifications', href: '/student/notifications', badgeKey: 'notifications' },
 ];
 

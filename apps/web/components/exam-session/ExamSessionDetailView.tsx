@@ -1,12 +1,29 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Card, StatusBadge, Button, Alert, SkeletonText, ErrorState, ConfirmationDialog } from '@/components/ui';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { ExamSessionDetail } from '@/lib/queries/types';
+import {
+  AlertTriangle,
+  CalendarDays,
+  ClipboardCheck,
+  Clock,
+  DoorOpen,
+  FileText,
+  LayoutDashboard,
+  LayoutGrid,
+  ListChecks,
+  ShieldCheck,
+  Users,
+} from 'lucide-react';
+import { Card, StatusBadge, Button, Alert, SkeletonText, ErrorState, ConfirmationDialog, Breadcrumb, cn } from '@/components/ui';
+import { useExamSessionOverview } from '@/lib/queries/useExamSessionOverview';
+import { SessionOverview, roomLabel, sessionFacts, type SessionFacts } from './SessionOverview';
 import { useExamSession } from '@/lib/queries/useExamSession';
 import { useSessionInvigilators } from '@/lib/queries/useInvigilationDuties';
 import { mapError } from '@/lib/error-mapping';
 import { formatTimeRange } from '@/lib/format-time';
-import { earliestStartInstant, examWallClock } from '@/lib/exam-clock';
+import { earliestStartInstant, examInstant, examWallClock } from '@/lib/exam-clock';
 import { useCheckExamSessionConflicts } from '@/lib/mutations/useExamSessionMutations';
 import { useStartExamSession, useCompleteExamSession } from '@/lib/mutations/useExamSessionLifecycleMutations';
 import { SessionStatusProgress } from './SessionStatusProgress';
@@ -19,12 +36,16 @@ import { ConflictResultDisplay } from './ConflictResultDisplay';
 import { RoomRequestPanel } from './RoomRequestPanel';
 import { RoomApprovalPanel } from './RoomApprovalPanel';
 import { RequestMoreRoomsDialog } from './RequestMoreRoomsDialog';
+import { AllocatedRoomsCard } from './AllocatedRoomsCard';
 import { RoomRequestDeclinedNotice, RoomRequestPendingPanel } from './RoomRequestStatusPanel';
 import { useExtraRooms, useRoomRequests } from '@/lib/queries/useRoomRequests';
 import { RosterPanel } from './RosterPanel';
 import { SeatingPanel } from './SeatingPanel';
 import { InvigilatorPanel } from './InvigilatorPanel';
 import { AttendanceOverviewPanel } from './AttendanceOverviewPanel';
+import { ExamDayLivePanel } from './ExamDayLivePanel';
+import { SessionIncidentsPanel } from './SessionIncidentsPanel';
+import { CompletedSummaryPanel } from './CompletedSummaryPanel';
 
 const NON_CANCELLABLE_STATUSES = new Set(['IN_PROGRESS', 'COMPLETED', 'CANCELLED']);
 
@@ -55,7 +76,9 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   // Shares InvigilatorPanel's own cached query (same key) — no extra
   // request, just reads the same data to drive the progress stepper's
   // "Assign Invigilator" step below.
-  const invigilatorsForProgress = useSessionInvigilators(sessionId, { all: true });
+  const invigilatorsForProgress = useSessionInvigilators(sessionId, {
+    all: true,
+  });
   const conflictsMutation = useCheckExamSessionConflicts(sessionId);
   const startMutation = useStartExamSession(sessionId);
   const completeMutation = useCompleteExamSession(sessionId);
@@ -63,10 +86,16 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [suspendOpen, setSuspendOpen] = useState(false);
   // Newest request first — drives the banner and whether "Request Suspension" is still available.
-  const latestSuspension = useSuspensionRequests({ examSessionId: sessionId, limit: 1 }).data?.items[0];
+  const latestSuspension = useSuspensionRequests({
+    examSessionId: sessionId,
+    limit: 1,
+  }).data?.items[0];
   const suspensionPending = latestSuspension?.status === 'PENDING';
   // "More rooms" requests: while one is pending the session sits in the Rooms step and seating is paused.
-  const roomRequestsQuery = useRoomRequests({ examSessionId: sessionId, limit: 5 });
+  const roomRequestsQuery = useRoomRequests({
+    examSessionId: sessionId,
+    limit: 5,
+  });
   const roomRequests = roomRequestsQuery.data?.items ?? [];
   const pendingRoomRequest = roomRequests.find((r) => r.status === 'PENDING');
   const declinedRoomRequest = roomRequests[0]?.status === 'REJECTED' ? roomRequests[0] : undefined;
@@ -82,6 +111,35 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
     return () => clearInterval(timer);
   }, []);
   const [completeOpen, setCompleteOpen] = useState(false);
+  const overviewQuery = useExamSessionOverview(sessionId);
+  const [activeSection, setActiveSection] = useState<SectionId>('overview');
+  const sectionsRef = useRef<HTMLDivElement>(null);
+  // Highlight the section nearest the top of the screen in the left menu as the page scrolls.
+  useEffect(() => {
+    const root = sectionsRef.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        const id = visible[0]?.target.id.replace('section-', '');
+        if (id) setActiveSection(id as SectionId);
+      },
+      { rootMargin: '0px 0px -65% 0px' },
+    );
+    root.querySelectorAll('section[id^="section-"]').forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [sessionQuery.data?.id]);
+  // Links such as the list page's "Next step" arrive with #section-seating — jump there once the sections exist.
+  useEffect(() => {
+    if (!sessionQuery.data?.id || typeof window === 'undefined') return;
+    const hash = window.location.hash.slice(1);
+    if (!hash.startsWith('section-')) return;
+    const timer = setTimeout(() => {
+      setActiveSection(hash.replace('section-', '') as SectionId);
+      scrollToSection(document.getElementById(hash), 'auto');
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [sessionQuery.data?.id]);
 
   if (sessionQuery.isLoading) {
     return (
@@ -107,17 +165,9 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
 
   const canReschedule = session.status === 'DRAFT';
   const canCancel = !NON_CANCELLABLE_STATUSES.has(session.status);
-  // `POST .../start` and `.../complete` were left ADMIN-only when the
-  // faculty-lifecycle-ownership change first landed (attendance.controller.ts
-  // predates it and wasn't in that change's own enumerated endpoint list) —
-  // a real gap since ADMIN lost write access to every OTHER lifecycle
-  // action, leaving a session permanently stuck at READY_FOR_FINALIZATION
-  // for everyone. Fixed on the backend to FACULTY-only + ownership-scoped,
-  // matching every other action here; mirrored with `!readOnly` below.
-  const canStart = !readOnly && session.status === 'READY_FOR_FINALIZATION';
-  // The API refuses a start more than 30 minutes before the scheduled time (India time); show when it opens.
+  // Start / complete are FACULTY-only (ownership-scoped on the API); the exam-day panel hides them when `readOnly`.
+  // The API refuses a start more than 30 minutes before the scheduled time (India time); the panel shows when it opens.
   const earliestStart = earliestStartInstant(session.sessionDate, session.startTime);
-  const startTooEarly = !!earliestStart && now < earliestStart.getTime();
   // What still blocks "Start Exam Session" while the session sits in Seating Generation: every room needs finalized
   // seating AND at least one invigilator (ExamSessionsService.maybeAdvanceToReadyForFinalization).
   const invigilatedRoomIds = new Set((invigilatorsForProgress.data?.items ?? []).map((inv) => inv.roomId));
@@ -127,12 +177,15 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   if (session.status === 'SEATING_GENERATION') {
     if (!session.seatingReady) blockers.push('Generate, validate and finalize the seating for every room.');
     if (roomsWithoutInvigilator.length > 0) {
-      blockers.push(
-        `Assign an invigilator to ${roomsWithoutInvigilator.map((r) => `${r.building}-${r.roomNumber}`).join(', ')} (every room needs one).`,
-      );
+      blockers.push(`Assign an invigilator to ${roomsWithoutInvigilator.map(roomLabel).join(', ')} (every room needs one).`);
     }
   }
-  const canComplete = !readOnly && session.status === 'IN_PROGRESS';
+  // Exam day: from "ready to start" until it is completed, the live monitor replaces the next-step bar.
+  const showLive = session.status === 'READY_FOR_FINALIZATION' || session.status === 'IN_PROGRESS';
+  // Once completed, the summary (KPIs, per-room attendance, incidents, timeline) takes the next-step bar's place.
+  const showSummary = session.status === 'COMPLETED';
+  const scheduledEnd = examInstant(session.sessionDate, session.endTime);
+  const endsEarly = !!scheduledEnd && now < scheduledEnd.getTime();
 
   async function onStart() {
     try {
@@ -151,17 +204,102 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
     }
   }
 
+  function goTo(id: SectionId) {
+    setActiveSection(id);
+    scrollToSection(document.getElementById(`section-${id}`), 'smooth');
+  }
+
+  const overview = overviewQuery.data;
+  const facts = sessionFacts(
+    session,
+    overview,
+    invigilatorsForProgress.data?.items.map((i) => i.roomId),
+  );
+  const listHref = readOnly ? '/admin/exam-sessions' : '/faculty/exam-sessions';
+  const next = nextStep({
+    session,
+    facts,
+    readOnly,
+    pendingRoomRequest: !!pendingRoomRequest,
+    rosterLoaded: !!overview,
+  });
+
+  const navItems: NavItem[] = [
+    {
+      id: 'overview',
+      label: 'Overview',
+      icon: <LayoutDashboard size={16} />,
+      tone: 'neutral',
+    },
+    {
+      id: 'quizzes',
+      label: 'Quizzes',
+      icon: <FileText size={16} />,
+      count: String(session.quizzes.length),
+      tone: session.quizzes.length ? 'success' : 'neutral',
+    },
+    {
+      id: 'roster',
+      label: 'Roster',
+      icon: <Users size={16} />,
+      count: overview ? String(overview.roster.total) : undefined,
+      tone: facts.students ? 'success' : 'neutral',
+    },
+    {
+      id: 'rooms',
+      label: 'Rooms',
+      icon: <DoorOpen size={16} />,
+      count: String(facts.roomCount),
+      tone: pendingRoomRequest ? 'warning' : facts.roomCount ? 'success' : 'neutral',
+    },
+    {
+      id: 'seating',
+      label: 'Seating',
+      icon: <LayoutGrid size={16} />,
+      count: `${facts.plans} plan${facts.plans === 1 ? '' : 's'}`,
+      tone: facts.roomCount && facts.seatedRooms === facts.roomCount ? 'success' : facts.plans ? 'warning' : 'neutral',
+    },
+    {
+      id: 'invigilators',
+      label: 'Invigilators',
+      icon: <ShieldCheck size={16} />,
+      count: `${facts.coveredRooms}/${facts.roomCount}`,
+      tone: facts.roomCount && facts.coveredRooms === facts.roomCount ? 'success' : facts.coveredRooms ? 'warning' : 'neutral',
+    },
+    {
+      id: 'attendance',
+      label: 'Attendance',
+      icon: <ClipboardCheck size={16} />,
+      tone: session.status === 'COMPLETED' ? 'success' : 'neutral',
+    },
+    {
+      id: 'incidents',
+      label: 'Incidents',
+      icon: <AlertTriangle size={16} />,
+      count: overview ? String(overview.incidents.total) : undefined,
+      tone: overview?.incidents.open ? 'danger' : 'neutral',
+    },
+  ];
+
   return (
-    <div className="flex flex-col gap-4">
-      <Card
-        header={
-          <div className="flex items-center justify-between">
-            <h1 className="text-lg font-semibold text-text">{session.name}</h1>
+    <div className="flex flex-col gap-6">
+      {/* ── Header ── */}
+      <header className="flex flex-col gap-5 border-b border-border pb-6">
+        <Breadcrumb items={[{ label: 'Exam Sessions', href: listHref }, { label: session.name }]} />
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold text-text sm:text-3xl">{session.name}</h1>
+            <span className="inline-flex items-center gap-1.5 rounded border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text">
+              <CalendarDays size={14} aria-hidden="true" />
+              {formatSessionDate(session.sessionDate)}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded border border-border bg-surface px-2.5 py-1 font-mono text-xs text-text">
+              <Clock size={14} aria-hidden="true" />
+              {formatTimeRange(session.startTime, session.endTime)}
+            </span>
             <StatusBadge status={session.status} />
           </div>
-        }
-        footer={
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => conflictsMutation.mutate()} loading={conflictsMutation.isPending}>
               Check Conflicts
             </Button>
@@ -171,62 +309,39 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
               </Button>
             )}
             {!readOnly && canCancel && (
-              <Button variant="destructive" onClick={() => setSuspendOpen(true)} disabled={suspensionPending}>
+              <Button variant="tertiary" className="text-danger-text" onClick={() => setSuspendOpen(true)} disabled={suspensionPending}>
                 {suspensionPending ? 'Suspension Requested' : 'Request Suspension'}
               </Button>
             )}
           </div>
-        }
-      >
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-          <div>
-            <dt className="text-text-muted">Date</dt>
-            <dd className="text-text">{session.sessionDate.slice(0, 10)}</dd>
-          </div>
-          <div>
-            <dt className="text-text-muted">Time</dt>
-            <dd className="text-text">
-              {formatTimeRange(session.startTime, session.endTime)}
-            </dd>
-          </div>
-        </dl>
-      </Card>
+        </div>
 
-      <SuspensionStatusBanner request={latestSuspension} isAdmin={readOnly} />
-
-      <Card
-        header={<h2 className="text-sm font-semibold text-text">Progress</h2>}
-        padding="dense"
-        footer={
-          (canStart || canComplete) && (
-            <div className="flex justify-end gap-2">
-              {canStart && startTooEarly && earliestStart && (
-                <span className="self-center text-sm text-text-muted" data-testid="start-opens-at">
-                  Can be started from {examWallClock(earliestStart)} (30 minutes before the exam).
-                </span>
-              )}
-              {canStart && (
-                <Button onClick={() => setStartOpen(true)} loading={startMutation.isPending} disabled={startTooEarly}>
-                  Start Exam Session
-                </Button>
-              )}
-              {canComplete && (
-                <Button onClick={() => setCompleteOpen(true)} loading={completeMutation.isPending}>
-                  Complete Exam Session
-                </Button>
-              )}
-            </div>
-          )
-        }
-      >
         <SessionStatusProgress
           status={session.status}
           invigilatorCount={invigilatorsForProgress.data?.items.length}
           seatingReady={session.seatingReady}
           allRoomsInvigilated={allRoomsInvigilated}
         />
+
+        {/* ── Next step ── */}
+        {next && !showLive && !showSummary && (
+          <div className="flex flex-col gap-3 rounded-lg border border-primary-200 bg-primary-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-surface text-primary-700" aria-hidden="true">
+                <ListChecks size={18} />
+              </span>
+              <p className="text-sm text-text" data-testid="next-step">
+                <span className="font-semibold">{next.title}</span> {next.detail}
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {next.section && <Button onClick={() => goTo(next.section!)}>{next.action}</Button>}
+            </div>
+          </div>
+        )}
+
         {!readOnly && blockers.length > 0 && (
-          <Alert color="info" title="Before you can start the exam" className="mt-3">
+          <Alert color="info" title="Before you can start the exam">
             <ul className="list-disc pl-5" data-testid="start-blockers">
               {blockers.map((b) => (
                 <li key={b}>{b}</li>
@@ -236,16 +351,32 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
           </Alert>
         )}
         {startMutation.isError && (
-          <Alert color="danger" title="Couldn't start exam session" className="mt-3">
+          <Alert color="danger" title="Couldn't start exam session">
             {mapError(startMutation.error).description}
           </Alert>
         )}
         {completeMutation.isError && (
-          <Alert color="danger" title="Couldn't complete exam session" className="mt-3">
+          <Alert color="danger" title="Couldn't complete exam session">
             {mapError(completeMutation.error).description}
           </Alert>
         )}
-      </Card>
+      </header>
+
+      {showLive && (
+        <ExamDayLivePanel
+          session={session}
+          readOnly={readOnly}
+          onStart={() => setStartOpen(true)}
+          onComplete={() => setCompleteOpen(true)}
+          startPending={startMutation.isPending}
+          completePending={completeMutation.isPending}
+          earliestStart={earliestStart}
+        />
+      )}
+
+      {showSummary && <CompletedSummaryPanel session={session} isAdmin={readOnly} onShowIncidents={() => goTo('incidents')} />}
+
+      <SuspensionStatusBanner request={latestSuspension} isAdmin={readOnly} />
 
       {conflictsMutation.isSuccess && (
         <Card header={<h2 className="text-sm font-semibold text-text">Conflict Check Result</h2>} padding="dense">
@@ -258,72 +389,96 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
         </Alert>
       )}
 
-      <Card header={<h2 className="text-sm font-semibold text-text">Quizzes</h2>} padding="dense">
-        <QuizAttachPanel session={session} readOnly={readOnly} />
-      </Card>
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        {/* ── Section menu ── */}
+        <nav
+          aria-label="Exam session sections"
+          className="-mx-1 flex gap-1 overflow-x-auto px-1 lg:sticky lg:top-4 lg:mx-0 lg:w-60 lg:shrink-0 lg:flex-col lg:rounded-lg lg:border lg:border-border lg:bg-surface lg:p-2 lg:shadow-card"
+        >
+          {navItems.map((item) => (
+            <SectionNavButton key={item.id} item={item} active={activeSection === item.id} onClick={() => goTo(item.id)} />
+          ))}
+        </nav>
 
-      <Card header={<h2 className="text-sm font-semibold text-text">Roster</h2>} padding="dense">
-        <RosterPanel session={session} readOnly={readOnly} />
-      </Card>
+        <div ref={sectionsRef} className="flex min-w-0 flex-1 flex-col gap-6">
+          <Section id="overview" title="Overview" hideTitle>
+            <SessionOverview session={session} overview={overview} facts={facts} pendingRoomRequest={!!pendingRoomRequest} />
+          </Section>
 
-      <Card header={<h2 className="text-sm font-semibold text-text">Rooms</h2>} padding="dense">
-        <div className="flex flex-col gap-3">
-          {pendingRoomRequest ? (
-            <RoomRequestPendingPanel request={pendingRoomRequest} isAdmin={readOnly} />
-          ) : readOnly ? (
-            <RoomApprovalPanel session={session} />
-          ) : (
-            <RoomRequestPanel session={session} readOnly={readOnly} />
-          )}
-          {session.rooms.length === 0 ? (
-            <p className="text-sm text-text-muted">No rooms allocated yet.</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {session.rooms.map((room) => (
-                <li key={room.id} className="flex items-center justify-between rounded border border-border px-3 py-2 text-sm">
-                  <span className="text-text">
-                    {room.building} · Floor {room.floor} · Room {room.roomNumber}
-                  </span>
-                  <span className="text-text-muted">
-                    {room.allocatedCapacity} / {room.capacity} seats
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <Section id="quizzes" title="Quizzes">
+            <QuizAttachPanel session={session} readOnly={readOnly} />
+          </Section>
+
+          <Section id="roster" title="Roster">
+            <RosterPanel session={session} readOnly={readOnly} />
+          </Section>
+
+          <Section id="rooms" title="Rooms">
+            {(() => {
+              const actionCard = pendingRoomRequest ? (
+                <RoomRequestPendingPanel request={pendingRoomRequest} isAdmin={readOnly} />
+              ) : readOnly ? (
+                <RoomApprovalPanel session={session} />
+              ) : (
+                <RoomRequestPanel session={session} readOnly={readOnly} />
+              );
+              const declined = declinedRoomRequest && !pendingRoomRequest ? <RoomRequestDeclinedNotice request={declinedRoomRequest} /> : null;
+              const allocated =
+                session.rooms.length > 0 ? (
+                  <AllocatedRoomsCard
+                    session={session}
+                    overview={overview}
+                    invigilators={invigilatorsForProgress.data?.items}
+                    onRequestMoreRooms={canRequestMoreRooms && !pendingRoomRequest ? () => setMoreRoomsOpen(true) : undefined}
+                  />
+                ) : null;
+              // The request/approval card and the allocated rooms sit side by side on wide screens when both show.
+              const hasAction = !!pendingRoomRequest || session.status === 'ASSIGNING_STUDENTS' || session.status === 'ROOM_ALLOCATION';
+              if (!allocated) {
+                return (
+                  <div className="flex flex-col gap-3">
+                    {declined}
+                    {actionCard}
+                    {!hasAction && <p className="text-sm text-text-muted">No rooms allocated yet.</p>}
+                  </div>
+                );
+              }
+              return (
+                <div className={cn('grid gap-4', hasAction && 'lg:grid-cols-2')}>
+                  {hasAction && <div className="flex min-w-0 flex-col gap-3">{actionCard}</div>}
+                  <div className="flex min-w-0 flex-col gap-3">
+                    {declined}
+                    {allocated}
+                  </div>
+                </div>
+              );
+            })()}
+            {canRequestMoreRooms && <RequestMoreRoomsDialog open={moreRoomsOpen} onOpenChange={setMoreRoomsOpen} session={session} />}
+          </Section>
+
+          <Section id="seating" title="Seating">
+            <SeatingPanel
+              session={session}
+              readOnly={readOnly}
+              paused={!!pendingRoomRequest}
+              onRequestMoreRooms={canRequestMoreRooms ? () => setMoreRoomsOpen(true) : undefined}
+              detainedCount={overview?.roster.detained ?? 0}
+            />
+          </Section>
+
+          <Section id="invigilators" title="Invigilators">
+            <InvigilatorPanel session={session} readOnly={readOnly} />
+          </Section>
+
+          <Section id="attendance" title="Attendance Overview">
+            <AttendanceOverviewPanel session={session} />
+          </Section>
+
+          <Section id="incidents" title="Incidents" hideTitle>
+            <SessionIncidentsPanel session={session} isAdmin={readOnly} />
+          </Section>
         </div>
-      </Card>
-
-      <Card header={<h2 className="text-sm font-semibold text-text">Seating</h2>} padding="dense">
-        <div className="flex flex-col gap-4">
-          {declinedRoomRequest && !pendingRoomRequest && <RoomRequestDeclinedNotice request={declinedRoomRequest} />}
-          {canRequestMoreRooms && !pendingRoomRequest && (
-            <div className="flex items-center justify-between gap-3 rounded border border-border p-3">
-              <p className="text-xs text-text-muted">
-                Not enough seats, or want a roomier layout? Ask for more rooms — seating pauses until an admin decides, and finalized rooms are never touched.
-              </p>
-              <Button variant="secondary" size="sm" onClick={() => setMoreRoomsOpen(true)}>
-                Request more rooms
-              </Button>
-            </div>
-          )}
-          <SeatingPanel
-            session={session}
-            readOnly={readOnly}
-            paused={!!pendingRoomRequest}
-            onRequestMoreRooms={canRequestMoreRooms ? () => setMoreRoomsOpen(true) : undefined}
-          />
-        </div>
-        {canRequestMoreRooms && <RequestMoreRoomsDialog open={moreRoomsOpen} onOpenChange={setMoreRoomsOpen} session={session} />}
-      </Card>
-
-      <Card header={<h2 className="text-sm font-semibold text-text">Invigilators</h2>} padding="dense">
-        <InvigilatorPanel session={session} readOnly={readOnly} />
-      </Card>
-
-      <Card header={<h2 className="text-sm font-semibold text-text">Attendance Overview</h2>} padding="dense">
-        <AttendanceOverviewPanel session={session} />
-      </Card>
+      </div>
 
       <RescheduleModal open={rescheduleOpen} onOpenChange={setRescheduleOpen} session={session} />
       <SuspensionRequestDialog open={suspendOpen} onOpenChange={setSuspendOpen} sessionId={session.id} sessionName={session.name} />
@@ -347,11 +502,239 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
           if (!next) completeMutation.reset();
         }}
         title="Complete Exam Session"
-        description="This transitions the session to COMPLETED and locks every attendance record for this session — further status changes will require a reason. This cannot be undone."
+        description={`${
+          endsEarly && scheduledEnd ? `The exam is scheduled to end at ${examWallClock(scheduledEnd)} — completing now ends it early. ` : ''
+        }This transitions the session to COMPLETED and locks every attendance record for this session — further status changes will require a reason. This cannot be undone.`}
         confirmLabel="Complete"
         loading={completeMutation.isPending}
         onConfirm={onComplete}
       />
     </div>
   );
+}
+
+/**
+ * Scrolls only the app's main content panel to a section. `scrollIntoView` would also scroll the fixed-height shell
+ * around it and push the top bar off screen.
+ */
+function scrollToSection(el: HTMLElement | null, behavior: ScrollBehavior) {
+  if (!el) return;
+  const panel = el.closest('main');
+  if (!panel || typeof panel.scrollTo !== 'function') {
+    el.scrollIntoView?.({ behavior, block: 'start' });
+    return;
+  }
+  const top = el.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 16;
+  panel.scrollTo({ top, behavior });
+}
+
+type SectionId = 'overview' | 'quizzes' | 'roster' | 'rooms' | 'seating' | 'invigilators' | 'attendance' | 'incidents';
+type Tone = 'success' | 'warning' | 'danger' | 'neutral';
+
+interface NavItem {
+  id: SectionId;
+  label: string;
+  icon: ReactNode;
+  count?: string;
+  tone: Tone;
+}
+
+const TONE_DOT: Record<Tone, string> = {
+  success: 'bg-success-text',
+  warning: 'bg-warning-text',
+  danger: 'bg-danger-text',
+  neutral: 'bg-neutral-300',
+};
+
+function SectionNavButton({ item, active, onClick }: { item: NavItem; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? 'location' : undefined}
+      aria-label={item.count !== undefined ? `${item.label}, ${item.count}` : item.label}
+      className={cn(
+        'flex min-h-[40px] shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md px-3 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500',
+        active ? 'bg-primary-50 font-semibold text-primary-800' : 'text-text hover:bg-neutral-100',
+      )}
+    >
+      <span className={active ? 'text-primary-700' : 'text-text-muted'} aria-hidden="true">
+        {item.icon}
+      </span>
+      <span className="flex-1 text-left">{item.label}</span>
+      {item.count !== undefined && <span className="font-mono text-xs text-text-muted">{item.count}</span>}
+      <span className={cn('h-2 w-2 rounded-full', TONE_DOT[item.tone])} aria-hidden="true" />
+    </button>
+  );
+}
+
+function Section({ id, title, hideTitle, children }: { id: SectionId; title: string; hideTitle?: boolean; children: ReactNode }) {
+  return (
+    <section id={`section-${id}`} className="scroll-mt-4">
+      {hideTitle ? (
+        children
+      ) : (
+        <Card header={<h2 className="text-sm font-semibold text-text">{title}</h2>} padding="dense">
+          {children}
+        </Card>
+      )}
+    </section>
+  );
+}
+
+function formatSessionDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+interface NextStep {
+  title: string;
+  detail: string;
+  action?: string;
+  section?: SectionId;
+}
+
+/** One sentence on what the session is waiting for, and where to do it. */
+function nextStep({
+  session,
+  facts,
+  readOnly,
+  pendingRoomRequest,
+  rosterLoaded,
+}: {
+  session: ExamSessionDetail;
+  facts: SessionFacts;
+  readOnly: boolean;
+  pendingRoomRequest: boolean;
+  rosterLoaded: boolean;
+}): NextStep | null {
+  const who = readOnly ? 'Waiting on faculty:' : 'Next step:';
+  switch (session.status) {
+    case 'CANCELLED':
+      return null;
+    case 'DRAFT':
+    case 'ASSIGNING_STUDENTS':
+      if (session.quizzes.length === 0)
+        return {
+          title: who,
+          detail: 'attach an approved quiz to this session.',
+          action: 'Attach quiz',
+          section: 'quizzes',
+        };
+      if (rosterLoaded && facts.students === 0)
+        return {
+          title: who,
+          detail: 'add the students who sit this exam.',
+          action: 'Add students',
+          section: 'roster',
+        };
+      return {
+        title: who,
+        detail: `request rooms for ${facts.students} students.`,
+        action: 'Request rooms',
+        section: 'rooms',
+      };
+    case 'ROOM_ALLOCATION':
+      if (pendingRoomRequest) {
+        return readOnly
+          ? {
+              title: 'Waiting on you:',
+              detail: 'the faculty asked for more rooms — review it under Room Requests.',
+            }
+          : {
+              title: 'Waiting on admin:',
+              detail: 'your request for more rooms is pending approval.',
+              action: 'View request',
+              section: 'rooms',
+            };
+      }
+      if (session.requestedRoomIds.length > 0) {
+        return readOnly
+          ? {
+              title: 'Pending your approval:',
+              detail: 'the faculty has asked for rooms.',
+              action: 'Review rooms',
+              section: 'rooms',
+            }
+          : {
+              title: 'Waiting on admin:',
+              detail: 'your room request is pending approval.',
+              action: 'View request',
+              section: 'rooms',
+            };
+      }
+      return {
+        title: who,
+        detail: `request rooms for ${facts.students} students.`,
+        action: 'Request rooms',
+        section: 'rooms',
+      };
+    case 'SEATING_GENERATION': {
+      if (pendingRoomRequest)
+        return {
+          title: 'Seating is paused:',
+          detail: 'a request for more rooms is waiting for admin approval.',
+          action: 'View request',
+          section: 'rooms',
+        };
+      const unseated = facts.roomCount - facts.seatedRooms;
+      if (unseated > 0 || !session.seatingReady) {
+        return {
+          title: who,
+          detail: `${facts.seatedRooms} of ${facts.roomCount} rooms seated${facts.unseatedRoomLabels.length ? ` (${facts.unseatedRoomLabels.join(', ')} still unseated)` : ''}. Generate seating for ${facts.students} students.`,
+          action: 'Set up seating',
+          section: 'seating',
+        };
+      }
+      if (facts.coveredRooms < facts.roomCount) {
+        return {
+          title: who,
+          detail: `assign an invigilator to ${facts.uncoveredRoomLabels.join(', ')}.`,
+          action: 'Assign invigilator',
+          section: 'invigilators',
+        };
+      }
+      return {
+        title: who,
+        detail: 'finalize the seating for every room.',
+        action: 'Review seating',
+        section: 'seating',
+      };
+    }
+    case 'READY_FOR_FINALIZATION':
+      return {
+        title: 'Everything is ready.',
+        detail: readOnly
+          ? 'The faculty can start the exam from 30 minutes before the start time.'
+          : 'You can start the exam from 30 minutes before the start time.',
+      };
+    case 'FINALIZED':
+    case 'NOTIFIED':
+      return {
+        title: 'Seating is final.',
+        detail: 'Students can see their room and seat.',
+      };
+    case 'IN_PROGRESS':
+      return {
+        title: 'Exam in progress.',
+        detail: readOnly ? 'Invigilators are marking attendance.' : 'Mark attendance in each room, then complete the exam when it ends.',
+        action: 'View attendance',
+        section: 'attendance',
+      };
+    case 'COMPLETED':
+      return {
+        title: 'Exam completed.',
+        detail: 'Attendance is locked — changes need a written reason.',
+        action: 'View attendance',
+        section: 'attendance',
+      };
+    default:
+      return null;
+  }
 }

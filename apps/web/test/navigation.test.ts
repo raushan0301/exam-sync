@@ -57,7 +57,7 @@ describe('nav config data shape', () => {
 
   it('STUDENT nav has exactly 2 entries (no schedule/attendance-history pages exist yet, so none are listed)', () => {
     expect(STUDENT_NAV).toHaveLength(2);
-    expect(STUDENT_NAV.map((e) => e.label)).toEqual(['Dashboard', 'Notifications']);
+    expect(STUDENT_NAV.map((e) => e.label)).toEqual(['My exams', 'Notifications']);
   });
 
   it('no role shows a disabled (href-less) entry — every listed item is a real page', () => {

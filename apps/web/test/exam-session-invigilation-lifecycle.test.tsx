@@ -16,9 +16,11 @@ import {
   setMockFaculty,
   setMockInvigilators,
   setMockInvigilatorOverlapConflict,
+  setMockInvigilatorBusy,
   setMockSeatingPlans,
   setMockSeatingAssignments,
   setMockAttendance,
+  setMockExamSessionLive,
   API_BASE_URL,
   VALID_ACCESS_TOKEN,
   VALID_REFRESH_TOKEN,
@@ -138,10 +140,29 @@ function setUpBaseFixtures(sessionOverrides: Partial<MockExamSession> = {}) {
   setMockRoomSeats(makeSeats(room.id));
   setMockStudents([makeStudent()]);
   setMockFaculty([
-    { id: 'fac-1', userId: 'u-faculty', name: 'Dr. Smith', departmentId: 'dept-1', employeeCode: 'F001', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
+    {
+      id: 'fac-1',
+      userId: 'u-faculty',
+      name: 'Dr. Smith',
+      departmentId: 'dept-1',
+      employeeCode: 'F001',
+      status: 'ACTIVE',
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
   ]);
   setMockRoster([
-    { id: 'roster-1', quizId: 'quiz-1', examSessionId: 'session-1', studentId: 'stu-1', status: 'ASSIGNED', assignedAt: NOW, cancelledAt: null, createdAt: NOW, updatedAt: NOW },
+    {
+      id: 'roster-1',
+      quizId: 'quiz-1',
+      examSessionId: 'session-1',
+      studentId: 'stu-1',
+      status: 'ASSIGNED',
+      assignedAt: NOW,
+      cancelledAt: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
   ]);
   setMockInvigilators([]);
   setMockInvigilatorOverlapConflict(false);
@@ -150,12 +171,84 @@ function setUpBaseFixtures(sessionOverrides: Partial<MockExamSession> = {}) {
   setMockAttendance([]);
 }
 
+/** The Invigilators section — the allocated-rooms card in Rooms also names each room's invigilator. */
+const invigilatorSection = () => within(document.getElementById('section-invigilators')!);
+/** Waits for the detail page to render, then the Invigilators section. */
+async function findInvigilatorSection() {
+  await waitFor(() => expect(document.getElementById('section-invigilators')).not.toBeNull());
+  return invigilatorSection();
+}
+
+describe('Invigilators table and faculty picker', () => {
+  const otherFaculty = (id: string, name: string, code: string) => ({
+    id,
+    userId: `u-${id}`,
+    name,
+    departmentId: 'dept-1',
+    employeeCode: code,
+    status: 'ACTIVE' as const,
+    createdAt: NOW,
+    updatedAt: NOW,
+  });
+
+  it('shows room coverage, and lists busy faculty as not pickable with the reason', async () => {
+    setUpBaseFixtures();
+    setMockFaculty([otherFaculty('fac-1', 'Dr. Smith', 'F001'), otherFaculty('fac-2', 'Prof. Iyer', 'F002')]);
+    setMockInvigilatorBusy({ 'fac-2': [{ examSessionName: 'OS Mid-Term', roomId: 'room-x', roomLabel: 'B-9' }] });
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    const section = await findInvigilatorSection();
+    expect(await section.findByTestId('invigilator-coverage')).toHaveTextContent('0 / 1 rooms covered');
+    expect(section.getByText(/1 room unassigned/i)).toBeInTheDocument();
+
+    await userEvent.click(await screen.findByRole('button', { name: /^assign invigilator to/i }));
+    const dialog = await screen.findByRole('dialog', { name: /assign invigilator/i });
+    expect(within(dialog).getByLabelText(/room/i)).toHaveValue('room-1');
+    expect(await within(dialog).findByRole('radio', { name: /prof\. iyer/i })).toBeDisabled();
+    expect(within(dialog).getByText(/busy — os mid-term \(b-9\)/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: /dr\. smith/i })).toBeEnabled();
+    expect(within(dialog).getByText(/1 free at this time/i)).toBeInTheDocument();
+  });
+
+  it('auto-fills empty rooms with free faculty in the bulk dialog', async () => {
+    setUpBaseFixtures();
+    setMockFaculty([otherFaculty('fac-2', 'Prof. Iyer', 'F002'), otherFaculty('fac-1', 'Dr. Smith', 'F001')]);
+    setMockInvigilatorBusy({ 'fac-2': [{ examSessionName: 'OS Mid-Term', roomId: 'room-x', roomLabel: 'B-9' }] });
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
+    await userEvent.click(screen.getByRole('button', { name: /bulk assign/i }));
+    const dialog = await screen.findByRole('dialog', { name: /bulk assign invigilators/i });
+    await within(dialog).findByRole('option', { name: /dr\. smith/i });
+    await userEvent.click(within(dialog).getByRole('button', { name: /auto-fill free faculty/i }));
+
+    expect(within(dialog).getByLabelText('Faculty for Room 101')).toHaveValue('fac-1');
+    expect(within(dialog).getByRole('status')).toHaveTextContent(/1 room filled/i);
+    expect(within(dialog).getByRole('button', { name: /assign all \(1\)/i })).toBeEnabled();
+  });
+
+  it('shows the invigilator with role and notification status', async () => {
+    setUpBaseFixtures();
+    setMockInvigilators([
+      { id: 'inv-1', examSessionId: 'session-1', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
+    ]);
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    const section = await findInvigilatorSection();
+    const row = (await section.findByText(/dr\. smith/i)).closest('li')!;
+    expect(within(row).getByText('Lead')).toBeInTheDocument();
+    expect(within(row).getByText('Notified')).toBeInTheDocument();
+    expect(section.getByTestId('invigilator-coverage')).toHaveTextContent('1 / 1 rooms covered');
+  });
+});
+
 describe('Bulk invigilator assignment — all rooms in one request, all or nothing', () => {
   async function openBulkAndPick() {
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /bulk assign/i }));
     const dialog = await screen.findByRole('dialog', { name: /bulk assign invigilators/i });
+    await within(dialog).findByRole('option', { name: /dr\. smith/i });
     await userEvent.selectOptions(within(dialog).getByLabelText('Faculty for Room 101'), 'fac-1');
     return dialog;
   }
@@ -245,73 +338,95 @@ describe('Invigilator assignment', () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
-    await userEvent.click(screen.getByRole('button', { name: /assign invigilator/i }));
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
+    await userEvent.click(await screen.findByRole('button', { name: /^assign invigilator to/i }));
 
     const dialog = await screen.findByRole('dialog', { name: /assign invigilator/i });
-    // The faculty search box sits above the Faculty dropdown.
+    // The faculty search box sits above the faculty list.
     expect(within(dialog).getByLabelText(/^search faculty$/i)).toBeInTheDocument();
     await userEvent.selectOptions(within(dialog).getByLabelText(/room/i), 'room-1');
-    await userEvent.selectOptions(within(dialog).getByLabelText(/^faculty$/i), 'fac-1');
+    await userEvent.click(await within(dialog).findByRole('radio', { name: /dr\. smith/i }));
     await userEvent.selectOptions(within(dialog).getByLabelText(/role/i), 'LEAD_INVIGILATOR');
     await userEvent.click(within(dialog).getByRole('button', { name: /^assign$/i }));
 
-    expect(await screen.findByText(/dr\. smith/i)).toBeInTheDocument();
+    expect(await (await findInvigilatorSection()).findByText(/dr\. smith/i)).toBeInTheDocument();
   });
 
   it('removes an invigilator assignment so it can be re-assigned correctly', async () => {
     setUpBaseFixtures();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
-    await userEvent.click(screen.getByRole('button', { name: /assign invigilator/i }));
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
+    await userEvent.click(await screen.findByRole('button', { name: /^assign invigilator to/i }));
     const dialog = await screen.findByRole('dialog', { name: /assign invigilator/i });
     await userEvent.selectOptions(within(dialog).getByLabelText(/room/i), 'room-1');
-    await userEvent.selectOptions(within(dialog).getByLabelText(/^faculty$/i), 'fac-1');
+    await userEvent.click(await within(dialog).findByRole('radio', { name: /dr\. smith/i }));
     await userEvent.click(within(dialog).getByRole('button', { name: /^assign$/i }));
-    const invigilatorRow = (await screen.findByText(/dr\. smith/i)).closest('li')!;
+    const invigilatorRow = (await (await findInvigilatorSection()).findByText(/dr\. smith/i)).closest('li')!;
 
     await userEvent.click(within(invigilatorRow).getByRole('button', { name: /remove/i }));
     const confirmDialog = await screen.findByRole('dialog', { name: /remove invigilator/i });
     await userEvent.click(within(confirmDialog).getByRole('button', { name: /^remove$/i }));
 
-    await waitFor(() => expect(screen.queryByText(/dr\. smith/i)).not.toBeInTheDocument());
+    await waitFor(() => expect(invigilatorSection().queryByText(/dr\. smith/i)).not.toBeInTheDocument());
     expect(await screen.findByText(/no invigilators assigned yet/i)).toBeInTheDocument();
   });
 
   it('shows why a removal was refused, outside the closed dialog, and keeps the invigilator listed', async () => {
     setUpBaseFixtures({ status: 'IN_PROGRESS' });
     setMockInvigilators([
-      { id: 'inv-1', examSessionId: 'session-1', roomId: 'room-1', facultyId: 'fac-1', facultyName: 'Dr. Smith', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
+      {
+        id: 'inv-1',
+        examSessionId: 'session-1',
+        roomId: 'room-1',
+        facultyId: 'fac-1',
+        facultyName: 'Dr. Smith',
+        role: 'LEAD_INVIGILATOR',
+        assignedAt: NOW,
+        createdAt: NOW,
+      },
     ]);
     server.use(
       http.delete(`${API_BASE_URL}/exam-sessions/:id/invigilators/:invigilatorId`, () =>
         HttpResponse.json(
-          { statusCode: 409, message: 'This is the only invigilator for Room Main Hall-101 in "Midterm Session", which is already in progress. Assign another invigilator to this room first, then remove this one.' },
+          {
+            statusCode: 409,
+            message:
+              'This is the only invigilator for Room Main Hall-101 in "Midterm Session", which is already in progress. Assign another invigilator to this room first, then remove this one.',
+          },
           { status: 409 },
         ),
       ),
     );
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    const row = (await screen.findByText(/dr\. smith/i)).closest('li')!;
+    const row = (await (await findInvigilatorSection()).findByText(/dr\. smith/i)).closest('li')!;
     await userEvent.click(within(row).getByRole('button', { name: /remove/i }));
     const confirm = await screen.findByRole('dialog', { name: /remove invigilator/i });
     await userEvent.click(within(confirm).getByRole('button', { name: /^remove$/i }));
 
     expect(await screen.findByText(/Assign another invigilator to this room first/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: /remove invigilator/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/dr\. smith/i)).toBeInTheDocument();
+    expect(invigilatorSection().getByText(/dr\. smith/i)).toBeInTheDocument();
   });
 
   it('has no Remove button once the session is completed', async () => {
     setUpBaseFixtures({ status: 'COMPLETED' });
     setMockInvigilators([
-      { id: 'inv-1', examSessionId: 'session-1', roomId: 'room-1', facultyId: 'fac-1', facultyName: 'Dr. Smith', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
+      {
+        id: 'inv-1',
+        examSessionId: 'session-1',
+        roomId: 'room-1',
+        facultyId: 'fac-1',
+        facultyName: 'Dr. Smith',
+        role: 'LEAD_INVIGILATOR',
+        assignedAt: NOW,
+        createdAt: NOW,
+      },
     ]);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    const row = (await screen.findByText(/dr\. smith/i)).closest('li')!;
+    const row = (await (await findInvigilatorSection()).findByText(/dr\. smith/i)).closest('li')!;
     expect(within(row).queryByRole('button', { name: /remove/i })).not.toBeInTheDocument();
   });
 
@@ -320,11 +435,11 @@ describe('Invigilator assignment', () => {
     setMockInvigilatorOverlapConflict(true);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
-    await userEvent.click(screen.getByRole('button', { name: /assign invigilator/i }));
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
+    await userEvent.click(await screen.findByRole('button', { name: /^assign invigilator to/i }));
     const dialog = await screen.findByRole('dialog', { name: /assign invigilator/i });
     await userEvent.selectOptions(within(dialog).getByLabelText(/room/i), 'room-1');
-    await userEvent.selectOptions(within(dialog).getByLabelText(/^faculty$/i), 'fac-1');
+    await userEvent.click(await within(dialog).findByRole('radio', { name: /dr\. smith/i }));
     await userEvent.click(within(dialog).getByRole('button', { name: /^assign$/i }));
 
     expect(await screen.findByText(/already invigilating an overlapping session/i)).toBeInTheDocument();
@@ -341,11 +456,22 @@ describe('Exam session lifecycle (FACULTY-only start/complete — fixed from a s
   it('starts the session from READY_FOR_FINALIZATION when every room has a finalized plan', async () => {
     setUpBaseFixtures();
     setMockSeatingPlans([
-      { id: 'plan-1', examSessionId: 'session-1', roomId: 'room-1', strategy: 'SEQUENTIAL', status: 'FINALIZED', softConstraintScore: 0.9, violationReport: [], version: 1, generatedAt: NOW, finalizedAt: NOW },
+      {
+        id: 'plan-1',
+        examSessionId: 'session-1',
+        roomId: 'room-1',
+        strategy: 'SEQUENTIAL',
+        status: 'FINALIZED',
+        softConstraintScore: 0.9,
+        violationReport: [],
+        version: 1,
+        generatedAt: NOW,
+        finalizedAt: NOW,
+      },
     ]);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="FACULTY" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /start exam session/i }));
     const dialog = await screen.findByRole('dialog', { name: /start exam session/i });
     await userEvent.click(within(dialog).getByRole('button', { name: /^start$/i }));
@@ -357,7 +483,7 @@ describe('Exam session lifecycle (FACULTY-only start/complete — fixed from a s
     setUpBaseFixtures({ status: 'READY_FOR_FINALIZATION', sessionDate: '2099-01-10', startTime: '17:10:00' });
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="FACULTY" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(screen.getByRole('button', { name: /start exam session/i })).toBeDisabled();
     expect(screen.getByTestId('start-opens-at')).toHaveTextContent('Can be started from 4:40 PM on 2099-01-10');
   });
@@ -366,7 +492,7 @@ describe('Exam session lifecycle (FACULTY-only start/complete — fixed from a s
     setUpBaseFixtures({ status: 'IN_PROGRESS' });
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="FACULTY" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /complete exam session/i }));
     const dialog = await screen.findByRole('dialog', { name: /complete exam session/i });
     await userEvent.click(within(dialog).getByRole('button', { name: /^complete$/i }));
@@ -378,7 +504,7 @@ describe('Exam session lifecycle (FACULTY-only start/complete — fixed from a s
     setUpBaseFixtures({ status: 'DRAFT' });
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="FACULTY" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(screen.queryByRole('button', { name: /start exam session/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /complete exam session/i })).not.toBeInTheDocument();
   });
@@ -387,7 +513,7 @@ describe('Exam session lifecycle (FACULTY-only start/complete — fixed from a s
     setUpBaseFixtures({ status: 'IN_PROGRESS' });
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="ADMIN" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(screen.queryByRole('button', { name: /complete exam session/i })).not.toBeInTheDocument();
   });
 });
@@ -396,11 +522,22 @@ describe('Attendance overview (admin)', () => {
   it('loads the attendance overview table', async () => {
     setUpBaseFixtures({ status: 'IN_PROGRESS' });
     setMockAttendance([
-      { id: 'att-1', quizStudentAssignmentId: 'roster-1', seatId: 'seat-0-0', status: 'PRESENT', method: 'SEAT_BASED', markedByFacultyId: 'fac-1', markedAt: NOW, locked: false, createdAt: NOW, updatedAt: NOW },
+      {
+        id: 'att-1',
+        quizStudentAssignmentId: 'roster-1',
+        seatId: 'seat-0-0',
+        status: 'PRESENT',
+        method: 'SEAT_BASED',
+        markedByFacultyId: 'fac-1',
+        markedAt: NOW,
+        locked: false,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
     ]);
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(await screen.findByText('Present')).toBeInTheDocument();
   });
 
@@ -408,7 +545,203 @@ describe('Attendance overview (admin)', () => {
     setUpBaseFixtures({ status: 'IN_PROGRESS' });
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(await screen.findByText(/no attendance recorded yet/i)).toBeInTheDocument();
   });
+});
+
+describe('Exam day live panel', () => {
+  const LIVE = {
+    totals: { seated: 45, present: 38, absent: 2, late: 1, other: 0, unmarked: 4 },
+    lifecycle: [] as { status: string; at: string; actorName: string }[],
+    incidentTotals: { total: 1, open: 1, bySeverity: { LOW: 0, MEDIUM: 0, HIGH: 1, CRITICAL: 0 } },
+    rooms: [
+      {
+        roomId: 'room-1',
+        roomNumber: 'LT-101',
+        building: 'Main',
+        floor: 1,
+        seated: 45,
+        present: 38,
+        absent: 2,
+        late: 1,
+        other: 0,
+        unmarked: 4,
+        invigilators: [
+          { name: 'Dr. Priya Menon', role: 'LEAD_INVIGILATOR' },
+          { name: 'Prof. Iyer', role: 'ASSISTANT_INVIGILATOR' },
+        ],
+        mine: true,
+        incidents: { total: 1, open: 1, highestOpenSeverity: 'HIGH' },
+      },
+    ],
+    incidents: [
+      {
+        id: 'inc-1',
+        type: 'UNAUTHORIZED_MATERIAL',
+        severity: 'HIGH',
+        status: 'OPEN',
+        studentLabel: 'CS24-041',
+        roomNumber: 'LT-101',
+        seatLabel: 'C1',
+        reportedBy: 'Dr. Priya Menon',
+        createdAt: '2026-01-01T05:04:00.000Z',
+      },
+    ],
+  };
+
+  it('shows totals, a card per room with its attendance line and incident chip, and the incident feed', async () => {
+    setUpBaseFixtures({ status: 'IN_PROGRESS' });
+    setMockExamSessionLive(LIVE);
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="FACULTY" />);
+
+    const panel = await screen.findByRole('region', { name: 'Exam day' });
+    expect(within(panel).getByTestId('exam-countdown')).toBeInTheDocument();
+    const totals = await within(panel).findByTestId('attendance-totals');
+    expect(totals).toHaveTextContent(/Present\s*38/);
+    expect(totals).toHaveTextContent(/Unmarked\s*4 \/ 45/);
+
+    const room = within(panel).getByTestId('live-room-room-1');
+    expect(within(room).getByText('LT-101')).toBeInTheDocument();
+    expect(room).toHaveTextContent('Dr. Priya Menon +1');
+    expect(within(room).getByTestId('room-attendance-line')).toHaveTextContent('Present 38 · Absent 2 · Late 1 · Unmarked 4 / 45');
+    expect(within(room).getByTestId('room-incidents')).toHaveTextContent('1 open incident');
+    expect(within(room).getByRole('link', { name: /open room lt-101/i })).toHaveAttribute(
+      'href',
+      '/faculty/exam-sessions/session-1/attendance#room-room-1',
+    );
+
+    const feed = within(panel).getByRole('region', { name: 'Live incident feed' });
+    expect(feed).toHaveTextContent('High · Unauthorized Material');
+    expect(feed).toHaveTextContent('CS24-041 · Room LT-101 · Seat C1');
+    expect(feed).toHaveTextContent('Reported by Dr. Priya Menon');
+    expect(within(feed).getByRole('link', { name: /report incident/i })).toBeInTheDocument();
+  });
+
+  it('ADMIN: read-only — no Open room, Report incident or Complete', async () => {
+    setUpBaseFixtures({ status: 'IN_PROGRESS' });
+    setMockExamSessionLive({ ...LIVE, rooms: LIVE.rooms.map((r) => ({ ...r, mine: false })) });
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="ADMIN" />);
+
+    const panel = await screen.findByRole('region', { name: 'Exam day' });
+    await within(panel).findByTestId('live-room-room-1');
+    expect(within(panel).queryByRole('link', { name: /open room/i })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('link', { name: /report incident/i })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: /complete exam session/i })).not.toBeInTheDocument();
+  });
+
+  it('before the start: shows the pre-start checklist instead of totals', async () => {
+    setUpBaseFixtures({ status: 'READY_FOR_FINALIZATION' });
+    setMockExamSessionLive({
+      ...LIVE,
+      totals: { ...LIVE.totals, present: 0, absent: 0, late: 0, unmarked: 45 },
+      rooms: LIVE.rooms.map((r) => ({
+        ...r,
+        present: 0,
+        absent: 0,
+        late: 0,
+        unmarked: 45,
+        incidents: { total: 0, open: 0, highestOpenSeverity: null },
+      })),
+      incidents: [],
+    });
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="FACULTY" />);
+
+    const panel = await screen.findByRole('region', { name: 'Exam day' });
+    const checklist = await within(panel).findByTestId('pre-start-checklist');
+    expect(checklist).toHaveTextContent('Seating finalized in every room (45 students seated)');
+    expect(checklist).toHaveTextContent('An invigilator assigned to every room');
+    expect(within(panel).queryByTestId('attendance-totals')).not.toBeInTheDocument();
+    expect(within(panel).getByTestId('room-attendance-line')).toHaveTextContent('45 seated');
+    expect(within(panel).getByRole('button', { name: /start exam session/i })).toBeInTheDocument();
+    expect(screen.queryByTestId('next-step')).not.toBeInTheDocument();
+  });
+});
+
+describe('Completed session summary', () => {
+  const room = {
+    roomId: 'room-1',
+    roomNumber: 'LT-101',
+    building: 'Main',
+    floor: 1,
+    seated: 45,
+    present: 42,
+    absent: 3,
+    late: 0,
+    other: 0,
+    unmarked: 0,
+    invigilators: [{ name: 'Dr. Priya Menon', role: 'LEAD_INVIGILATOR' }],
+    mine: false,
+    incidents: { total: 2, open: 1, highestOpenSeverity: 'CRITICAL' },
+  };
+  const SUMMARY = {
+    totals: { seated: 45, present: 42, absent: 3, late: 0, other: 0, unmarked: 0 },
+    lifecycle: [
+      { status: 'DRAFT', at: '2026-12-03T05:38:00.000Z', actorName: 'Dr. Priya Menon' },
+      { status: 'IN_PROGRESS', at: '2026-12-14T04:30:00.000Z', actorName: 'Dr. Priya Menon' },
+      { status: 'COMPLETED', at: '2026-12-14T06:34:00.000Z', actorName: 'Dr. Priya Menon' },
+    ],
+    incidentTotals: { total: 2, open: 1, bySeverity: { LOW: 0, MEDIUM: 1, HIGH: 0, CRITICAL: 1 } },
+    rooms: [room],
+    incidents: [
+      {
+        id: 'inc-1',
+        type: 'UNAUTHORIZED_MATERIAL',
+        severity: 'CRITICAL',
+        status: 'UNDER_REVIEW',
+        studentLabel: 'CS24-001',
+        roomNumber: 'LT-101',
+        seatLabel: 'A1',
+        reportedBy: 'Dr. Priya Menon',
+        createdAt: '2026-12-14T05:00:00.000Z',
+      },
+    ],
+  };
+
+  it('shows when it ended, the KPIs, per-room attendance, incidents and the status timeline instead of a next step', async () => {
+    setUpBaseFixtures({ status: 'COMPLETED' });
+    setMockExamSessionLive(SUMMARY);
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="FACULTY" />);
+
+    const summary = await screen.findByRole('region', { name: 'Exam summary' });
+    const kpis = await within(summary).findByTestId('summary-kpis');
+    expect(within(summary).getByTestId('completed-at')).toHaveTextContent('Completed · 14 Dec 2026, 12:04 pm');
+    expect(kpis).toHaveTextContent('93.3%');
+    expect(kpis).toHaveTextContent('42 of 45 students');
+    expect(kpis).toHaveTextContent('1 Critical · 1 Medium');
+    expect(within(summary).getByTestId('summary-room-row')).toHaveTextContent(/LT-101\s*Dr. Priya Menon\s*42 \/ 45\s*3\s*0/);
+    expect(within(summary).getByTestId('summary-incident')).toHaveTextContent(
+      /Critical\s*Unauthorized Material\s*CS24-001 · LT-101 A1\s*Under review/,
+    );
+    const timeline = within(summary).getByTestId('summary-lifecycle');
+    expect(
+      within(timeline)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual([expect.stringMatching(/^Completed · Dr. Priya Menon/), expect.stringMatching(/^In progress/), expect.stringMatching(/^Draft/)]);
+    expect(screen.queryByTestId('next-step')).not.toBeInTheDocument();
+    // The attendance report is an admin download.
+    expect(within(summary).queryByRole('button', { name: /download attendance report/i })).not.toBeInTheDocument();
+  });
+
+  it('ADMIN: "Download attendance report" queues the CSV report and downloads it once ready', async () => {
+    setUpBaseFixtures({ status: 'COMPLETED' });
+    setMockExamSessionLive(SUMMARY);
+    const requested: string[] = [];
+    server.events.on('request:start', ({ request }) => {
+      if (request.url.includes('/report')) requested.push(`${request.method} ${new URL(request.url).pathname}`);
+    });
+    const createObjectURL = vi.fn(() => 'blob:report');
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    const user = userEvent.setup();
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="ADMIN" />);
+
+    const summary = await screen.findByRole('region', { name: 'Exam summary' });
+    await user.click(within(summary).getByRole('button', { name: /download attendance report \(csv\)/i }));
+    expect(await within(summary).findByRole('button', { name: /preparing report/i })).toBeDisabled();
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalled(), { timeout: 10000 });
+    expect(requested[0]).toBe('POST /reports/attendance');
+    expect(requested.at(-1)).toMatch(/^GET \/report-jobs\/.+\/download$/);
+    server.events.removeAllListeners();
+  }, 15000);
 });

@@ -9,6 +9,8 @@ function buildPrismaMock() {
       findMany: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
+      count: jest.fn(),
     },
   } as any;
 }
@@ -25,7 +27,7 @@ describe('NotificationsService', () => {
   });
 
   describe('listMine — BR-045 self-only, IN_APP-only inbox', () => {
-    it('queries only this actor\'s IN_APP rows, newest first', async () => {
+    it("queries only this actor's IN_APP rows, newest first", async () => {
       prisma.notification.findMany.mockResolvedValue([]);
 
       await service.listMine(student, {});
@@ -82,6 +84,39 @@ describe('NotificationsService', () => {
 
       expect(result).toEqual(alreadyRead);
       expect(prisma.notification.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('inbox filters, unread count and mark-all-read', () => {
+    it('filters to unread rows and known event types only', async () => {
+      prisma.notification.findMany.mockResolvedValue([]);
+
+      await service.listMine(student, { unread: true, events: ['QUIZ_APPROVED', 'NOT_A_REAL_EVENT'] });
+
+      expect(prisma.notification.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { recipientId: 'user-1', channel: NotificationChannel.IN_APP, readAt: null, eventType: { in: ['QUIZ_APPROVED'] } },
+        }),
+      );
+    });
+
+    it("counts only the caller's unread in-app rows", async () => {
+      prisma.notification.count.mockResolvedValue(3);
+
+      await expect(service.unreadCount(student)).resolves.toEqual({ unread: 3 });
+      expect(prisma.notification.count).toHaveBeenCalledWith({
+        where: { recipientId: 'user-1', channel: NotificationChannel.IN_APP, readAt: null },
+      });
+    });
+
+    it("marks all of the caller's unread in-app rows read", async () => {
+      prisma.notification.updateMany.mockResolvedValue({ count: 2 });
+
+      await expect(service.markAllRead(student)).resolves.toEqual({ updated: 2 });
+      expect(prisma.notification.updateMany).toHaveBeenCalledWith({
+        where: { recipientId: 'user-1', channel: NotificationChannel.IN_APP, readAt: null },
+        data: { readAt: expect.any(Date) },
+      });
     });
   });
 });

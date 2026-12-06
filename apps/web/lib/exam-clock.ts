@@ -18,13 +18,26 @@ export function minutesBetween(start: string, end: string): number | null {
   return a && b ? b.h * 60 + b.m - (a.h * 60 + a.m) : null;
 }
 
+/** The real instant of an exam wall-clock time ("09:00" or an ISO time) on the session's date. */
+export function examInstant(sessionDate: string, time: string): Date | null {
+  const t = hhmm(time);
+  const day = sessionDate.slice(0, 10).split('-').map(Number);
+  if (!t || day.length !== 3 || day.some(Number.isNaN)) return null;
+  return new Date(Date.UTC(day[0], day[1] - 1, day[2], t.h, t.m) - EXAM_UTC_OFFSET_MINUTES * 60_000);
+}
+
 /** The instant the exam may first be started (30 minutes before its scheduled start). */
 export function earliestStartInstant(sessionDate: string, startTime: string): Date | null {
-  const t = hhmm(startTime);
-  const day = sessionDate.slice(0, 10).split('-').map(Number);
-  if (!t || day.length !== 3) return null;
-  const wallClock = Date.UTC(day[0], day[1] - 1, day[2], t.h, t.m);
-  return new Date(wallClock - (EXAM_UTC_OFFSET_MINUTES + EARLY_START_MINUTES) * 60_000);
+  const start = examInstant(sessionDate, startTime);
+  return start ? new Date(start.getTime() - EARLY_START_MINUTES * 60_000) : null;
+}
+
+/** "01:12:40" for a number of milliseconds (never negative); a day or more reads "13d 18h". */
+export function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  if (total >= 86_400) return `${Math.floor(total / 86_400)}d ${Math.floor((total % 86_400) / 3600)}h`;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(Math.floor(total / 3600))}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
 }
 
 /** "4:40 PM on 2026-12-04" for an instant, in exam time. */

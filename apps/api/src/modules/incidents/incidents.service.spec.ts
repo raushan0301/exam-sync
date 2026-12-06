@@ -106,7 +106,9 @@ describe('IncidentsService', () => {
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(created.map((i) => i.id)).toEqual(['inc-stu-1', 'inc-stu-2']);
       expect(prisma.__tx.incident.create).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ studentId: 'stu-2', seatId: 'seat-2', quizId: 'q1', description: 'Passing notes' }) }),
+        expect.objectContaining({
+          data: expect.objectContaining({ studentId: 'stu-2', seatId: 'seat-2', quizId: 'q1', description: 'Passing notes' }),
+        }),
       );
       expect(prisma.__tx.incidentHistory.create).toHaveBeenCalledTimes(2);
     });
@@ -191,9 +193,7 @@ describe('IncidentsService', () => {
       roomsService.findById.mockResolvedValue({ id: 'room-1' });
       prisma.roomSeat.findUnique.mockResolvedValue({ id: 'seat-1', roomId: 'room-OTHER' });
 
-      await expect(
-        service.create({ ...dto, room_id: 'room-1', seat_id: 'seat-1' }, facultyActor),
-      ).rejects.toThrow(UnprocessableEntityException);
+      await expect(service.create({ ...dto, room_id: 'room-1', seat_id: 'seat-1' }, facultyActor)).rejects.toThrow(UnprocessableEntityException);
     });
 
     it('404s when seat_id does not exist', async () => {
@@ -201,9 +201,7 @@ describe('IncidentsService', () => {
       facultyService.findByUserId.mockResolvedValue({ id: 'fac-1' });
       prisma.roomSeat.findUnique.mockResolvedValue(null);
 
-      await expect(service.create({ ...dto, seat_id: 'seat-missing' }, facultyActor)).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(service.create({ ...dto, seat_id: 'seat-missing' }, facultyActor)).rejects.toThrow(NotFoundException);
     });
 
     it('creates the incident, writes a CREATE history row, and audits it', async () => {
@@ -279,18 +277,14 @@ describe('IncidentsService', () => {
       facultyService.findByUserId.mockResolvedValue({ id: 'fac-1' });
       quizzesService.findById.mockRejectedValue(new NotFoundException());
 
-      await expect(service.create({ ...dto, quiz_id: 'quiz-missing' }, facultyActor)).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(service.create({ ...dto, quiz_id: 'quiz-missing' }, facultyActor)).rejects.toThrow(NotFoundException);
     });
   });
 
   describe('updateStatus — the exact ARCHITECTURE.md §AD-2 #6 state graph, BR-039', () => {
     it('404s when the incident does not exist', async () => {
       prisma.incident.findUnique.mockResolvedValue(null);
-      await expect(service.updateStatus('missing', { action: IncidentAction.INVESTIGATE }, admin)).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(service.updateStatus('missing', { action: IncidentAction.INVESTIGATE }, admin)).rejects.toThrow(NotFoundException);
     });
 
     it.each([
@@ -305,9 +299,7 @@ describe('IncidentsService', () => {
     ])('409s an invalid transition: %s -> (%s)', async (fromStatus, action) => {
       prisma.incident.findUnique.mockResolvedValue({ ...baseIncident, status: fromStatus });
 
-      await expect(
-        service.updateStatus('inc-1', { action, resolution: 'x' }, admin),
-      ).rejects.toThrow(ConflictException);
+      await expect(service.updateStatus('inc-1', { action, resolution: 'x' }, admin)).rejects.toThrow(ConflictException);
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
@@ -356,18 +348,14 @@ describe('IncidentsService', () => {
     it('422s RESOLVE without a resolution', async () => {
       prisma.incident.findUnique.mockResolvedValue({ ...baseIncident, status: IncidentStatus.UNDER_REVIEW });
 
-      await expect(service.updateStatus('inc-1', { action: IncidentAction.RESOLVE }, admin)).rejects.toThrow(
-        UnprocessableEntityException,
-      );
+      await expect(service.updateStatus('inc-1', { action: IncidentAction.RESOLVE }, admin)).rejects.toThrow(UnprocessableEntityException);
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('422s DISMISS without a resolution', async () => {
       prisma.incident.findUnique.mockResolvedValue({ ...baseIncident, status: IncidentStatus.UNDER_REVIEW });
 
-      await expect(service.updateStatus('inc-1', { action: IncidentAction.DISMISS }, admin)).rejects.toThrow(
-        UnprocessableEntityException,
-      );
+      await expect(service.updateStatus('inc-1', { action: IncidentAction.DISMISS }, admin)).rejects.toThrow(UnprocessableEntityException);
     });
 
     it('UNDER_REVIEW -> RESOLVED via RESOLVE with a resolution, stamping resolvedByAdminId/resolvedAt, and notifies Admins', async () => {
@@ -379,11 +367,7 @@ describe('IncidentsService', () => {
       });
       prisma.__tx.user.findMany.mockResolvedValue([{ id: 'admin-user-1' }]);
 
-      const result = await service.updateStatus(
-        'inc-1',
-        { action: IncidentAction.RESOLVE, resolution: 'Verified false alarm' },
-        admin,
-      );
+      const result = await service.updateStatus('inc-1', { action: IncidentAction.RESOLVE, resolution: 'Verified false alarm' }, admin);
 
       expect(result.status).toBe(IncidentStatus.RESOLVED);
       expect(prisma.__tx.incident.update).toHaveBeenCalledWith({
@@ -460,6 +444,8 @@ describe('IncidentsService', () => {
           room: { building: 'B', roomNumber: '209' },
           student: { name: 'Test Student', rollNumber: '100001' },
           quiz: { title: 'DBMS Quiz' },
+          seat: { seatLabel: 'C4' },
+          reportedByFaculty: { name: 'Dr. Menon' },
         },
       ]);
 
@@ -471,8 +457,13 @@ describe('IncidentsService', () => {
           roomLabel: 'B · Room 209',
           studentLabel: 'Test Student (100001)',
           quizTitle: 'DBMS Quiz',
+          roomNumber: '209',
+          seatLabel: 'C4',
+          reportedByName: 'Dr. Menon',
         }),
       );
+      expect(result.items[0]).not.toHaveProperty('seat');
+      expect(result.items[0]).not.toHaveProperty('reportedByFaculty');
       // The joined relation objects themselves must not leak onto the row —
       // only the resolved label fields should be added.
       expect(result.items[0]).not.toHaveProperty('examSession');
@@ -526,6 +517,30 @@ describe('IncidentsService', () => {
         where: { incidentId: 'inc-1' },
         orderBy: { createdAt: 'asc' },
       });
+    });
+
+    it('lets the reporting faculty read the history', async () => {
+      prisma.incident.findUnique.mockResolvedValue(baseIncident);
+      facultyService.findByUserId.mockResolvedValue({ id: 'fac-1' });
+      prisma.incidentHistory.findMany.mockResolvedValue([{ id: 'h1' }]);
+
+      await expect(service.getHistory('inc-1', facultyActor)).resolves.toHaveLength(1);
+    });
+
+    it('404s for a faculty who did not report the incident', async () => {
+      prisma.incident.findUnique.mockResolvedValue(baseIncident);
+      facultyService.findByUserId.mockResolvedValue({ id: 'fac-2' });
+
+      await expect(service.getHistory('inc-1', facultyActor)).rejects.toThrow(NotFoundException);
+      expect(prisma.incidentHistory.findMany).not.toHaveBeenCalled();
+    });
+
+    it('lets an admin read any history', async () => {
+      prisma.incident.findUnique.mockResolvedValue(baseIncident);
+      prisma.incidentHistory.findMany.mockResolvedValue([]);
+
+      await expect(service.getHistory('inc-1', admin)).resolves.toEqual([]);
+      expect(facultyService.findByUserId).not.toHaveBeenCalled();
     });
   });
 

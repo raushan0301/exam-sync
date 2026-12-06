@@ -88,7 +88,7 @@ describe('Faculty: request a session suspension (replaces direct cancel)', () =>
     seedSession();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(screen.getByRole('button', { name: /request suspension/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /cancel session/i })).not.toBeInTheDocument();
   });
@@ -97,7 +97,7 @@ describe('Faculty: request a session suspension (replaces direct cancel)', () =>
     seedSession();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /request suspension/i }));
 
     const dialog = await screen.findByRole('dialog');
@@ -129,7 +129,7 @@ describe('Faculty: request a session suspension (replaces direct cancel)', () =>
     seedSession();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /request suspension/i }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.type(within(dialog).getByLabelText(/why should this session be suspended/i), REASON);
@@ -146,7 +146,7 @@ describe('Faculty: request a session suspension (replaces direct cancel)', () =>
     seedSession(makeSession({ status: status as MockExamSession['status'] }));
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(screen.queryByRole('button', { name: /request suspension/i })).not.toBeInTheDocument();
   });
 

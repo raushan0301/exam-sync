@@ -33,18 +33,19 @@ function makeNotification(overrides: Partial<MockNotification> = {}): MockNotifi
 }
 
 describe('Notifications inbox', () => {
-  it('loads and shows unread notifications distinctly', async () => {
+  it('loads and shows unread notifications distinctly, with the unread count on its tab', async () => {
     signInAsAdmin();
     setMockNotifications([
-      makeNotification({ id: 'n-unread', eventType: 'QUIZ_APPROVED', readAt: null }),
+      makeNotification({ id: 'n-unread', eventType: 'QUIZ_APPROVED', readAt: null, payload: { quiz_id: 'q-1', quiz_title: 'OS Quiz 2' } }),
       makeNotification({ id: 'n-read', eventType: 'INCIDENT_CREATED', readAt: '2026-01-01T01:00:00.000Z' }),
     ]);
     renderWithProviders(<AdminNotificationsPage />);
 
     await screen.findByText(/quiz approved/i);
     expect(screen.getByText(/incident created/i)).toBeInTheDocument();
-    // Unread row exposes a "Mark read" action; the already-read row doesn't.
-    expect(screen.getAllByRole('button', { name: /mark read/i }).length).toBe(1);
+    expect(screen.getAllByRole('button', { name: /mark as read/i })).toHaveLength(1);
+    expect(screen.getByRole('link', { name: /open quiz/i })).toHaveAttribute('href', '/admin/quizzes/q-1');
+    expect(await screen.findByRole('tab', { name: 'Unread (1)' })).toBeInTheDocument();
   });
 
   it('marks a notification as read and updates the UI', async () => {
@@ -53,10 +54,39 @@ describe('Notifications inbox', () => {
     renderWithProviders(<AdminNotificationsPage />);
 
     await screen.findByText(/quiz approved/i);
-    const markReadButton = screen.getByRole('button', { name: /mark read/i });
-    await userEvent.click(markReadButton);
+    await userEvent.click(screen.getByRole('button', { name: /mark as read/i }));
 
-    await waitFor(() => expect(screen.queryByRole('button', { name: /mark read/i })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /mark as read/i })).not.toBeInTheDocument());
+  });
+
+  it('marks everything read at once', async () => {
+    signInAsAdmin();
+    setMockNotifications([makeNotification({ id: 'a' }), makeNotification({ id: 'b', eventType: 'QUIZ_REJECTED' })]);
+    renderWithProviders(<AdminNotificationsPage />);
+
+    await screen.findByText(/quiz rejected/i);
+    const markAll = screen.getByRole('button', { name: /mark all as read/i });
+    await waitFor(() => expect(markAll).toBeEnabled());
+    await userEvent.click(markAll);
+    await waitFor(() => expect(screen.queryAllByRole('button', { name: /^mark as read$/i })).toHaveLength(0));
+  });
+
+  it('filters by category tab and unread', async () => {
+    signInAsAdmin();
+    setMockNotifications([
+      makeNotification({ id: 'q', eventType: 'QUIZ_APPROVED' }),
+      makeNotification({ id: 'r', eventType: 'ROOM_SHARE_REQUESTED', readAt: '2026-01-01T01:00:00.000Z' }),
+    ]);
+    renderWithProviders(<AdminNotificationsPage />);
+
+    await screen.findByText(/quiz approved/i);
+    await userEvent.click(screen.getByRole('tab', { name: 'Rooms' }));
+    await waitFor(() => expect(screen.queryByText(/quiz approved/i)).not.toBeInTheDocument());
+    expect(screen.getAllByTestId('notification-row')).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('tab', { name: /^unread/i }));
+    expect(await screen.findByText(/quiz approved/i)).toBeInTheDocument();
+    expect(screen.getAllByTestId('notification-row')).toHaveLength(1);
   });
 
   it('shows an empty state with no notifications', async () => {
@@ -64,6 +94,6 @@ describe('Notifications inbox', () => {
     setMockNotifications([]);
     renderWithProviders(<AdminNotificationsPage />);
 
-    expect(await screen.findByText(/no notifications yet/i)).toBeInTheDocument();
+    expect(await screen.findByTestId('notifications-empty')).toHaveTextContent(/all caught up/i);
   });
 });

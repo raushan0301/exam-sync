@@ -143,7 +143,7 @@ describe('Faculty: request more rooms from the seating step', () => {
     setUp();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click((await screen.findAllByRole('button', { name: /^request more rooms$/i }))[0]);
     const dialog = await screen.findByRole('dialog', { name: /request more rooms/i });
 
@@ -172,7 +172,7 @@ describe('Faculty: request more rooms from the seating step', () => {
     setMockExtraRoomsState(defaultExtraRoomsState({ emptyColumns: true, studentsToPlace: 15, fullSeats: 20, usableSeats: 10, seatsNeeded: 5, trigger: 'NO_ROOM_FOR_EMPTY_COLUMNS' }));
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click((await screen.findAllByRole('button', { name: /^request more rooms$/i }))[0]);
     const dialog = await screen.findByRole('dialog', { name: /request more rooms/i });
     await userEvent.click(within(dialog).getByLabelText(/yes — leave every second column empty/i));
@@ -209,7 +209,7 @@ describe('Faculty: request more rooms from the seating step', () => {
     setMockExtraRoomsState(defaultExtraRoomsState({ canRequest: false, blockedReason: 'Every room\'s seating is already finalized.' }));
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await screen.findByRole('heading', { name: 'Seating' });
     await waitFor(() => expect(screen.queryByRole('button', { name: /^request more rooms$/i })).not.toBeInTheDocument());
   });

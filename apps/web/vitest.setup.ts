@@ -13,6 +13,7 @@ import {
   setMockFaculty,
   setMockNavCounts,
   setMockSharedHolds,
+  setMockExamSessionLive,
 } from './test/msw/handlers';
 
 // MSW server lifecycle — every test hits real HTTP endpoints (POST
@@ -38,19 +39,21 @@ afterEach(() => {
   setMockSubjects([]);
   setMockStudents([]);
   setMockFaculty([]);
+  setMockExamSessionLive(null);
 });
 afterAll(() => server.close());
 
 // jsdom doesn't implement matchMedia — several ui components/hooks touch it indirectly.
 if (typeof window !== 'undefined' && !window.matchMedia) {
-  window.matchMedia = (query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  }) as unknown as MediaQueryList;
+  window.matchMedia = (query: string) =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList;
 }

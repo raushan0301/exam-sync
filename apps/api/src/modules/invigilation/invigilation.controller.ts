@@ -50,6 +50,13 @@ export class InvigilationController {
     return this.invigilationService.remove(id, invigilatorId, actor);
   }
 
+  /** Faculty who could invigilate, with their department and any clashing duty at this time. ADMIN or the session's FACULTY. */
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
+  @Get('exam-sessions/:id/invigilators/candidates')
+  listCandidates(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.invigilationService.listCandidates(id, actor);
+  }
+
   /** ADMIN (unscoped) or the owning/co-instructing FACULTY (scoped, 404 otherwise), inside the service. */
   @Roles(ROLE.ADMIN, ROLE.FACULTY)
   @Get('exam-sessions/:id/invigilators')

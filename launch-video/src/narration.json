@@ -1,0 +1,47 @@
+{
+  "intro_logo": "Exam-Sync. Exam operations, finally in sync.",
+  "intro_team": "A final year project by our team, built under the guidance of our mentor.",
+
+  "p1": "Every semester, thousands of students sit their exams. Behind every single paper is a date, a room, and a seat.",
+  "p2": "And in most colleges, all of that is still planned on spreadsheets, paper registers, and endless group messages.",
+  "p3": "Picture one university. Ten thousand students. Hundreds of quizzes. Dozens of rooms. All packed into the same exam week.",
+  "p4": "The pain is shared. Admins juggle rooms and approvals. Faculty chase schedules. Invigilators mark attendance on paper. And students find their room at the very last minute.",
+  "p5": "One small mistake, and a student has two exams at the same time. A room gets booked twice. Or classmates from the same batch end up sitting side by side.",
+  "p6": "These are not small errors. They delay results, invite malpractice, and slowly erode trust in the exam itself.",
+
+  "c1": "Solving this is much harder than it looks.",
+  "c2": "Technically, we had to detect clashes across students, rooms and invigilators. Share a room between sessions without overbooking a single seat. Generate seating that keeps same-subject students apart. Stay correct when two people act at the same second. And scale from ten thousand to a hundred thousand students.",
+  "c3": "Practically, real exams keep changing. Students get detained, rooms go under maintenance, sessions are rescheduled, and everyone has to be told, instantly.",
+
+  "s1": "So we built Exam-Sync.",
+  "s2": "One platform that takes an exam from a faculty member's quiz, all the way to a confirmed seat for every student. With every rule enforced by the server, not by memory.",
+  "s3": "Under the hood, a Next.js web app talks to a NestJS API. PostgreSQL, through Prisma, is the single source of truth, with database constraints guarding every critical rule. Redis and BullMQ power background workers for seating, notifications and exports.",
+  "s4": "It is written end to end in TypeScript, as a monorepo with shared domain logic, and deployed with Docker on Render and Vercel.",
+  "s5": "Faculty create quizzes, and admins approve them. Quizzes from different subjects combine into one session. Rooms are allocated by capacity and shared safely. Seating is generated with anti-cheating strategies. Invigilators mark attendance on a live seat map and report incidents. And every action is audited.",
+  "s6": "Three ideas set it apart. A central conflict engine that blocks clashes before they are ever saved. Seat-level room holds, so a shared room is never overbooked. And a seating quality score that shows how well each plan separates neighbours.",
+
+  "w1": "Here is the full journey. A faculty member creates a quiz, and the admin approves it. It joins an exam session. Students are assigned, rooms are allocated, and seating is generated. Invigilators are assigned, the plan is finalized, and every student is notified. On exam day, attendance and incidents are recorded live, and reports are ready the moment it ends.",
+
+  "d1": "Let's see it running. Every role signs in to its own workspace.",
+  "d2": "This is Doctor Ananya Sharma, a faculty member. Her quizzes for Database Systems and Computer Networks are approved and ready.",
+  "d3": "She combines both subjects into one mid-semester session, and a progress tracker shows exactly what is left to do.",
+  "d4": "Now she tries to add a lab assessment for the same students, at the same time. The conflict engine stops it instantly. Forty students would have had two exams at once.",
+  "d5": "Rooms are allocated with live capacity. A hundred and ten students, three rooms, every seat accounted for.",
+  "d6": "Seating is generated with the alternate subject strategy. Every room gets a seat map, and a quality score.",
+  "d7": "And each student instantly sees their exam, their room, and their exact seat.",
+  "d8": "On exam day, the invigilator opens their duties.",
+  "d9": "Attendance is marked by tapping seats on the live room map. Absent students turn red.",
+  "d10": "When a phone is found under a desk, the incident is reported with its severity, straight from the room.",
+  "d11": "The admin follows every live exam, from draft to in progress, on a single screen.",
+  "d12": "And when it ends, reports and a complete audit trail are already waiting.",
+
+  "r1": "We tested Exam-Sync the way a real exam cell would use it. More than sixteen hundred automated tests cover the API, end-to-end flows, the web app, and the core domain logic.",
+  "r2": "Three hundred and twenty-eight real-world scenario checks. Combined sessions, shared rooms, detained students, and live exams. Every single one passed.",
+  "r3": "And the seating works. With plain sequential seating, fourteen of fifteen neighbouring pairs shared a subject. With alternate subject seating, only four of fourteen did. That is about seventy percent fewer same-subject neighbours.",
+  "r4": "No double-booked seats. No student clashes slipping through. What used to take days of spreadsheets is now a guided, step by step flow.",
+
+  "k1": "Exam-Sync turns exam planning from guesswork into a system. Every rule enforced. Every seat accounted for. Every person informed.",
+  "k2": "Next, we plan QR-code attendance, a mobile app for invigilators, smart timetable suggestions, and integration with university E R P systems.",
+  "k3": "We sincerely thank our mentor and our department for their guidance and support.",
+  "k4": "Exam-Sync. Exams, in sync. Thank you."
+}

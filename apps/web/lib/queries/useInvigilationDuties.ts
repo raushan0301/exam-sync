@@ -4,7 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { hasStoredSession } from '../token-storage';
 import { queryKeys } from './queryKeys';
 import { fetchList } from './fetch-list';
-import type { Invigilator, InvigilatorDuty } from './types';
+import { apiFetch } from '../api-client';
+import type { Invigilator, InvigilatorCandidate, InvigilatorDuty } from './types';
 
 export interface UseInvigilationDutiesParams {
   cursor?: string;
@@ -59,6 +60,19 @@ export function useSessionInvigilators(examSessionId: string, params: UseInvigil
     queryKey: queryKeys.sessionInvigilators(examSessionId, query),
     queryFn: () => fetchList<Invigilator>(`/exam-sessions/${examSessionId}/invigilators`, query),
     enabled: hasStoredSession() && !!examSessionId,
+    staleTime: 10_000,
+  });
+}
+
+/**
+ * GET /exam-sessions/{id}/invigilators/candidates — every active faculty member with their department, the room they
+ * already watch in this session, and any duty in another exam at an overlapping time (the picker disables those).
+ */
+export function useInvigilatorCandidates(examSessionId: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.invigilatorCandidates(examSessionId),
+    queryFn: () => apiFetch<{ items: InvigilatorCandidate[] }>(`/exam-sessions/${examSessionId}/invigilators/candidates`),
+    enabled: hasStoredSession() && !!examSessionId && enabled,
     staleTime: 10_000,
   });
 }

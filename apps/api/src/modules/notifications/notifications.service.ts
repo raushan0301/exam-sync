@@ -1,18 +1,19 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Notification, NotificationChannel } from '@exam-sync/db';
+import { Notification, NotificationChannel, NotificationEventType, Prisma } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
-import {
-  cursorFindManyArgs,
-  PaginatedResult,
-  resolveLimit,
-  toPaginatedResult,
-} from '../../common/pagination/paginate';
+import { cursorFindManyArgs, PaginatedResult, resolveLimit, toPaginatedResult } from '../../common/pagination/paginate';
 
 export interface ListMyNotificationsParams {
   cursor?: string;
   limit?: number;
+  /** Only rows not yet read. */
+  unread?: boolean;
+  /** Only these event types (the inbox's category tabs). Unknown names are ignored. */
+  events?: string[];
 }
+
+const KNOWN_EVENTS = new Set<string>(Object.values(NotificationEventType));
 
 /**
  * `GET /me/notifications` / `PATCH /me/notifications/{id}/read`
@@ -39,13 +40,15 @@ export interface ListMyNotificationsParams {
 export class NotificationsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async listMine(
-    actor: AuthenticatedUser,
-    params: ListMyNotificationsParams,
-  ): Promise<PaginatedResult<Notification>> {
+  async listMine(actor: AuthenticatedUser, params: ListMyNotificationsParams): Promise<PaginatedResult<Notification>> {
     const limit = resolveLimit(params.limit);
+    const where: Prisma.NotificationWhereInput = { recipientId: actor.id, channel: NotificationChannel.IN_APP };
+    if (params.unread) where.readAt = null;
+    if (params.events) {
+      where.eventType = { in: params.events.filter((e) => KNOWN_EVENTS.has(e)) as NotificationEventType[] };
+    }
     const rows = await this.prisma.notification.findMany({
-      where: { recipientId: actor.id, channel: NotificationChannel.IN_APP },
+      where,
       orderBy: { createdAt: 'desc' },
       ...cursorFindManyArgs(params.cursor, limit),
     });
@@ -69,5 +72,22 @@ export class NotificationsService {
       where: { id },
       data: { readAt: new Date() },
     });
+  }
+
+  /** Unread in-app notifications for the caller — the inbox's "Unread (N)" tab and the bell badge. */
+  async unreadCount(actor: AuthenticatedUser): Promise<{ unread: number }> {
+    const unread = await this.prisma.notification.count({
+      where: { recipientId: actor.id, channel: NotificationChannel.IN_APP, readAt: null },
+    });
+    return { unread };
+  }
+
+  /** `PATCH /me/notifications/read-all` — marks every unread in-app notification of the caller read. Idempotent. */
+  async markAllRead(actor: AuthenticatedUser): Promise<{ updated: number }> {
+    const { count } = await this.prisma.notification.updateMany({
+      where: { recipientId: actor.id, channel: NotificationChannel.IN_APP, readAt: null },
+      data: { readAt: new Date() },
+    });
+    return { updated: count };
   }
 }

@@ -17,17 +17,32 @@ export function QuizAllocatedRoomsPanel({ quiz }: QuizAllocatedRoomsPanelProps) 
   if (rooms.length === 0) return null;
 
   return (
-    <ul className="flex flex-col gap-2">
-      {rooms.map((r) => (
-        <li key={r.id} className="flex items-center justify-between rounded border border-border px-3 py-2 text-sm">
-          <span className="text-text">
-            {r.building} · Floor {r.floor} · Room {r.roomNumber}
-          </span>
-          <span className="text-text-muted">
-            {r.allocatedCapacity} / {r.capacity} seats
-          </span>
-        </li>
-      ))}
+    <ul className="grid gap-3 sm:grid-cols-2">
+      {rooms.map((r) => {
+        const pct = r.capacity ? Math.min(100, Math.round((r.allocatedCapacity / r.capacity) * 100)) : 0;
+        return (
+          <li key={r.id} className="rounded-lg border border-border bg-neutral-50 p-4 text-sm">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="font-mono text-base font-semibold text-primary-900">{r.roomNumber}</p>
+                <p className="text-xs text-text-muted">
+                  {r.building} · Floor {r.floor}
+                </p>
+              </div>
+              <span className="rounded bg-success-bg px-2 py-0.5 text-xs font-medium text-success-text">Allocated</span>
+            </div>
+            <div className="mt-3 flex justify-between text-xs">
+              <span className="text-text-muted">Seats used</span>
+              <span className="font-mono text-text">
+                {r.allocatedCapacity} / {r.capacity} seats
+              </span>
+            </div>
+            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-neutral-200" aria-hidden="true">
+              <div className="h-full rounded-full bg-primary-800" style={{ width: `${pct}%` }} />
+            </div>
+          </li>
+        );
+      })}
     </ul>
   );
 }

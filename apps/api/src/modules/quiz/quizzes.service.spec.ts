@@ -39,6 +39,7 @@ function buildPrismaMock() {
     facultySubjectBatchAssignment: { findMany: jest.fn() },
     examSessionQuiz: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn().mockResolvedValue(null) },
     roomShareRequest: { findMany: jest.fn().mockResolvedValue([]) },
+    quizApprovalHistory: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
   } as any;
@@ -313,9 +314,12 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
     });
 
     it('denormalizes the active exam session (id/status) onto each quiz, so a faculty can\'t start a second session for an already-scheduled one', async () => {
-      prisma.quiz.findMany.mockResolvedValue([{ id: 'q1' }, { id: 'q2' }]);
+      prisma.quiz.findMany.mockResolvedValue([
+        { id: 'q1', batches: [{ batch: { year: '2026', section: '4C2', subsection: '4C21' } }] },
+        { id: 'q2', batches: [] },
+      ]);
       prisma.examSessionQuiz.findMany.mockResolvedValue([
-        { quizId: 'q1', examSession: { id: 'session-1', status: 'IN_PROGRESS' } },
+        { quizId: 'q1', examSession: { id: 'session-1', status: 'IN_PROGRESS', name: 'Mid-Term' } },
       ]);
 
       const result = await service.list({}, adminActor);
@@ -323,14 +327,20 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       expect(prisma.examSessionQuiz.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: { quizId: { in: ['q1', 'q2'] }, isActiveAttachment: true } }),
       );
-      expect(result.items.find((q) => q.id === 'q1')?.examSession).toEqual({ id: 'session-1', status: 'IN_PROGRESS' });
+      expect(result.items.find((q) => q.id === 'q1')?.examSession).toEqual({ id: 'session-1', status: 'IN_PROGRESS', name: 'Mid-Term' });
       expect(result.items.find((q) => q.id === 'q2')?.examSession).toBeNull();
+      // Batch labels for the list cards, without the raw join rows.
+      expect(result.items.find((q) => q.id === 'q1')?.batchLabels).toEqual(['2026 4C2/4C21']);
+      expect(result.items.find((q) => q.id === 'q1')).not.toHaveProperty('batches');
     });
   });
 
   describe('list — room-share waits', () => {
     it('marks a submitted quiz that is still waiting for another faculty to agree to share a room', async () => {
-      prisma.quiz.findMany.mockResolvedValue([{ id: 'q1', status: QuizStatus.SUBMITTED }, { id: 'q2', status: QuizStatus.DRAFT }]);
+      prisma.quiz.findMany.mockResolvedValue([
+        { id: 'q1', status: QuizStatus.SUBMITTED, batches: [] },
+        { id: 'q2', status: QuizStatus.DRAFT, batches: [] },
+      ]);
       prisma.roomShareRequest.findMany.mockResolvedValue([
         { requesterQuizId: 'q1', ownerFaculty: { name: 'Dr. A' }, room: { building: 'B', roomNumber: '107' } },
       ]);
@@ -342,6 +352,27 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       );
       expect(result.items.find((q) => q.id === 'q1')?.waitingForShare).toEqual([{ ownerName: 'Dr. A', room: 'B-107' }]);
       expect(result.items.find((q) => q.id === 'q2')?.waitingForShare).toEqual([]);
+    });
+  });
+
+  describe('list — rejection reason', () => {
+    it("carries the latest rejection's reason on REJECTED rows only", async () => {
+      prisma.quiz.findMany.mockResolvedValue([
+        { id: 'q1', status: QuizStatus.REJECTED, batches: [] },
+        { id: 'q2', status: QuizStatus.DRAFT, batches: [] },
+      ]);
+      prisma.quizApprovalHistory.findMany.mockResolvedValue([
+        { quizId: 'q1', reason: 'Section B missing' },
+        { quizId: 'q1', reason: 'older reason' },
+      ]);
+
+      const result = await service.list({}, adminActor);
+
+      expect(prisma.quizApprovalHistory.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { quizId: { in: ['q1'] }, newStatus: 'REJECTED' }, orderBy: { createdAt: 'desc' } }),
+      );
+      expect(result.items.find((q) => q.id === 'q1')?.rejectionReason).toBe('Section B missing');
+      expect(result.items.find((q) => q.id === 'q2')?.rejectionReason).toBeNull();
     });
   });
 

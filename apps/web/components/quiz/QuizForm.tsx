@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, type ReactNode } from 'react';
+import { CheckCircle2, Circle, Info, Save, Send } from 'lucide-react';
 import { useForm, FormProvider, Controller } from 'react-hook-form';
 import { z } from 'zod';
-import { Input, Select, Textarea, DateInput, TimeInput, Checkbox, FormField, Button, Alert } from '@/components/ui';
+import { Input, Select, Textarea, DateInput, TimeInput, Checkbox, FormField, Button, Alert, cn } from '@/components/ui';
 import { useSubjects } from '@/lib/queries/useSubjects';
 import { useBatches } from '@/lib/queries/useBatches';
 import { useMyFaculty } from '@/lib/queries/useFaculty';
@@ -94,10 +95,49 @@ export function toQuizApiPayload(values: QuizFormValues, omitEmptyBatchIds = fal
   };
 }
 
+
+/** Exam types offered as a segmented control; a quiz saved earlier with another free-text value keeps it as a fifth option. */
+export const EXAM_TYPES: { value: string; label: string }[] = [
+  { value: 'QUIZ', label: 'Quiz' },
+  { value: 'MIDTERM', label: 'Mid-Term' },
+  { value: 'FINAL', label: 'End-Term' },
+  { value: 'PRACTICAL', label: 'Practical' },
+];
+
+function FormSection({ step, title, aside, children }: { step: number; title: string; aside?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border border-border bg-surface p-5 shadow-sm">
+      <header className="mb-4 flex items-baseline justify-between gap-3 border-b border-border pb-3">
+        <h2 className="text-base font-semibold text-text">
+          {step}. {title}
+        </h2>
+        {aside && <span className="text-xs text-text-muted">{aside}</span>}
+      </header>
+      <div className="flex flex-col gap-4">{children}</div>
+    </section>
+  );
+}
+
+function SummaryRow({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 text-xs">
+      <dt className="text-text-muted">{label}</dt>
+      <dd className="text-right font-mono text-text">{value || '—'}</dd>
+    </div>
+  );
+}
+
 export interface QuizFormProps {
   form: ReturnType<typeof useForm<QuizFormValues>>;
-  onSubmit: (values: QuizFormValues) => void | Promise<void>;
+  /** `intent` says which button was pressed: the primary one, or the secondary one (`secondaryLabel`). */
+  onSubmit: (values: QuizFormValues, intent: 'primary' | 'secondary') => void | Promise<void>;
   submitLabel: string;
+  /** Optional second action beside the primary one (e.g. "Save draft"); it validates the same way. */
+  secondaryLabel?: string;
+  /** Which button is busy while `submitting`. */
+  pendingIntent?: 'primary' | 'secondary';
+  /** Shown at the top of the summary card ("Review what will be sent for admin approval"). */
+  summaryNote?: string;
   submitting?: boolean;
   rootError?: string;
   /** Auto-fill "Number of Students" from real enrollment as subject/batches/year/semester are picked — only sensible for a brand-new quiz (a pre-filled edit-mode value would otherwise get silently overwritten on load). */
@@ -110,7 +150,17 @@ export interface QuizFormProps {
  * batches are a checkbox list (useBatches) since there is no existing
  * multi-select primitive and the batch count per program is small.
  */
-export function QuizForm({ form, onSubmit, submitLabel, submitting, rootError, autoFillStudentCount = false }: QuizFormProps) {
+export function QuizForm({
+  form,
+  onSubmit,
+  submitLabel,
+  secondaryLabel,
+  pendingIntent = 'primary',
+  summaryNote = 'Review what will be sent for admin approval.',
+  submitting,
+  rootError,
+  autoFillStudentCount = false,
+}: QuizFormProps) {
   const { data: subjectsData } = useSubjects({ all: true, isActive: true });
   const { data: batchesData } = useBatches({ all: true, status: 'ACTIVE' });
   const { data: myFaculty, isLoading: facultyLoading } = useMyFaculty();
@@ -232,195 +282,277 @@ export function QuizForm({ form, onSubmit, submitLabel, submitting, rootError, a
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoFillStudentCount, eligibleCountQuery.data]);
 
+  const values = form.watch();
+  const subjectLabel = subjectOptions.find((o) => o.value === values.subject_id)?.label ?? '';
+  const subjectCode = subjectLabel.split(' — ')[0];
+  const typeLabel = EXAM_TYPES.find((t) => t.value === values.quiz_type)?.label ?? values.quiz_type;
+  const examTypes = values.quiz_type && !EXAM_TYPES.some((t) => t.value === values.quiz_type) ? [...EXAM_TYPES, { value: values.quiz_type, label: values.quiz_type }] : EXAM_TYPES;
+  const checks = [
+    { label: 'Subject and batch selected', done: !!values.subject_id && values.batch_ids.length > 0 },
+    { label: 'Quiz title and exam type', done: !!values.title?.trim() && !!values.quiz_type?.trim() },
+    { label: 'Duration and student count', done: values.duration_minutes !== '' && values.duration_minutes !== undefined && Number(values.student_count) > 0 },
+    { label: 'Preferred schedule set', done: !!values.preferred_date && !!values.preferred_time },
+  ];
+  const errorCount = Object.keys(form.formState.errors).filter((k) => k !== 'root').length;
+  const submitWith = (intent: 'primary' | 'secondary') => form.handleSubmit((v) => onSubmit(v, intent));
+
   return (
     <FormProvider {...form}>
-      <form className="flex flex-col gap-4" onSubmit={form.handleSubmit(onSubmit)}>
-        {rootError && <Alert color="danger">{rootError}</Alert>}
-        {scopeToFaculty && !loadingAssignments && !hasAssignments && (
-          <Alert color="warning">
-            You have no active teaching assignments yet. Ask an administrator to assign you to a subject and batch before creating a quiz.
-          </Alert>
-        )}
-
-        <FormField<QuizFormValues> name="title" label="Title" required>
-          {(field) => <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} />}
-        </FormField>
-
-        <FormField<QuizFormValues>
-          name="subject_id"
-          label="Subject"
-          required
-          description={
-            hasAssignments
-              ? 'Showing only subjects assigned to you.'
-              : undefined
-          }
-        >
-          {(field) => (
-            <Select
-              {...field}
-              value={(field.value as string) ?? ''}
-              onChange={(e) => field.onChange(e.target.value)}
-              options={subjectOptions}
-              placeholder={loadingAssignments ? 'Loading assigned subjects…' : 'Select a subject'}
-            />
+      <form className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]" onSubmit={submitWith('primary')} noValidate>
+        <div className="flex min-w-0 flex-col gap-5">
+          {rootError && <Alert color="danger">{rootError}</Alert>}
+          {form.formState.submitCount > 0 && errorCount > 0 && (
+            <div data-testid="quiz-form-errors">
+              <Alert color="danger">
+                {errorCount} {errorCount === 1 ? 'error prevents' : 'errors prevent'} saving — fix the highlighted fields.
+              </Alert>
+            </div>
           )}
-        </FormField>
+          {scopeToFaculty && !loadingAssignments && !hasAssignments && (
+            <Alert color="warning">
+              You have no active teaching assignments yet. Ask an administrator to assign you to a subject and batch before creating a quiz.
+            </Alert>
+          )}
 
-        <Controller
-          name="batch_ids"
-          control={form.control}
-          render={({ field, fieldState }) => {
-            const currentSelected = field.value as string[];
-            const allSelected = batches.length > 0 && batches.every((b) => currentSelected.includes(b.id));
-
-            return (
-              <div className="flex flex-col gap-2">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-sm font-medium text-text">
-                      Batches <span className="text-danger-text">*</span>
-                    </span>
-                    {hasAssignments && watchedSubjectId && subjectAssignments.length > 0 && (
-                      <span className="text-xs text-text-muted">Filtered to batches assigned for this subject</span>
-                    )}
-                  </div>
-                  {batches.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => field.onChange(allSelected ? [] : batches.map((b) => b.id))}
-                      className="text-xs font-medium text-primary-600 hover:text-primary-800 transition-colors"
-                    >
-                      {allSelected ? 'Clear all' : 'Select all'}
-                    </button>
-                  )}
-                </div>
-                <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded border border-border p-2">
-                  {scopeToFaculty && !watchedSubjectId ? (
-                    <p className="text-sm text-text-muted">Select a subject first to see its assigned batches.</p>
-                  ) : batches.length === 0 ? (
-                    <p className="text-sm text-text-muted">No active batches available.</p>
-                  ) : (
-                    batches.map((b) => {
-                      const checked = currentSelected.includes(b.id);
-                      return (
-                        <Checkbox
-                          key={b.id}
-                          label={`${b.section}/${b.subsection} (${b.year})`}
-                          checked={checked}
-                          onChange={(e) => {
-                            field.onChange(e.target.checked ? [...currentSelected, b.id] : currentSelected.filter((id) => id !== b.id));
-                          }}
-                        />
-                      );
-                    })
-                  )}
-                </div>
-                {fieldState.error && (
-                  <p role="alert" className="text-xs text-danger-text">
-                    {fieldState.error.message}
-                  </p>
-                )}
-              </div>
-            );
-          }}
-        />
-
-        <div className="grid grid-cols-2 gap-4">
-          <FormField<QuizFormValues> name="academic_year" label="Academic Year" required>
-            {(field) =>
-              yearOptions.length > 0 ? (
+          <FormSection step={1} title="Subject" aside={hasAssignments ? 'Assigned subjects only' : undefined}>
+            <FormField<QuizFormValues> name="subject_id" label="Subject" required>
+              {(field) => (
                 <Select
                   {...field}
                   value={(field.value as string) ?? ''}
                   onChange={(e) => field.onChange(e.target.value)}
-                  options={yearOptions}
-                  placeholder="Select academic year"
+                  options={subjectOptions}
+                  placeholder={loadingAssignments ? 'Loading assigned subjects…' : 'Select a subject'}
                 />
-              ) : (
-                <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} placeholder="2025-2026" />
-              )
-            }
-          </FormField>
-          <FormField<QuizFormValues> name="semester" label="Semester" required>
-            {(field) =>
-              semesterOptions.length > 0 ? (
-                <Select
-                  {...field}
-                  value={field.value !== undefined && field.value !== null ? String(field.value) : ''}
-                  onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
-                  options={semesterOptions}
-                  placeholder="Select semester"
-                />
-              ) : (
-                <Input
-                  type="number"
-                  min={1}
-                  {...field}
-                  value={(field.value as number | string) ?? ''}
-                  onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
-                />
-              )
-            }
-          </FormField>
+              )}
+            </FormField>
+
+            <Controller
+              name="batch_ids"
+              control={form.control}
+              render={({ field, fieldState }) => {
+                const currentSelected = field.value as string[];
+                const allSelected = batches.length > 0 && batches.every((b) => currentSelected.includes(b.id));
+                return (
+                  <fieldset className="flex flex-col gap-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <legend className="text-sm font-medium text-text">
+                        Batches <span className="text-danger-text">*</span>
+                      </legend>
+                      {batches.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => field.onChange(allSelected ? [] : batches.map((b) => b.id))}
+                          className="text-xs font-medium text-primary-700 hover:text-primary-900"
+                        >
+                          {allSelected ? 'Clear all' : 'Select all'}
+                        </button>
+                      )}
+                    </div>
+                    {scopeToFaculty && !watchedSubjectId ? (
+                      <p className="text-sm text-text-muted">Select a subject first to see its assigned batches.</p>
+                    ) : batches.length === 0 ? (
+                      <p className="text-sm text-text-muted">No active batches available.</p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {batches.map((b) => {
+                          const checked = currentSelected.includes(b.id);
+                          return (
+                            <div
+                              key={b.id}
+                              className={cn(
+                                'rounded-md border px-3 text-sm',
+                                checked ? 'border-primary-600 bg-primary-50 text-primary-900' : 'border-border bg-surface text-text hover:bg-neutral-50',
+                              )}
+                            >
+                              <Checkbox
+                                label={`${b.section}/${b.subsection} (${b.year})`}
+                                checked={checked}
+                                onChange={(e) => field.onChange(e.target.checked ? [...currentSelected, b.id] : currentSelected.filter((id) => id !== b.id))}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {fieldState.error && (
+                      <p role="alert" className="text-xs text-danger-text">
+                        {fieldState.error.message}
+                      </p>
+                    )}
+                  </fieldset>
+                );
+              }}
+            />
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField<QuizFormValues> name="academic_year" label="Academic Year" required>
+                {(field) =>
+                  yearOptions.length > 0 ? (
+                    <Select {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} options={yearOptions} placeholder="Select academic year" />
+                  ) : (
+                    <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} placeholder="2025-2026" />
+                  )
+                }
+              </FormField>
+              <FormField<QuizFormValues> name="semester" label="Semester" required>
+                {(field) =>
+                  semesterOptions.length > 0 ? (
+                    <Select
+                      {...field}
+                      value={field.value !== undefined && field.value !== null ? String(field.value) : ''}
+                      onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
+                      options={semesterOptions}
+                      placeholder="Select semester"
+                    />
+                  ) : (
+                    <Input
+                      type="number"
+                      min={1}
+                      {...field}
+                      value={(field.value as number | string) ?? ''}
+                      onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
+                    />
+                  )
+                }
+              </FormField>
+            </div>
+          </FormSection>
+
+          <FormSection step={2} title="Details">
+            <FormField<QuizFormValues> name="title" label="Quiz title" required>
+              {(field) => <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} placeholder="e.g. DBMS Mid-Term Assessment" />}
+            </FormField>
+
+            <FormField<QuizFormValues> name="quiz_type" label="Exam Type" required>
+              {(field) => (
+                <div role="radiogroup" aria-label="Exam Type" id={field.id} className="grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1 sm:grid-cols-4">
+                  {examTypes.map((t) => {
+                    const on = field.value === t.value;
+                    return (
+                      <button
+                        key={t.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        onClick={() => field.onChange(t.value)}
+                        className={cn(
+                          'h-9 rounded-md text-sm font-medium transition-colors',
+                          on ? 'bg-surface text-primary-900 shadow-sm' : 'text-text-muted hover:text-text',
+                        )}
+                      >
+                        {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </FormField>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField<QuizFormValues> name="duration_minutes" label="Duration (minutes)">
+                {(field) => (
+                  <Input
+                    type="number"
+                    min={10}
+                    {...field}
+                    value={(field.value as number | string) ?? ''}
+                    onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
+                  />
+                )}
+              </FormField>
+              <FormField<QuizFormValues>
+                name="student_count"
+                label="Number of Students"
+                required
+                description={
+                  autoFillStudentCount && eligibleCountQuery.data
+                    ? `Enrolled in this subject: ${eligibleCountQuery.data.count} — edit to override.`
+                    : undefined
+                }
+              >
+                {(field) => (
+                  <Input
+                    type="number"
+                    min={1}
+                    {...field}
+                    value={(field.value as number | string) ?? ''}
+                    onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
+                  />
+                )}
+              </FormField>
+            </div>
+          </FormSection>
+
+          <FormSection step={3} title="Preferred schedule">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField<QuizFormValues> name="preferred_date" label="Preferred Date" required>
+                {(field) => <DateInput {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} />}
+              </FormField>
+              <FormField<QuizFormValues> name="preferred_time" label="Preferred Time" required>
+                {(field) => <TimeInput id={field.id} ariaLabel="Preferred Time" value={(field.value as string) ?? ''} onChange={(v) => field.onChange(v)} />}
+              </FormField>
+            </div>
+            <p className="flex items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-xs text-text-muted">
+              <Info size={14} aria-hidden="true" />
+              Admin may change this when building the exam session.
+            </p>
+          </FormSection>
+
+          <FormSection step={4} title="Instructions">
+            <FormField<QuizFormValues> name="instructions" label="Instructions for students & invigilators">
+              {(field) => <Textarea {...field} rows={4} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} />}
+            </FormField>
+            <p className="-mt-2 flex justify-between text-xs text-text-muted">
+              <span>Shown with the exam to students and invigilators.</span>
+              <span className="font-mono">{(values.instructions ?? '').length} characters</span>
+            </p>
+          </FormSection>
         </div>
 
-        <div className="grid grid-cols-2 gap-4">
-          <FormField<QuizFormValues> name="duration_minutes" label="Duration (minutes)">
-            {(field) => (
-              <Input
-                type="number"
-                min={1}
-                {...field}
-                value={(field.value as number | string) ?? ''}
-                onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
-              />
-            )}
-          </FormField>
-          <FormField<QuizFormValues>
-            name="student_count"
-            label="Number of Students"
-            required
-            description={
-              autoFillStudentCount && eligibleCountQuery.data
-                ? `Auto-filled from ${eligibleCountQuery.data.count} enrolled student${eligibleCountQuery.data.count === 1 ? '' : 's'} — edit to override.`
-                : undefined
-            }
-          >
-            {(field) => (
-              <Input
-                type="number"
-                min={1}
-                {...field}
-                value={(field.value as number | string) ?? ''}
-                onChange={(e) => field.onChange(e.target.value === '' ? '' : Number(e.target.value))}
-              />
-            )}
-          </FormField>
-        </div>
-
-        <FormField<QuizFormValues> name="quiz_type" label="Exam Type" required>
-          {(field) => <Input {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} placeholder="QUIZ, MIDTERM, FINAL…" />}
-        </FormField>
-
-        <div className="grid grid-cols-2 gap-4">
-          <FormField<QuizFormValues> name="preferred_date" label="Preferred Date" required>
-            {(field) => <DateInput {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} />}
-          </FormField>
-          <FormField<QuizFormValues> name="preferred_time" label="Preferred Time" required>
-            {(field) => <TimeInput id={field.id} ariaLabel="Preferred Time" value={(field.value as string) ?? ''} onChange={(v) => field.onChange(v)} />}
-          </FormField>
-        </div>
-
-        <FormField<QuizFormValues> name="instructions" label="Instructions">
-          {(field) => <Textarea {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(e.target.value)} />}
-        </FormField>
-
-        <div className="flex justify-end">
-          <Button type="submit" loading={submitting}>
-            {submitLabel}
-          </Button>
-        </div>
+        <aside aria-label="Submission summary" className="lg:sticky lg:top-4 lg:self-start">
+          <div className="rounded-xl border border-border bg-surface p-5 shadow-sm">
+            <h2 className="text-base font-semibold text-text">Submission summary</h2>
+            <p className="mt-0.5 text-xs text-text-muted">{summaryNote}</p>
+            <dl className="mt-4 flex flex-col gap-2 border-t border-border pt-4">
+              <SummaryRow label="Subject" value={subjectCode ? `${subjectCode} · Sem ${values.semester}` : ''} />
+              <SummaryRow label="Title" value={values.title} />
+              <SummaryRow label="Type & duration" value={[typeLabel, values.duration_minutes ? `${values.duration_minutes} min` : ''].filter(Boolean).join(' · ')} />
+              <SummaryRow label="Students" value={values.student_count ? `${values.student_count}` : ''} />
+              <SummaryRow label="Preferred slot" value={[values.preferred_date, values.preferred_time].filter(Boolean).join(' · ')} />
+            </dl>
+            <p className="mt-4 border-t border-border pt-4 text-xs font-semibold text-text">Required fields</p>
+            <ul className="mt-2 flex flex-col gap-1.5" data-testid="quiz-form-checklist">
+              {checks.map((c) => (
+                <li key={c.label} className={cn('flex items-center gap-2 text-xs', c.done ? 'text-text' : 'text-text-muted')}>
+                  {c.done ? (
+                    <CheckCircle2 size={14} className="text-success-text" aria-label="Done" />
+                  ) : (
+                    <Circle size={14} className="text-text-subtle" aria-label="Not done" />
+                  )}
+                  {c.label}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-5 flex flex-col gap-2">
+              <Button type="submit" loading={submitting && pendingIntent === 'primary'} disabled={submitting} leadingIcon={<Send size={16} aria-hidden="true" />}>
+                {submitLabel}
+              </Button>
+              {secondaryLabel && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={submitting && pendingIntent === 'secondary'}
+                  disabled={submitting}
+                  leadingIcon={<Save size={16} aria-hidden="true" />}
+                  onClick={submitWith('secondary')}
+                >
+                  {secondaryLabel}
+                </Button>
+              )}
+            </div>
+          </div>
+        </aside>
       </form>
     </FormProvider>
   );

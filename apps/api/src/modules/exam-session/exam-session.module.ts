@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 import { ExamSessionsController } from './exam-sessions.controller';
 import { ExamSessionsService } from './exam-sessions.service';
+import { ExamSessionOverviewService } from './exam-session-overview.service';
+import { ExamSessionBoardService } from './exam-session-board.service';
+import { ExamSessionLiveService } from './exam-session-live.service';
 import { ExamSessionsAccessRepository } from './exam-sessions-access.repository';
 import { ExamSessionOwnershipService } from './exam-session-ownership.service';
 import { ExamSessionSuspensionController } from './exam-session-suspension.controller';
@@ -21,7 +24,15 @@ import { QuizModule } from '../quiz';
 @Module({
   imports: [ConflictEngineModule, FacultyModule, QuizModule],
   controllers: [ExamSessionsController, ExamSessionSuspensionController],
-  providers: [ExamSessionsService, ExamSessionsAccessRepository, ExamSessionOwnershipService, ExamSessionSuspensionService],
+  providers: [
+    ExamSessionsService,
+    ExamSessionOverviewService,
+    ExamSessionBoardService,
+    ExamSessionLiveService,
+    ExamSessionsAccessRepository,
+    ExamSessionOwnershipService,
+    ExamSessionSuspensionService,
+  ],
   exports: [ExamSessionsService, ExamSessionOwnershipService],
 })
 export class ExamSessionModule {}

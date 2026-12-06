@@ -1,10 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, ConfirmationDialog, EmptyState, ErrorState, Select, SkeletonText, StatusBadge } from '@/components/ui';
+import { AlertOctagon, AlertTriangle, CheckCircle2, LayoutGrid, List, Lock } from 'lucide-react';
+import { Alert, Button, ConfirmationDialog, EmptyState, ErrorState, Select, SkeletonText, Switch, cn } from '@/components/ui';
 import { SeatMap } from '@/components/seating/SeatMap';
-import { PrintSeatingPlan, PrintSeatingPlans } from '@/components/seating/PrintSeatingPlan';
+import { SeatPlanGrid, SubjectLegendItem, buildSubjectStyles } from '@/components/seating/SeatPlanGrid';
+import type { SubjectStyle } from '@/components/seating/SeatPlanGrid';
+import { PrintSeatingPlans } from '@/components/seating/PrintSeatingPlan';
+import { HeaderChip, SectionCard } from './SectionCard';
 import { apiFetch } from '@/lib/api-client';
 import { hasStoredSession } from '@/lib/token-storage';
 import { queryKeys } from '@/lib/queries/queryKeys';
@@ -13,20 +18,44 @@ import { useCurrentSeatingPlan } from '@/lib/queries/useCurrentSeatingPlan';
 import { useSeatingPlan } from '@/lib/queries/useSeatingPlan';
 import { useSubjects } from '@/lib/queries/useSubjects';
 import { useBatches } from '@/lib/queries/useBatches';
-import {
-  useGenerateSeating,
-  useRegenerateSeating,
-  useFinalizeSeatingPlan,
-  isFinalizeHardViolations409,
-} from '@/lib/mutations/useSeatingMutations';
+import { useGenerateSeating, useRegenerateSeating, useFinalizeSeatingPlan, isFinalizeHardViolations409 } from '@/lib/mutations/useSeatingMutations';
 import { mapError } from '@/lib/error-mapping';
-import type { ExamSessionDetail, RoomSeat, ExamSessionRoom, SeatingAssignment, SeatingGenerationSummary, SeatingPlan, SeatingStrategyName } from '@/lib/queries/types';
+import type {
+  ExamSessionDetail,
+  RoomSeat,
+  ExamSessionRoom,
+  SeatingAssignment,
+  SeatingGenerationSummary,
+  SeatingPlan,
+  SeatingStrategyName,
+} from '@/lib/queries/types';
 
-const STRATEGY_OPTIONS: { value: SeatingStrategyName; label: string; description: string }[] = [
-  { value: 'SEQUENTIAL', label: 'Sequential', description: 'Fills seats row by row in roster order — no mixing.' },
-  { value: 'ALTERNATE_SUBJECT', label: 'Alternate Subject', description: 'Takes one student from each subject in turn so neighbouring seats get different subjects (one subject only: spread by roll number and batch).' },
-  { value: 'ALTERNATE_BATCH', label: 'Alternate Batch', description: 'Takes one student from each batch in turn so neighbours come from different batches (one batch only: spread by roll number).' },
-  { value: 'SUBJECT_BATCH_MIX', label: 'Subject + Batch Mix', description: 'Takes one student from each subject-and-batch combination in turn, so neighbours differ in both where possible.' },
+const STRATEGY_OPTIONS: { value: SeatingStrategyName; label: string; description: string; short: string }[] = [
+  {
+    value: 'SEQUENTIAL',
+    label: 'Sequential',
+    short: 'Seats roll numbers in order, row by row.',
+    description: 'Fills seats row by row in roster order — no mixing.',
+  },
+  {
+    value: 'ALTERNATE_SUBJECT',
+    label: 'Alternate Subject',
+    short: 'Neighbours sit different subjects.',
+    description:
+      'Takes one student from each subject in turn so neighbouring seats get different subjects (one subject only: spread by roll number and batch).',
+  },
+  {
+    value: 'ALTERNATE_BATCH',
+    label: 'Alternate Batch',
+    short: 'Separates sections across seats.',
+    description: 'Takes one student from each batch in turn so neighbours come from different batches (one batch only: spread by roll number).',
+  },
+  {
+    value: 'SUBJECT_BATCH_MIX',
+    label: 'Subject + Batch Mix',
+    short: 'Neighbours differ in subject and section.',
+    description: 'Takes one student from each subject-and-batch combination in turn, so neighbours differ in both where possible.',
+  },
 ];
 
 /** Label for a stored plan's strategy, including plans made before RANDOMIZED / ANTI_CHEATING were removed. */
@@ -57,24 +86,12 @@ function withoutAlternateColumns<T extends { colIndex: number; isActive: boolean
   return seats.map((s) => (kept.has(s.colIndex) ? s : { ...s, isActive: false }));
 }
 
-const READ_ONLY_STATUSES = new Set(['FINALIZED', 'SUPERSEDED']);
 // A room's plan can still be changed (regenerated with a different
 // strategy) right up until it's FINALIZED — VALIDATED and FAILED both
 // qualify (FAILED just means the last attempt had hard violations; trying
 // a different strategy is exactly the recovery path for that).
 const CAN_CHANGE_STRATEGY_STATUSES = new Set(['VALIDATED', 'FAILED']);
 
-/**
- * One seating card per room allocated to this session. Each room's plan
- * (if any) is looked up independently via `useSeatingPlan` keyed by a
- * locally-tracked planId — there is no `GET /exam-sessions/{id}/seating`
- * list endpoint, so a room's plan id is learned either from generating it
- * in this session or is unknown until then (a page reload before
- * generating shows the "not generated yet" state again, which is correct:
- * nothing is lost since generation is idempotent — EC-032 — and
- * regenerating for the same room just returns the existing plan; use
- * "Change Strategy" below to force a genuinely fresh plan instead).
- */
 export interface SeatingPanelProps {
   session: ExamSessionDetail;
   /** Faculty-lifecycle-ownership change: ADMIN is now read-only for scheduling data — pass `true` to hide Generate/Finalize actions, keeping only the seat map itself. */
@@ -83,9 +100,20 @@ export interface SeatingPanelProps {
   paused?: boolean;
   /** Opens the "Request more rooms" dialog — offered where seats run short. Omit when more rooms cannot be requested. */
   onRequestMoreRooms?: () => void;
+  /** Detained students on the roster — they are never seated; shown next to the legend. */
+  detainedCount?: number;
 }
 
-export function SeatingPanel({ session, readOnly = false, paused = false, onRequestMoreRooms }: SeatingPanelProps) {
+const PLAN_CHIP: Record<SeatingPlan['status'] | 'NONE', { label: string; tone: 'neutral' | 'warning' | 'success' | 'info' | 'danger' }> = {
+  NONE: { label: 'Not generated', tone: 'neutral' },
+  DRAFT: { label: 'Draft', tone: 'info' },
+  VALIDATED: { label: 'Validated', tone: 'success' },
+  FAILED: { label: 'Failed', tone: 'danger' },
+  FINALIZED: { label: 'Finalized', tone: 'neutral' },
+  SUPERSEDED: { label: 'Superseded', tone: 'neutral' },
+};
+
+export function SeatingPanel({ session, readOnly = false, paused = false, onRequestMoreRooms, detainedCount = 0 }: SeatingPanelProps) {
   const queryClient = useQueryClient();
   const plannedChoice: ColumnChoice = session.emptyColumnsPlanned === true ? 'skip' : session.emptyColumnsPlanned === false ? 'keep' : 'unset';
   const [bulkStrategy, setBulkStrategy] = useState<SeatingStrategyName>('SEQUENTIAL');
@@ -95,6 +123,13 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
   const [finalizeAllOpen, setFinalizeAllOpen] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkSuccess, setBulkSuccess] = useState<string | null>(null);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const subjectStyles = useMemo(() => buildSubjectStyles(session.quizzes), [session.quizzes]);
+  const batchesQuery = useBatches({ all: true, enabled: session.rooms.length > 0 });
+  const batchLabels = useMemo(
+    () => new Map((batchesQuery.data?.items ?? []).map((b) => [b.id, `${b.year} ${b.section}/${b.subsection}`])),
+    [batchesQuery.data],
+  );
 
   const currentPlanQueries = useQueries({
     queries: session.rooms.map((room) => ({
@@ -130,11 +165,11 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
   }
 
   const showBulkControls = session.status === 'SEATING_GENERATION' && !readOnly && !paused;
-  const validatedPlans = planDetailQueries
-    .map((q) => q.data)
-    .filter((p): p is SeatingPlan => !!p && p.status === 'VALIDATED');
+  const validatedPlans = planDetailQueries.map((q) => q.data).filter((p): p is SeatingPlan => !!p && p.status === 'VALIDATED');
   const finalizedCount = planDetailQueries.filter((q) => q.data?.status === 'FINALIZED').length;
   const nonFinalizedRoomsCount = session.rooms.length - finalizedCount;
+  const readyCount = validatedPlans.length + finalizedCount;
+  const activeId = session.rooms.some((r) => r.id === activeRoomId) ? activeRoomId! : session.rooms[0].id;
 
   const printSheets = session.rooms.flatMap((room, i) => {
     const plan = planDetailQueries[i]?.data;
@@ -150,6 +185,7 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
     ];
   });
   const printSeatsLoading = roomSeatQueries.some((q) => q.isLoading);
+  const subjectNames = session.quizzes.map((q) => q.title);
 
   async function onGenerateAll() {
     setBulkError(null);
@@ -164,9 +200,7 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
         const existingPlan = planDetailQueries[i]?.data;
         if (existingPlan?.status === 'FINALIZED') continue;
 
-        const endpoint = existingPlan
-          ? `/exam-sessions/${session.id}/seating/regenerate`
-          : `/exam-sessions/${session.id}/seating/generate`;
+        const endpoint = existingPlan ? `/exam-sessions/${session.id}/seating/regenerate` : `/exam-sessions/${session.id}/seating/generate`;
 
         try {
           await apiFetch<SeatingGenerationSummary>(endpoint, {
@@ -232,100 +266,174 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
     <div className="flex flex-col gap-4">
       {paused && (
         <Alert color="warning" title="Seating is paused">
-          A request for more rooms is waiting for admin approval. Once it is decided, the students of rooms that are not finalized are re-split and you generate
-          their seating again the usual way. Withdraw the request in the Rooms step to carry on right now.
+          A request for more rooms is waiting for admin approval. Once it is decided, the students of rooms that are not finalized are re-split and
+          you generate their seating again the usual way. Withdraw the request in the Rooms step to carry on right now.
         </Alert>
       )}
 
       {showBulkControls && (
-        <Card
-          header={
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-text">All Rooms ({session.rooms.length})</h3>
-                <p className="text-xs text-text-muted">
-                  Generate seating or finalize all validated rooms in one click.
-                  {finalizedCount > 0 && ` ${finalizedCount} of ${session.rooms.length} finalized.`}
-                </p>
-              </div>
-              {validatedPlans.length > 0 && (
-                <Button
-                  size="sm"
-                  onClick={() => setFinalizeAllOpen(true)}
-                  disabled={bulkGenerating || bulkFinalizing}
-                >
-                  Finalize All ({validatedPlans.length})
-                </Button>
-              )}
-            </div>
+        <SectionCard
+          title="Seating strategy"
+          aside={
+            <span className="rounded bg-info-bg px-2 py-1 text-xs font-medium text-info-text">
+              {readyCount} of {session.rooms.length} plan{session.rooms.length === 1 ? '' : 's'} validated
+            </span>
           }
-          padding="dense"
         >
-          <div className="flex flex-col gap-3">
-            {bulkError && <Alert color="danger" dismissible>{bulkError}</Alert>}
-            {bulkSuccess && <Alert color="success" dismissible>{bulkSuccess}</Alert>}
+          <div className="flex flex-col gap-4">
+            <p className="-mt-2 text-xs text-text-muted">
+              Choose how students{subjectNames.length > 1 ? ` from ${subjectNames.join(' and ')}` : ''} are arranged across the approved rooms.
+              {finalizedCount > 0 && ` ${finalizedCount} of ${session.rooms.length} rooms are finalized and stay as they are.`}
+            </p>
+            {bulkError && (
+              <Alert color="danger" dismissible>
+                {bulkError}
+              </Alert>
+            )}
+            {bulkSuccess && (
+              <Alert color="success" dismissible>
+                {bulkSuccess}
+              </Alert>
+            )}
 
             {nonFinalizedRoomsCount > 0 && (
-              <div className="flex flex-wrap items-end gap-3">
-                <div className="w-56">
-                  <Select
-                    label="Strategy (all rooms)"
-                    value={bulkStrategy}
-                    onChange={(e) => setBulkStrategy(e.target.value as SeatingStrategyName)}
-                    options={STRATEGY_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-                  />
+              <>
+                <div role="radiogroup" aria-label="Arrangement for all rooms" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                  {STRATEGY_OPTIONS.map((o) => {
+                    const on = bulkStrategy === o.value;
+                    return (
+                      <button
+                        key={o.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        onClick={() => setBulkStrategy(o.value)}
+                        className={cn(
+                          'flex flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
+                          on ? 'border-primary-600 bg-primary-50 ring-1 ring-primary-600' : 'border-border bg-surface hover:bg-neutral-50',
+                        )}
+                      >
+                        <span className="text-sm font-semibold text-text">{o.label}</span>
+                        <span className="text-xs text-text-muted">{o.short}</span>
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="w-64">
-                  <Select
-                    label="Empty alternate columns?"
-                    value={bulkColumnChoice}
-                    onChange={(e) => setBulkColumnChoice(e.target.value as ColumnChoice)}
-                    options={[
-                      { value: 'unset', label: 'Select an option…' },
-                      { value: 'keep', label: 'No — use every column' },
-                      { value: 'skip', label: 'Yes — leave every 2nd column empty' },
-                    ]}
-                  />
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                  {bulkColumnChoice === 'unset' ? (
+                    <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                      <legend className="sr-only">Empty columns for all rooms</legend>
+                      <span className="font-medium text-text">Empty columns?</span>
+                      <label className="flex items-center gap-2">
+                        <input type="radio" name="bulk-columns" onChange={() => setBulkColumnChoice('keep')} />
+                        Use every column
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input type="radio" name="bulk-columns" onChange={() => setBulkColumnChoice('skip')} />
+                        Leave alternate columns empty
+                      </label>
+                    </fieldset>
+                  ) : (
+                    <Switch
+                      label="Leave alternate columns empty"
+                      checked={bulkColumnChoice === 'skip'}
+                      onChange={(e) => setBulkColumnChoice(e.target.checked ? 'skip' : 'keep')}
+                    />
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {validatedPlans.length > 0 && (
+                      <Button variant="secondary" onClick={() => setFinalizeAllOpen(true)} disabled={bulkGenerating || bulkFinalizing}>
+                        Finalize all validated ({validatedPlans.length})
+                      </Button>
+                    )}
+                    <Button
+                      onClick={onGenerateAll}
+                      loading={bulkGenerating}
+                      disabled={bulkColumnChoice === 'unset' || bulkFinalizing}
+                      leadingIcon={<LayoutGrid size={16} aria-hidden="true" />}
+                    >
+                      Generate seating for all rooms
+                    </Button>
+                  </div>
                 </div>
-                <Button
-                  onClick={onGenerateAll}
-                  loading={bulkGenerating}
-                  disabled={bulkColumnChoice === 'unset' || bulkFinalizing}
-                >
-                  Generate Seating for All Rooms
-                </Button>
-              </div>
+              </>
             )}
           </div>
-        </Card>
+        </SectionCard>
       )}
 
       <ConfirmationDialog
         open={finalizeAllOpen}
         onOpenChange={setFinalizeAllOpen}
         title="Finalize seating for all validated rooms?"
-        description={`This will lock seating and send seat notifications for ${validatedPlans.length} room${validatedPlans.length === 1 ? '' : 's'}. Once finalized, those plans cannot be regenerated.`}
-        confirmLabel={`Finalize All (${validatedPlans.length})`}
+        description={`Students will see their seat. This locks seating for ${validatedPlans.length} room${validatedPlans.length === 1 ? '' : 's'} — finalized plans cannot be regenerated.`}
+        confirmLabel={`Finalize ${validatedPlans.length} room${validatedPlans.length === 1 ? '' : 's'}`}
         loading={bulkFinalizing}
         onConfirm={onFinalizeAll}
       />
 
-      {session.rooms.length > 1 && printSheets.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-4 py-3">
-          <p className="text-sm text-text-muted">
-            Print the seating plans of all {printSheets.length === session.rooms.length ? '' : `${printSheets.length} seated `}rooms together — one page per room.
-          </p>
-          <PrintSeatingPlans
-            session={session}
-            sheets={printSheets}
-            label={`Print All Rooms (${printSheets.length})`}
-            disabled={printSeatsLoading}
-          />
+      <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-border">
+        <div role="tablist" aria-label="Rooms" className="flex flex-wrap gap-1">
+          {session.rooms.map((room, i) => {
+            const status = planDetailQueries[i]?.data?.status;
+            const chip = PLAN_CHIP[status ?? 'NONE'];
+            const on = room.id === activeId;
+            return (
+              <button
+                key={room.id}
+                type="button"
+                role="tab"
+                id={`seating-tab-${room.id}`}
+                aria-selected={on}
+                aria-controls={`seating-room-${room.id}`}
+                onClick={() => setActiveRoomId(room.id)}
+                className={cn(
+                  '-mb-px flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
+                  on ? 'border-primary-600 font-semibold text-text' : 'border-transparent text-text-muted hover:text-text',
+                )}
+              >
+                <span className="font-mono">{room.roomNumber}</span>
+                <HeaderChip tone={chip.tone}>
+                  {status === 'FINALIZED' && <Lock size={11} className="mr-1" aria-hidden="true" />}
+                  {chip.label}
+                </HeaderChip>
+              </button>
+            );
+          })}
         </div>
-      )}
+        <div className="flex flex-wrap items-center gap-3 pb-2 text-xs text-text-muted" aria-label="Legend">
+          {[...subjectStyles.values()].map((st) => (
+            <SubjectLegendItem key={st.label + st.letter} style={st} />
+          ))}
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-4 w-4 rounded-sm border border-dashed border-neutral-300 bg-surface" aria-hidden="true" />
+            Empty seat
+          </span>
+          {detainedCount > 0 && <span>· {detainedCount} detained not seated</span>}
+          {session.rooms.length > 1 && printSheets.length > 0 && (
+            <PrintSeatingPlans
+              session={session}
+              sheets={printSheets}
+              label={`Print All Rooms (${printSheets.length})`}
+              disabled={printSeatsLoading}
+            />
+          )}
+        </div>
+      </div>
 
       {session.rooms.map((room) => (
-        <RoomSeatingCard key={room.id} session={session} room={room} readOnly={readOnly} paused={paused} onRequestMoreRooms={onRequestMoreRooms} />
+        <div key={room.id} role="tabpanel" id={`seating-room-${room.id}`} aria-labelledby={`seating-tab-${room.id}`} hidden={room.id !== activeId}>
+          <RoomSeatingCard
+            session={session}
+            room={room}
+            readOnly={readOnly}
+            paused={paused}
+            onRequestMoreRooms={onRequestMoreRooms}
+            subjectStyles={subjectStyles}
+            batchLabels={batchLabels}
+          />
+        </div>
       ))}
     </div>
   );
@@ -337,12 +445,16 @@ function RoomSeatingCard({
   readOnly,
   paused,
   onRequestMoreRooms,
+  subjectStyles,
+  batchLabels,
 }: {
   session: ExamSessionDetail;
   room: ExamSessionRoom;
   readOnly: boolean;
   paused: boolean;
   onRequestMoreRooms?: () => void;
+  subjectStyles: Map<string, SubjectStyle>;
+  batchLabels: Map<string, string>;
 }) {
   const [planId, setPlanId] = useState<string | null>(null);
   const [strategy, setStrategy] = useState<SeatingStrategyName>('SEQUENTIAL');
@@ -369,7 +481,7 @@ function RoomSeatingCard({
   // Only fetched when there is something to translate (violations to describe) — not on every seating card.
   const needsIdLabels = (planQuery.data?.violationReport ?? []).length > 0 || finalizeMutation.isError;
   const subjectsQuery = useSubjects({ all: true, enabled: needsIdLabels });
-  const batchesQuery = useBatches({ all: true, enabled: needsIdLabels });
+  const batchesQuery = useBatches({ all: true });
 
   const canGenerate = session.status === 'SEATING_GENERATION' && !readOnly && !paused;
 
@@ -425,18 +537,13 @@ function RoomSeatingCard({
   }
 
   const plan = planQuery.data;
-  const isReadOnly = plan ? READ_ONLY_STATUSES.has(plan.status) : false;
   const canFinalize = plan?.status === 'VALIDATED' && !readOnly && !paused;
   const canChangeStrategy = plan ? CAN_CHANGE_STRATEGY_STATUSES.has(plan.status) && !readOnly && !paused : false;
 
   // The "one subject — spread by roll number" notice is stored as a violation-report entry; show it as
   // information, not as a violation.
-  const spreadNotice = (plan?.violationReport ?? []).some(
-    (v) => (v as { type?: string } | null)?.type === 'SINGLE_SUBJECT_FALLBACK',
-  );
-  const reportedViolations = (plan?.violationReport ?? []).filter(
-    (v) => (v as { type?: string } | null)?.type !== 'SINGLE_SUBJECT_FALLBACK',
-  );
+  const spreadNotice = (plan?.violationReport ?? []).some((v) => (v as { type?: string } | null)?.type === 'SINGLE_SUBJECT_FALLBACK');
+  const reportedViolations = (plan?.violationReport ?? []).filter((v) => (v as { type?: string } | null)?.type !== 'SINGLE_SUBJECT_FALLBACK');
 
   const finalizeErr = finalizeMutation.error;
   const finalizeIsHardViolations = finalizeErr ? isFinalizeHardViolations409(finalizeErr) : false;
@@ -466,71 +573,119 @@ function RoomSeatingCard({
     return text;
   }
 
+  const scorePercent = plan?.softConstraintScore != null ? Math.round(plan.softConstraintScore * 100) : null;
+  const hardViolations = plan?.status === 'FAILED' ? reportedViolations : [];
+  const softViolations = plan?.status === 'VALIDATED' ? reportedViolations : [];
+  const studentsHere = room.allocatedCapacity;
+  const activeSeats = (seatsQuery.data ?? []).filter((s) => s.isActive).length;
+
+  const generateForm = (
+    <div className="flex flex-col gap-3">
+      {!canGenerate && !paused && (
+        <Alert color="warning" title="Seating cannot be generated right now">
+          {`Exam session is in status "${session.status}" and seating can only be generated while SEATING_GENERATION.`}
+        </Alert>
+      )}
+      <Select
+        label="Strategy"
+        value={strategy}
+        onChange={(e) => setStrategy(e.target.value as SeatingStrategyName)}
+        options={STRATEGY_OPTIONS.map((s) => ({ value: s.value, label: s.label }))}
+        disabled={!canGenerate}
+      />
+      <StrategyHelp selected={strategy} />
+      <ColumnGapQuestion
+        name={`gap-${room.id}`}
+        value={columnChoice}
+        onChange={setColumnChoice}
+        seats={seatsQuery.data ?? []}
+        students={room.allocatedCapacity}
+        disabled={!canGenerate}
+        onRequestMoreRooms={canGenerate ? onRequestMoreRooms : undefined}
+      />
+      {generateMutation.isError && (
+        <Alert color="danger" title="Couldn't generate seating">
+          {mapError(generateMutation.error).description}
+        </Alert>
+      )}
+      <Button className="w-full" onClick={onGenerate} loading={generateMutation.isPending} disabled={!canGenerate || columnChoice === 'unset'}>
+        Generate Seating
+      </Button>
+    </div>
+  );
+
   return (
-    <Card
-      header={
-        <div className="flex items-center justify-between">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      {/* Left: the room's seat map (or its empty layout before generating). */}
+      <section aria-label={`Room ${room.roomNumber} seat map`} className="min-w-0 rounded-xl border border-border bg-surface p-4 shadow-sm">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-text">Room {room.roomNumber}</h3>
+            <h3 className="font-mono text-base font-semibold text-text">Room {room.roomNumber}</h3>
             <p className="text-xs text-text-muted">
-              Building {room.building} · Floor {room.floor} · {room.allocatedCapacity} students allocated
+              {room.building} · Floor {room.floor} · {studentsHere} students allocated
+              {activeSeats > 0 ? ` · ${activeSeats} seats` : ''}
             </p>
           </div>
-          {plan && <StatusBadge status={plan.status} />}
-        </div>
-      }
-      padding="dense"
-    >
-      <div className="flex flex-col gap-3">
-        {!planId && currentPlanQuery.isLoading && <SkeletonText lines={3} />}
-        {!planId && !currentPlanQuery.isLoading && readOnly && (
-          <EmptyState title="Seating not generated yet" description="This is a read-only view — seating generation is driven by the owning faculty." />
-        )}
-        {!planId && !currentPlanQuery.isLoading && !readOnly && (
-          <div className="flex flex-col gap-3">
-            {!canGenerate && !paused && (
-              <Alert color="warning" title="Seating cannot be generated right now">
-                {`Exam session is in status "${session.status}" and seating can only be generated while SEATING_GENERATION.`}
-              </Alert>
-            )}
-            <Select
-              label="Strategy"
-              value={strategy}
-              onChange={(e) => setStrategy(e.target.value as SeatingStrategyName)}
-              options={STRATEGY_OPTIONS.map((s) => ({ value: s.value, label: s.label }))}
-              disabled={!canGenerate}
-            />
-            <StrategyHelp selected={strategy} />
-            <ColumnGapQuestion
-              name={`gap-${room.id}`}
-              value={columnChoice}
-              onChange={setColumnChoice}
-              seats={seatsQuery.data ?? []}
-              students={room.allocatedCapacity}
-              disabled={!canGenerate}
-              onRequestMoreRooms={canGenerate ? onRequestMoreRooms : undefined}
-            />
-            <RoomLayoutPreview
-              roomLabel={`Room ${room.roomNumber}`}
-              seats={seatsQuery.data ?? []}
-              loading={seatsQuery.isLoading}
-              skipColumns={columnChoice === 'skip'}
-            />
-            {generateMutation.isError && (
-              <Alert color="danger" title="Couldn't generate seating">
-                {mapError(generateMutation.error).description}
-              </Alert>
-            )}
-            <div className="flex justify-end">
-              <Button onClick={onGenerate} loading={generateMutation.isPending} disabled={!canGenerate || columnChoice === 'unset'}>
-                Generate Seating
+          {plan && (
+            <div className="flex gap-1" role="group" aria-label="Seat map view">
+              <Button
+                variant={view === 'grid' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => setView('grid')}
+                leadingIcon={<LayoutGrid size={14} aria-hidden="true" />}
+              >
+                Grid
+              </Button>
+              <Button
+                variant={view === 'list' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => setView('list')}
+                leadingIcon={<List size={14} aria-hidden="true" />}
+              >
+                List
               </Button>
             </div>
+          )}
+        </div>
+
+        {plan?.status === 'FAILED' && (
+          <div
+            role="alert"
+            className="mb-3 flex flex-col gap-2 rounded-lg border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger-text"
+          >
+            <p className="flex items-start gap-2 font-semibold">
+              <AlertOctagon size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              Seating cannot be generated for Room {room.roomNumber}
+              {activeSeats > 0 && studentsHere > activeSeats ? ` — it has ${activeSeats} seats for ${studentsHere} students` : ''}
+            </p>
+            {onRequestMoreRooms && !paused && (
+              <div className="flex items-center gap-2 pl-6">
+                <Button type="button" variant="secondary" size="sm" onClick={onRequestMoreRooms}>
+                  Request more rooms
+                </Button>
+                <span className="text-xs">if this room cannot seat everyone assigned to it</span>
+              </div>
+            )}
           </div>
         )}
 
-        {planId && planQuery.isLoading && <SkeletonText lines={4} />}
+        {spreadNotice && (
+          <Alert color="info" title="One subject in this room" className="mb-3">
+            Everyone here sits the same subject, so seats were spread by roll number and batch instead — consecutive roll numbers are kept apart and
+            rows are staggered.
+          </Alert>
+        )}
 
+        {!planId && currentPlanQuery.isLoading && <SkeletonText lines={3} />}
+        {!planId && !currentPlanQuery.isLoading && (
+          <RoomLayoutPreview
+            roomLabel={`Room ${room.roomNumber}`}
+            seats={seatsQuery.data ?? []}
+            loading={seatsQuery.isLoading}
+            skipColumns={columnChoice === 'skip'}
+          />
+        )}
+        {planId && planQuery.isLoading && <SkeletonText lines={4} />}
         {planId && planQuery.isError && (
           <ErrorState
             title="Couldn't load this seating plan"
@@ -538,145 +693,175 @@ function RoomSeatingCard({
             onRetry={() => planQuery.refetch()}
           />
         )}
+        {plan &&
+          (seatsQuery.isLoading ? (
+            <SkeletonText lines={4} />
+          ) : view === 'grid' ? (
+            <SeatPlanGrid
+              seats={seatsQuery.data ?? []}
+              assignments={plan.assignments}
+              subjectStyles={subjectStyles}
+              takenByOthers={plan.takenByOthers}
+              batchLabels={batchLabels}
+            />
+          ) : (
+            <SeatingListView assignments={plan.assignments} />
+          ))}
+      </section>
+
+      {/* Right: generate controls before a plan exists, validation + actions after. */}
+      <aside
+        className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 shadow-sm"
+        aria-label={`Room ${room.roomNumber} validation`}
+      >
+        {!plan && !planId && !currentPlanQuery.isLoading && readOnly && (
+          <EmptyState
+            title="Seating not generated yet"
+            description="This is a read-only view — seating generation is driven by the owning faculty."
+          />
+        )}
+        {!plan && !planId && !currentPlanQuery.isLoading && !readOnly && (
+          <>
+            <h3 className="border-b border-border pb-3 text-lg font-semibold text-text">Generate this room</h3>
+            {generateForm}
+          </>
+        )}
 
         {plan && (
-          <div className="flex flex-col gap-3">
-            {isReadOnly && (
-              <p className="text-xs text-text-muted">
-                This plan is {plan.status === 'FINALIZED' ? 'finalized' : 'superseded'} — the seat map is read-only.
-              </p>
-            )}
+          <>
+            <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+              <h3 className="text-lg font-semibold text-text">Validation</h3>
+              <span className={cn('font-mono text-xs font-semibold', hardViolations.length ? 'text-danger-text' : 'text-success-text')}>
+                {hardViolations.length} blocker{hardViolations.length === 1 ? '' : 's'}
+              </span>
+            </div>
 
-            <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
-              <div>
-                <dt className="text-text-muted">Strategy</dt>
-                <dd className="text-text">{strategyLabel(plan.strategy)}</dd>
-              </div>
-              <div>
-                <dt className="text-text-muted">Soft Constraint Score</dt>
-                <dd className="text-text">
-                  {plan.softConstraintScore != null ? `${Math.round(plan.softConstraintScore * 100)}%` : '—'}
-                </dd>
+            <p className="text-xs text-text-muted">
+              Strategy: <span className="font-medium text-text">{strategyLabel(plan.strategy)}</span>
+            </p>
+
+            <div className="flex items-center gap-3 rounded-lg border border-border bg-neutral-50 p-3">
+              <ScoreRing percent={scorePercent} />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-text">Soft constraint score {scorePercent != null ? `${scorePercent}/100` : '—'}</p>
+                <ScoreExplanation score={plan.softConstraintScore} />
               </div>
             </div>
-            <ScoreExplanation score={plan.softConstraintScore} />
 
-            {spreadNotice && (
-              <Alert color="info" title="One subject in this room">
-                Everyone here sits the same subject, so seats were spread by roll number and batch instead — consecutive roll numbers are kept apart and rows are staggered.
-              </Alert>
-            )}
+            <ConstraintGroup title="Hard constraints (block finalizing)">
+              {hardViolations.length === 0 ? (
+                <ConstraintLine tone="success" icon={<CheckCircle2 size={14} aria-hidden="true" />}>
+                  0 hard-constraint violations
+                </ConstraintLine>
+              ) : (
+                <div className="rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-text">
+                  <p className="mb-1 font-semibold">Hard constraint violations</p>
+                  <ul className="list-disc pl-4">
+                    {hardViolations.map((v, i) => (
+                      <li key={i}>{describeViolation(v)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </ConstraintGroup>
 
-            {plan.status === 'FAILED' && onRequestMoreRooms && !paused && (
-              <div className="flex items-center gap-2">
-                <Button type="button" variant="secondary" size="sm" onClick={onRequestMoreRooms}>
-                  Request more rooms
-                </Button>
-                <span className="text-xs text-text-muted">if this room cannot seat everyone assigned to it</span>
-              </div>
-            )}
+            <ConstraintGroup title="Soft constraints (advisory)">
+              {softViolations.length === 0 ? (
+                <ConstraintLine tone="success" icon={<CheckCircle2 size={14} aria-hidden="true" />}>
+                  No soft-constraint issues
+                </ConstraintLine>
+              ) : (
+                <div className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-text">
+                  <p className="mb-1 flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle size={14} aria-hidden="true" />
+                    Soft constraint violations
+                  </p>
+                  <ul className="list-disc pl-4">
+                    {softViolations.map((v, i) => (
+                      <li key={i}>{describeViolation(v)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </ConstraintGroup>
 
-            {plan.status === 'FAILED' && reportedViolations.length > 0 && (
-              <Alert color="danger" title="Hard constraint violations">
-                <ul className="list-disc pl-4 text-xs">
-                  {reportedViolations.map((v, i) => (
-                    <li key={i}>{describeViolation(v)}</li>
-                  ))}
-                </ul>
-              </Alert>
-            )}
-
-            {plan.status === 'VALIDATED' && reportedViolations.length > 0 && (
-              <Alert color="warning" title="Soft constraint violations">
-                <ul className="list-disc pl-4 text-xs">
-                  {reportedViolations.map((v, i) => (
-                    <li key={i}>{describeViolation(v)}</li>
-                  ))}
-                </ul>
-              </Alert>
-            )}
-
-            {canChangeStrategy && (
-              <div className="flex flex-col gap-2 rounded border border-border p-3">
-                {!changingStrategy ? (
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs text-text-muted">Not happy with this arrangement? You can try a different strategy before finalizing.</p>
-                    <Button variant="secondary" size="sm" onClick={() => { setNewStrategy(STRATEGY_OPTIONS.some((o) => o.value === plan.strategy) ? (plan.strategy as SeatingStrategyName) : 'SEQUENTIAL'); setNewColumnChoice(plannedChoice); setChangingStrategy(true); }}>
-                      Change Strategy
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    <Select
-                      label="New strategy"
-                      value={newStrategy}
-                      onChange={(e) => setNewStrategy(e.target.value as SeatingStrategyName)}
-                      options={STRATEGY_OPTIONS.map((s) => ({ value: s.value, label: s.label }))}
-                    />
-                    <StrategyHelp selected={newStrategy} />
-                    <ColumnGapQuestion
-                      name={`regap-${room.id}`}
-                      value={newColumnChoice}
-                      onChange={setNewColumnChoice}
-                      seats={seatsQuery.data ?? []}
-                      students={room.allocatedCapacity}
-                      onRequestMoreRooms={onRequestMoreRooms}
-                    />
-                    {regenerateMutation.isError && (
-                      <Alert color="danger" title="Couldn't regenerate seating">
-                        {mapError(regenerateMutation.error).description}
-                      </Alert>
-                    )}
-                    <div className="flex justify-end gap-2">
-                      <Button variant="secondary" size="sm" onClick={() => setChangingStrategy(false)} disabled={regenerateMutation.isPending}>
-                        Cancel
-                      </Button>
-                      <Button size="sm" onClick={onRegenerate} loading={regenerateMutation.isPending} disabled={newColumnChoice === 'unset'}>
-                        Regenerate
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-text">Seating</span>
-              <div className="flex gap-1">
-                <PrintSeatingPlan
-                  session={session}
-                  room={room}
-                  seats={seatsQuery.data ?? []}
-                  assignments={plan.assignments}
-                  takenByOthers={plan.takenByOthers}
-                  statusLabel={plan.status === 'FINALIZED' ? 'Finalized' : 'Draft — not finalized yet'}
-                  disabled={seatsQuery.isLoading}
+            {changingStrategy ? (
+              <div className="flex flex-col gap-2 border-t border-border pt-3">
+                <Select
+                  label="New strategy"
+                  value={newStrategy}
+                  onChange={(e) => setNewStrategy(e.target.value as SeatingStrategyName)}
+                  options={STRATEGY_OPTIONS.map((s) => ({ value: s.value, label: s.label }))}
                 />
-                <Button variant={view === 'grid' ? 'primary' : 'secondary'} size="sm" onClick={() => setView('grid')}>
-                  Grid
-                </Button>
-                <Button variant={view === 'list' ? 'primary' : 'secondary'} size="sm" onClick={() => setView('list')}>
-                  List
-                </Button>
-              </div>
-            </div>
-
-            {seatsQuery.isLoading ? (
-              <SkeletonText lines={4} />
-            ) : view === 'grid' ? (
-              <div className="flex flex-col gap-1">
-                <p className="text-xs text-text-muted">Room {room.roomNumber} · Building {room.building}</p>
-                <SeatMap seats={seatsQuery.data ?? []} assignments={plan.assignments} coloring="subject" takenByOthers={plan.takenByOthers} />
+                <StrategyHelp selected={newStrategy} />
+                <ColumnGapQuestion
+                  name={`regap-${room.id}`}
+                  value={newColumnChoice}
+                  onChange={setNewColumnChoice}
+                  seats={seatsQuery.data ?? []}
+                  students={room.allocatedCapacity}
+                  onRequestMoreRooms={onRequestMoreRooms}
+                />
+                {regenerateMutation.isError && (
+                  <Alert color="danger" title="Couldn't regenerate seating">
+                    {mapError(regenerateMutation.error).description}
+                  </Alert>
+                )}
+                <div className="flex justify-end gap-2">
+                  <Button variant="secondary" size="sm" onClick={() => setChangingStrategy(false)} disabled={regenerateMutation.isPending}>
+                    Cancel
+                  </Button>
+                  <Button size="sm" onClick={onRegenerate} loading={regenerateMutation.isPending} disabled={newColumnChoice === 'unset'}>
+                    Regenerate seating
+                  </Button>
+                </div>
               </div>
             ) : (
-              <SeatingListView assignments={plan.assignments} />
-            )}
-
-            {canFinalize && (
-              <div className="flex justify-end">
-                <Button onClick={() => setFinalizeOpen(true)} loading={finalizeMutation.isPending}>
-                  Finalize
-                </Button>
+              <div className="flex flex-col gap-2 border-t border-border pt-3">
+                {plan.status === 'FINALIZED' && (
+                  <p className="flex items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-xs text-text-muted">
+                    <Lock size={14} aria-hidden="true" />
+                    Finalized — the seat map is locked and students can see their seat.
+                  </p>
+                )}
+                {plan.status === 'SUPERSEDED' && <p className="text-xs text-text-muted">This plan is superseded — the seat map is read-only.</p>}
+                {canFinalize && (
+                  <Button className="w-full" onClick={() => setFinalizeOpen(true)} loading={finalizeMutation.isPending}>
+                    Finalize seating
+                  </Button>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  {canChangeStrategy && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setNewStrategy(
+                          STRATEGY_OPTIONS.some((o) => o.value === plan.strategy) ? (plan.strategy as SeatingStrategyName) : 'SEQUENTIAL',
+                        );
+                        setNewColumnChoice(plannedChoice);
+                        setChangingStrategy(true);
+                      }}
+                    >
+                      Regenerate
+                    </Button>
+                  )}
+                  <PrintSeatingPlans
+                    session={session}
+                    sheets={[
+                      {
+                        room,
+                        seats: seatsQuery.data ?? [],
+                        assignments: plan.assignments,
+                        takenByOthers: plan.takenByOthers,
+                        statusLabel: plan.status === 'FINALIZED' ? 'Finalized' : 'Draft — not finalized yet',
+                      },
+                    ]}
+                    label="Print seating plan"
+                    disabled={seatsQuery.isLoading}
+                    className={canChangeStrategy ? undefined : 'col-span-2'}
+                  />
+                </div>
               </div>
             )}
 
@@ -694,9 +879,9 @@ function RoomSeatingCard({
                 </div>
               </Alert>
             )}
-          </div>
+          </>
         )}
-      </div>
+      </aside>
 
       <ConfirmationDialog
         open={finalizeOpen}
@@ -704,13 +889,70 @@ function RoomSeatingCard({
           setFinalizeOpen(next);
           if (!next) finalizeMutation.reset();
         }}
-        title="Finalize Seating Plan"
-        description="This locks in seat assignments for this room and notifies students of their seats. This cannot be undone."
-        confirmLabel="Finalize"
+        title={`Finalize seating for Room ${room.roomNumber}?`}
+        description="Students will see their seat. This locks the seat assignments for this room and cannot be undone."
+        confirmLabel="Finalize seating"
         loading={finalizeMutation.isPending}
         onConfirm={onFinalize}
       />
-    </Card>
+    </div>
+  );
+}
+
+/** Round score gauge: the soft-constraint score out of 100 (green ≥ 90, amber ≥ 70, red below). */
+function ScoreRing({ percent }: { percent: number | null }) {
+  const r = 22;
+  const c = 2 * Math.PI * r;
+  const value = percent ?? 0;
+  const color = percent == null ? '#c9ced5' : percent >= 90 ? '#1e6b3a' : percent >= 70 ? '#8a5a10' : '#9c2626';
+  return (
+    <svg
+      width="56"
+      height="56"
+      viewBox="0 0 56 56"
+      role="img"
+      aria-label={percent != null ? `Score ${percent} of 100` : 'No score'}
+      className="shrink-0"
+    >
+      <circle cx="28" cy="28" r={r} fill="none" stroke="#dde1e6" strokeWidth="5" />
+      <circle
+        cx="28"
+        cy="28"
+        r={r}
+        fill="none"
+        stroke={color}
+        strokeWidth="5"
+        strokeLinecap="round"
+        strokeDasharray={`${(value / 100) * c} ${c}`}
+        transform="rotate(-90 28 28)"
+      />
+      <text x="28" y="32" textAnchor="middle" fontSize="13" fontWeight="600" fill="#181b21">
+        {percent ?? '—'}
+      </text>
+    </svg>
+  );
+}
+
+function ConstraintGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+function ConstraintLine({ tone, icon, children }: { tone: 'success'; icon: ReactNode; children: ReactNode }) {
+  return (
+    <p
+      className={cn(
+        'flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium',
+        tone === 'success' && 'border-success-border bg-success-bg text-success-text',
+      )}
+    >
+      {icon}
+      {children}
+    </p>
   );
 }
 
@@ -727,9 +969,9 @@ function ScoreExplanation({ score }: { score: number | null }) {
           : 'Many neighbours share a subject, batch or quiz. Try another strategy or room mix.';
   return (
     <p className="text-xs text-text-muted" data-testid="score-explanation">
-      <span className="font-medium text-text">What this score means:</span> how well students sitting side by side, or one behind the
-      other, differ in subject, batch and quiz (for a one-subject room: batch and roll number). 100% = nobody has a matching neighbour; lower =
-      more matching neighbours. It is advice only — a low score never blocks finalizing.
+      <span className="font-medium text-text">What this score means:</span> how well students sitting side by side, or one behind the other, differ in
+      subject, batch and quiz (for a one-subject room: batch and roll number). 100% = nobody has a matching neighbour; lower = more matching
+      neighbours. It is advice only — a low score never blocks finalizing.
       {verdict && <span className="mt-1 block text-text">{verdict}</span>}
     </p>
   );
@@ -761,8 +1003,8 @@ function ColumnGapQuestion({
     <fieldset className="flex flex-col gap-2 rounded border border-border p-3" disabled={disabled}>
       <legend className="px-1 text-sm font-medium text-text">Leave an empty seat column between students?</legend>
       <p className="text-xs text-text-muted">
-        Skipping every second column means nobody has a side neighbour, which is the strongest seating-only way to reduce copying — but it uses fewer seats.
-        This room has {total} seats for {students} students; with empty columns {usable} seats stay usable.
+        Skipping every second column means nobody has a side neighbour, which is the strongest seating-only way to reduce copying — but it uses fewer
+        seats. This room has {total} seats for {students} students; with empty columns {usable} seats stay usable.
       </p>
       <label className="flex items-center gap-2 text-sm">
         <input type="radio" name={name} checked={value === 'keep'} onChange={() => onChange('keep')} />
@@ -771,7 +1013,11 @@ function ColumnGapQuestion({
       <label className="flex items-center gap-2 text-sm">
         <input type="radio" name={name} checked={value === 'skip'} onChange={() => onChange('skip')} disabled={!fits} />
         Yes — leave every second column empty
-        {!fits && <span className="text-xs text-text-muted">(not enough seats: {usable} usable for {students} students)</span>}
+        {!fits && (
+          <span className="text-xs text-text-muted">
+            (not enough seats: {usable} usable for {students} students)
+          </span>
+        )}
       </label>
       {!fits && onRequestMoreRooms && (
         <div className="flex items-center gap-2">
@@ -831,7 +1077,9 @@ function SeatingListView({ assignments }: { assignments: SeatingAssignment[] }) 
           {sorted.map((a) => (
             <tr key={a.id} className="border-t border-border">
               <td className="px-3 py-2 font-mono text-xs">{a.seat.seatLabel}</td>
-              <td className="px-3 py-2 text-text">{a.student.rollNumber} — {a.student.name}</td>
+              <td className="px-3 py-2 text-text">
+                {a.student.rollNumber} — {a.student.name}
+              </td>
               <td className="px-3 py-2 text-text-muted">{a.quiz.title}</td>
             </tr>
           ))}

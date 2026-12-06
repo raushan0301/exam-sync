@@ -58,6 +58,7 @@ export function PrintSeatingPlans({
   size = 'sm',
   variant = 'secondary',
   disabled,
+  className,
 }: {
   session: PrintSeatingPlanProps['session'];
   sheets: PrintSheet[];
@@ -65,6 +66,7 @@ export function PrintSeatingPlans({
   size?: 'sm' | 'md';
   variant?: 'primary' | 'secondary';
   disabled?: boolean;
+  className?: string;
 }) {
   const [printing, setPrinting] = useState(false);
   const printable = sheets.filter((sh) => sh.assignments.length > 0);
@@ -85,14 +87,17 @@ export function PrintSeatingPlans({
 
   return (
     <>
-      <Button variant={variant} size={size} onClick={() => setPrinting(true)} disabled={disabled || printable.length === 0}>
+      <Button variant={variant} size={size} className={className} onClick={() => setPrinting(true)} disabled={disabled || printable.length === 0}>
         {label}
       </Button>
       {printing &&
         createPortal(
           <div className="seating-print-root" data-testid="seating-print-sheet">
             {printable.map((sh, i) => (
-              <div key={`${sh.room.building}-${sh.room.roomNumber}`} style={i < printable.length - 1 ? { breakAfter: 'page', pageBreakAfter: 'always' } : undefined}>
+              <div
+                key={`${sh.room.building}-${sh.room.roomNumber}`}
+                style={i < printable.length - 1 ? { breakAfter: 'page', pageBreakAfter: 'always' } : undefined}
+              >
                 <SeatingPrintSheet
                   session={session}
                   room={sh.room}
@@ -153,7 +158,9 @@ export function SeatingPrintSheet({
 
   return (
     <div style={{ color: '#000', background: '#fff', fontFamily: 'system-ui, sans-serif' }}>
-      <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>Seating Plan — Room {room.building}-{room.roomNumber}</h1>
+      <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>
+        Seating Plan — Room {room.building}-{room.roomNumber}
+      </h1>
       <p style={{ fontSize: 12, margin: '4px 0' }}>
         {session.name} · {session.sessionDate.slice(0, 10)} · {formatTime(session.startTime)}–{formatTime(session.endTime)}
         {room.floor !== undefined ? ` · Floor ${room.floor}` : ''}
@@ -163,9 +170,7 @@ export function SeatingPrintSheet({
         {quizzes.map((q) => `${q.title} (${q.count} students)`).join(' · ')} · Total {assignments.length}
       </p>
       {otherTitles.length > 0 && (
-        <p style={{ fontSize: 12, margin: '4px 0' }}>
-          Room shared with: {otherTitles.join(', ')} — their seats are marked &ldquo;Other exam&rdquo;.
-        </p>
+        <p style={{ fontSize: 12, margin: '4px 0' }}>Room shared with: {otherTitles.join(', ')} — their seats are marked &ldquo;Other exam&rdquo;.</p>
       )}
 
       <table style={{ borderCollapse: 'collapse', marginTop: 10, marginBottom: 16, breakInside: 'avoid' }}>
@@ -180,7 +185,9 @@ export function SeatingPrintSheet({
           <tr>
             <th style={head}>Row \ Col</th>
             {grid.cols.map((c) => (
-              <th key={c} style={head}>{c + 1}</th>
+              <th key={c} style={head}>
+                {c + 1}
+              </th>
             ))}
             <th />
           </tr>
@@ -211,7 +218,9 @@ export function SeatingPrintSheet({
         <thead>
           <tr>
             {['#', 'Roll No.', 'Name', ...(showQuizColumn ? ['Quiz'] : []), 'Seat', 'Signature'].map((h) => (
-              <th key={h} style={{ border: '1px solid #000', padding: '3px 6px', textAlign: 'left' }}>{h}</th>
+              <th key={h} style={{ border: '1px solid #000', padding: '3px 6px', textAlign: 'left' }}>
+                {h}
+              </th>
             ))}
           </tr>
         </thead>

@@ -107,6 +107,7 @@ export interface MockQuiz {
   emptyColumnsPlanned?: boolean | null;
   roomAllocationStrategy?: string | null;
   roomAdjustmentNote?: string | null;
+  rejectionReason?: string | null;
   /** Room-share requests this quiz is part of (GET /quizzes/{id} only). */
   roomShares?: unknown[];
   version?: number;
@@ -123,6 +124,7 @@ export interface MockQuizApprovalHistoryEntry {
   previousStatus: MockQuiz['status'];
   newStatus: MockQuiz['status'];
   createdAt: string;
+  actorName?: string;
 }
 
 export interface MockIncident {
@@ -140,6 +142,10 @@ export interface MockIncident {
   notes?: string | null;
   reporterId?: string;
   createdAt: string;
+  examSessionName?: string;
+  studentLabel?: string | null;
+  roomNumber?: string | null;
+  seatLabel?: string | null;
 }
 
 export interface MockIncidentHistoryEntry {
@@ -488,7 +494,11 @@ export function defaultExtraRoomsState(over: Record<string, unknown> = {}) {
     seatsNeeded: 10,
     trigger: 'TOO_MANY_STUDENTS',
     rooms: [],
-    suggestion: { rooms: [{ roomId: 'room-x', building: 'B', floor: 0, roomNumber: '201', capacity: 20, allocated: 10 }], location: 'Building B · floor 0', spansBuildings: false },
+    suggestion: {
+      rooms: [{ roomId: 'room-x', building: 'B', floor: 0, roomNumber: '201', capacity: 20, allocated: 10 }],
+      location: 'Building B · floor 0',
+      spansBuildings: false,
+    },
     allRooms: [
       { roomId: 'room-x', building: 'B', floor: 0, roomNumber: '201', capacity: 20 },
       { roomId: 'room-y', building: 'B', floor: 1, roomNumber: '305', capacity: 40 },
@@ -503,7 +513,17 @@ export function setMockSuspensionRequests(items: MockSuspensionRequest[]) {
 }
 
 export let EXAM_SESSIONS: MockExamSession[] = [];
-export let EXAM_SESSION_ROOMS: { building: string; floor: number; roomNumber: string; capacity: number; rows: number; columns: number; status: string; allocatedCapacity: number; id: string }[] = [];
+export let EXAM_SESSION_ROOMS: {
+  building: string;
+  floor: number;
+  roomNumber: string;
+  capacity: number;
+  rows: number;
+  columns: number;
+  status: string;
+  allocatedCapacity: number;
+  id: string;
+}[] = [];
 export let EXAM_SESSION_CONFLICT_RESULT: { hard: MockConflictDetail[]; warnings: MockConflictDetail[] } = { hard: [], warnings: [] };
 export let EXAM_SESSION_RESCHEDULE_CONFLICT = false;
 
@@ -515,6 +535,12 @@ export function setMockExamSessionRooms(items: typeof EXAM_SESSION_ROOMS) {
 }
 export function setMockExamSessionConflictResult(result: { hard: MockConflictDetail[]; warnings: MockConflictDetail[] }) {
   EXAM_SESSION_CONFLICT_RESULT = result;
+}
+let CONFLICT_PREVIEW_RESULT: { hard: MockConflictDetail[]; warnings: MockConflictDetail[] } = { hard: [], warnings: [] };
+export let LAST_CONFLICT_PREVIEW_BODY: unknown = null;
+/** Result of `POST /exam-sessions/conflict-preview` (the new-session wizard's review step). */
+export function setMockConflictPreviewResult(result: { hard: MockConflictDetail[]; warnings: MockConflictDetail[] }) {
+  CONFLICT_PREVIEW_RESULT = result;
 }
 export function setMockExamSessionRescheduleConflict(value: boolean) {
   EXAM_SESSION_RESCHEDULE_CONFLICT = value;
@@ -624,8 +650,16 @@ export function setMockRoomSeats(items: MockRoomSeat[]) {
 export function setMockAvailabilityBlocks(items: MockAvailabilityBlock[]) {
   AVAILABILITY_BLOCKS = items;
 }
+/** Students the bulk roster add reports as clashing with another exam. */
+export let ROSTER_CLASH_STUDENT_IDS: string[] = [];
+export let LAST_ROSTER_BULK_BODY: { quiz_id: string; student_ids: string[] } | null = null;
+export function setMockRosterClashes(ids: string[]) {
+  ROSTER_CLASH_STUDENT_IDS = ids;
+}
 export function setMockRoster(items: MockRosterEntry[]) {
   ROSTER = items;
+  ROSTER_CLASH_STUDENT_IDS = [];
+  LAST_ROSTER_BULK_BODY = null;
 }
 export function setMockFacultyAssignments(items: MockFacultyAssignment[]) {
   FACULTY_ASSIGNMENTS = items;
@@ -718,6 +752,11 @@ export interface MockAttendance {
   updatedAt: string;
 }
 
+/** When set, GET /exam-sessions/:id/live returns this as-is; otherwise it is built from the session's rooms, INVIGILATORS and INCIDENTS. */
+export let EXAM_SESSION_LIVE: unknown = null;
+export function setMockExamSessionLive(value: unknown) {
+  EXAM_SESSION_LIVE = value;
+}
 export let INVIGILATORS: MockInvigilator[] = [];
 export let ATTENDANCE: MockAttendance[] = [];
 /** When true, the NEXT invigilator assign 409s with a BR-031 overlap (details-carrying), instead of succeeding. */
@@ -725,6 +764,12 @@ export let INVIGILATOR_OVERLAP_CONFLICT = false;
 
 export function setMockInvigilators(items: MockInvigilator[]) {
   INVIGILATORS = items;
+  INVIGILATOR_BUSY = {};
+}
+/** Faculty id -> duties in other exams at an overlapping time (`GET .../invigilators/candidates` `busy`). */
+export let INVIGILATOR_BUSY: Record<string, { examSessionName: string; roomId: string; roomLabel: string }[]> = {};
+export function setMockInvigilatorBusy(busy: typeof INVIGILATOR_BUSY) {
+  INVIGILATOR_BUSY = busy;
 }
 export function setMockAttendance(items: MockAttendance[]) {
   ATTENDANCE = items;
@@ -773,9 +818,7 @@ function toExamSessionDetailResponse(session: MockExamSession) {
     ...toExamSessionResponse(session),
     quizzes: QUIZZES.filter((q) => session.quizIds.includes(q.id)),
     rooms: EXAM_SESSION_ROOMS,
-    backupRoom: backupRoom
-      ? { ...backupRoom, allocatedCapacity: 0 }
-      : null,
+    backupRoom: backupRoom ? { ...backupRoom, allocatedCapacity: 0 } : null,
     // No mock SeatingPlan model to derive this from — tests covering the
     // "seating done, waiting on invigilator" stepper state pass it via a
     // more targeted fixture if/when they need it; every other test just
@@ -786,7 +829,10 @@ function toExamSessionDetailResponse(session: MockExamSession) {
 }
 
 /** Held seats per quiz id, returned on `GET /quizzes/{id}` as `roomHolds`. */
-let QUIZ_ROOM_HOLDS: Record<string, { roomId: string; kind: 'MAIN' | 'BACKUP'; seatsHeld: number; holdDate: string; startTime: string; endTime: string }[]> = {};
+let QUIZ_ROOM_HOLDS: Record<
+  string,
+  { roomId: string; kind: 'MAIN' | 'BACKUP'; seatsHeld: number; holdDate: string; startTime: string; endTime: string }[]
+> = {};
 export function setMockQuizRoomHolds(holds: typeof QUIZ_ROOM_HOLDS) {
   QUIZ_ROOM_HOLDS = holds;
 }
@@ -803,18 +849,37 @@ export function setMockRoomSuggestionAlternative(value: boolean) {
   ROOM_SUGGESTION_ALTERNATIVE = value;
 }
 
-type MockSuggestedRoom = { roomId: string; building: string; floor: number; roomNumber: string; capacity: number; allocated: number; sharedWith?: MockSharedHold[] };
+type MockSuggestedRoom = {
+  roomId: string;
+  building: string;
+  floor: number;
+  roomNumber: string;
+  capacity: number;
+  allocated: number;
+  sharedWith?: MockSharedHold[];
+};
 
 /** Mirrors the API's response shape: two strategies, each with a location summary and (optionally) an alternative. */
 function buildRoomSuggestionResponse(totalStudents: number, emptyColumns: boolean) {
-  const available = ROOMS.filter((r) => r.status === 'ACTIVE').map((r) => ({ ...r, capacity: emptyColumns ? Math.ceil(r.capacity / 2) : r.capacity }));
+  const available = ROOMS.filter((r) => r.status === 'ACTIVE').map((r) => ({
+    ...r,
+    capacity: emptyColumns ? Math.ceil(r.capacity / 2) : r.capacity,
+  }));
   const sorted = [...available].sort((a, b) => b.capacity - a.capacity);
   const rooms: MockSuggestedRoom[] = [];
   let remaining = totalStudents;
   for (const r of sorted) {
     if (remaining <= 0) break;
     const allocated = Math.min(remaining, r.capacity);
-    rooms.push({ roomId: r.id, building: r.building, floor: r.floor, roomNumber: r.roomNumber, capacity: r.capacity, allocated, ...(SHARED_HOLDS[r.id] ? { sharedWith: SHARED_HOLDS[r.id] } : {}) });
+    rooms.push({
+      roomId: r.id,
+      building: r.building,
+      floor: r.floor,
+      roomNumber: r.roomNumber,
+      capacity: r.capacity,
+      allocated,
+      ...(SHARED_HOLDS[r.id] ? { sharedWith: SHARED_HOLDS[r.id] } : {}),
+    });
     remaining -= allocated;
   }
   const totalCapacity = rooms.reduce((sum, r) => sum + r.capacity, 0);
@@ -827,10 +892,25 @@ function buildRoomSuggestionResponse(totalStudents: number, emptyColumns: boolea
     location,
     spansBuildings: false,
   };
-  const alternative = ROOM_SUGGESTION_ALTERNATIVE && rooms.length > 0
-    ? { label: 'Fewest rooms overall', description: 'Largest rooms wherever they are.', ...figures, roomCount: Math.max(1, rooms.length - 1), rooms: rooms.slice(0, Math.max(1, rooms.length - 1)), location: 'Building Z · floor 3', spansBuildings: true }
-    : undefined;
-  const strategy = (key: string, label: string, description: string) => ({ strategy: key, label, description, ...figures, ...(alternative ? { alternative } : {}) });
+  const alternative =
+    ROOM_SUGGESTION_ALTERNATIVE && rooms.length > 0
+      ? {
+          label: 'Fewest rooms overall',
+          description: 'Largest rooms wherever they are.',
+          ...figures,
+          roomCount: Math.max(1, rooms.length - 1),
+          rooms: rooms.slice(0, Math.max(1, rooms.length - 1)),
+          location: 'Building Z · floor 3',
+          spansBuildings: true,
+        }
+      : undefined;
+  const strategy = (key: string, label: string, description: string) => ({
+    strategy: key,
+    label,
+    description,
+    ...figures,
+    ...(alternative ? { alternative } : {}),
+  });
   return {
     totalStudents,
     emptyColumns,
@@ -841,8 +921,17 @@ function buildRoomSuggestionResponse(totalStudents: number, emptyColumns: boolea
       strategy('BALANCED_SPREAD', 'Balanced Spread', 'Same rooms, spread evenly.'),
     ],
     allRooms: [...available]
-      .sort((a, b) => a.building.localeCompare(b.building) || a.floor - b.floor || a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }))
-      .map((r) => ({ roomId: r.id, building: r.building, floor: r.floor, roomNumber: r.roomNumber, capacity: r.capacity, ...(SHARED_HOLDS[r.id] ? { sharedWith: SHARED_HOLDS[r.id] } : {}) })),
+      .sort(
+        (a, b) => a.building.localeCompare(b.building) || a.floor - b.floor || a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }),
+      )
+      .map((r) => ({
+        roomId: r.id,
+        building: r.building,
+        floor: r.floor,
+        roomNumber: r.roomNumber,
+        capacity: r.capacity,
+        ...(SHARED_HOLDS[r.id] ? { sharedWith: SHARED_HOLDS[r.id] } : {}),
+      })),
   };
 }
 
@@ -1042,10 +1131,7 @@ export const handlers = [
     if (quiz.preferredDate == null) missing.push('preferred_date');
     if (quiz.preferredTime == null) missing.push('preferred_time');
     if (missing.length > 0) {
-      return HttpResponse.json(
-        { message: `Quiz is missing required fields before it can be submitted: ${missing.join(', ')}.` },
-        { status: 422 },
-      );
+      return HttpResponse.json({ message: `Quiz is missing required fields before it can be submitted: ${missing.join(', ')}.` }, { status: 422 });
     }
     const previousStatus = quiz.status;
     QUIZZES[idx] = { ...quiz, status: 'SUBMITTED', version: (quiz.version ?? 1) + 1, updatedAt: NOW() };
@@ -1145,7 +1231,9 @@ export const handlers = [
     // already represent "what this actor would see" (the real backend does
     // the actor-scoping server-side; these handlers don't need to re-derive
     // faculty/student domain ids to exercise dashboard rendering).
+    const examSessionId = url.searchParams.get('exam_session_id');
     let items = INCIDENTS;
+    if (examSessionId) items = items.filter((i) => i.examSessionId === examSessionId);
     if (status) items = items.filter((i) => i.status === status);
     if (severity) items = items.filter((i) => i.severity === severity);
     return HttpResponse.json({ items, next_cursor: null });
@@ -1158,10 +1246,7 @@ export const handlers = [
     const user = userFromAuthHeader(request);
     if (!user) return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
     if (INCIDENT_NOT_INVIGILATOR) {
-      return HttpResponse.json(
-        { message: 'You are not an invigilator for this exam session (BR-037).' },
-        { status: 403 },
-      );
+      return HttpResponse.json({ message: 'You are not an invigilator for this exam session (BR-037).' }, { status: 403 });
     }
     const body = (await request.json()) as {
       exam_session_id?: string;
@@ -1265,16 +1350,26 @@ export const handlers = [
     return HttpResponse.json(updated);
   }),
 
-  // GET /incidents/:id/history — ADMIN only.
+  // GET /incidents/:id/history — ADMIN, or the FACULTY who reported it (others get 404).
   http.get(`${API_BASE_URL}/incidents/:id/history`, ({ params, request }) => {
     const user = userFromAuthHeader(request);
     if (!user) return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
-    if (!user.roles.includes('ADMIN')) {
+    if (!user.roles.includes('ADMIN') && !user.roles.includes('FACULTY')) {
       return HttpResponse.json({ message: 'Forbidden' }, { status: 403 });
     }
     const items = INCIDENT_HISTORY.filter((h) => h.incidentId === params.id);
     return HttpResponse.json(items);
   }),
+
+  // GET /exam-sessions/board — empty board by default (tests override with server.use).
+  http.get(`${API_BASE_URL}/exam-sessions/board`, () =>
+    HttpResponse.json({
+      summary: { today: 0, todayInProgress: 0, todayNextStart: null, needsAction: 0, waitingOnAdmin: 0, active: 0, completedThisMonth: 0 },
+      subjects: [],
+      items: [],
+      next_cursor: null,
+    }),
+  ),
 
   // GET /room-shares — the faculty's share requests (tests override with server.use).
   http.get(`${API_BASE_URL}/room-shares`, () => HttpResponse.json([])),
@@ -1306,7 +1401,26 @@ export const handlers = [
   http.get(`${API_BASE_URL}/me/notifications`, ({ request }) => {
     const user = userFromAuthHeader(request);
     if (!user) return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
-    return HttpResponse.json({ items: NOTIFICATIONS, next_cursor: null });
+    const url = new URL(request.url);
+    const events = url.searchParams.get('events')?.split(',');
+    let items = NOTIFICATIONS;
+    if (url.searchParams.get('unread') === 'true') items = items.filter((n) => !n.readAt);
+    if (events) items = items.filter((n) => events.includes(n.eventType));
+    const limit = Number(url.searchParams.get('limit') ?? 0);
+    return HttpResponse.json({ items: limit ? items.slice(0, limit) : items, next_cursor: null });
+  }),
+
+  // GET /me/notifications/unread-count
+  http.get(`${API_BASE_URL}/me/notifications/unread-count`, ({ request }) => {
+    if (!userFromAuthHeader(request)) return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
+    return HttpResponse.json({ unread: NOTIFICATIONS.filter((n) => !n.readAt).length });
+  }),
+
+  // PATCH /me/notifications/read-all
+  http.patch(`${API_BASE_URL}/me/notifications/read-all`, () => {
+    let updated = 0;
+    NOTIFICATIONS = NOTIFICATIONS.map((n) => (n.readAt ? n : (updated++, { ...n, readAt: NOW() })));
+    return HttpResponse.json({ updated });
   }),
 
   // -- Departments ---------------------------------------------------
@@ -1426,18 +1540,9 @@ export const handlers = [
       return HttpResponse.json({ message: 'Program not found' }, { status: 404 });
     }
     if (
-      BATCHES.some(
-        (b) =>
-          b.programId === body.program_id &&
-          b.year === body.year &&
-          b.section === body.section &&
-          b.subsection === body.subsection,
-      )
+      BATCHES.some((b) => b.programId === body.program_id && b.year === body.year && b.section === body.section && b.subsection === body.subsection)
     ) {
-      return HttpResponse.json(
-        { message: 'Batch with this program/year/section/subsection already exists.' },
-        { status: 409 },
-      );
+      return HttpResponse.json({ message: 'Batch with this program/year/section/subsection already exists.' }, { status: 409 });
     }
     const created: MockBatch = {
       id: nextId('batch'),
@@ -1631,6 +1736,11 @@ export const handlers = [
   }),
 
   // -- Exam Sessions (Milestone 6) ----------------------------------------
+  http.post(`${API_BASE_URL}/exam-sessions/conflict-preview`, async ({ request }) => {
+    LAST_CONFLICT_PREVIEW_BODY = await request.json();
+    return HttpResponse.json(CONFLICT_PREVIEW_RESULT);
+  }),
+
   http.post(`${API_BASE_URL}/exam-sessions`, async ({ request }) => {
     const user = userFromAuthHeader(request);
     if (!user) return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
@@ -1668,6 +1778,33 @@ export const handlers = [
     return HttpResponse.json({
       items: page.map(toExamSessionResponse),
       next_cursor: hasMore ? page[page.length - 1].id : null,
+    });
+  }),
+
+  http.get(`${API_BASE_URL}/exam-sessions/:id/live`, ({ params }) => {
+    const session = EXAM_SESSIONS.find((s) => s.id === params.id);
+    if (!session) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
+    if (EXAM_SESSION_LIVE) return HttpResponse.json(EXAM_SESSION_LIVE);
+    const zero = { seated: 0, present: 0, absent: 0, late: 0, other: 0, unmarked: 0 };
+    const rooms = (toExamSessionDetailResponse(session).rooms as { id: string; roomNumber: string; building: string; floor: number }[]).map((r) => ({
+      ...zero,
+      roomId: r.id,
+      roomNumber: r.roomNumber,
+      building: r.building,
+      floor: r.floor,
+      invigilators: INVIGILATORS.filter((i) => i.examSessionId === session.id && i.roomId === r.id).map((i) => ({
+        name: FACULTY.find((f) => f.id === i.facultyId)?.name ?? 'Invigilator',
+        role: i.role,
+      })),
+      mine: false,
+      incidents: { total: 0, open: 0, highestOpenSeverity: null },
+    }));
+    return HttpResponse.json({
+      totals: zero,
+      lifecycle: [],
+      incidentTotals: { total: 0, open: 0, bySeverity: { LOW: 0, MEDIUM: 0, HIGH: 0, CRITICAL: 0 } },
+      rooms,
+      incidents: [],
     });
   }),
 
@@ -1713,10 +1850,7 @@ export const handlers = [
     if (idx === -1) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
     const session = EXAM_SESSIONS[idx];
     if (session.status !== 'DRAFT') {
-      return HttpResponse.json(
-        { message: `Exam session is in status "${session.status}" and cannot be rescheduled.` },
-        { status: 409 },
-      );
+      return HttpResponse.json({ message: `Exam session is in status "${session.status}" and cannot be rescheduled.` }, { status: 409 });
     }
     const body = (await request.json()) as { session_date: string; start_time: string; end_time: string };
     if (EXAM_SESSION_RESCHEDULE_CONFLICT) {
@@ -1724,7 +1858,12 @@ export const handlers = [
         {
           message: 'Rescheduling would introduce hard conflicts.',
           details: [
-            { type: 'STUDENT_OVERLAP', studentId: 'stu-1', conflictingExamSessionId: 'other-session', message: 'Student stu-1 already has an exam scheduled in this window.' },
+            {
+              type: 'STUDENT_OVERLAP',
+              studentId: 'stu-1',
+              conflictingExamSessionId: 'other-session',
+              message: 'Student stu-1 already has an exam scheduled in this window.',
+            },
           ],
         },
         { status: 409 },
@@ -1768,7 +1907,9 @@ export const handlers = [
     });
   }),
 
-  http.get(`${API_BASE_URL}/exam-sessions/:id/rooms/extra`, () => HttpResponse.json(EXTRA_ROOMS_STATE.canRequest === undefined ? defaultExtraRoomsState() : EXTRA_ROOMS_STATE)),
+  http.get(`${API_BASE_URL}/exam-sessions/:id/rooms/extra`, () =>
+    HttpResponse.json(EXTRA_ROOMS_STATE.canRequest === undefined ? defaultExtraRoomsState() : EXTRA_ROOMS_STATE),
+  ),
 
   http.post(`${API_BASE_URL}/exam-sessions/:id/room-requests`, async ({ request, params }) => {
     const idx = EXAM_SESSIONS.findIndex((s) => s.id === params.id);
@@ -1804,7 +1945,10 @@ export const handlers = [
       facultyEmployeeCode: 'FAC001',
       requestedRooms: body.room_ids.map((roomId) => ({ roomId, label: `B-${roomId}`, capacity: 20, freeSeats: 20, available: true })),
       approvedRoomLabels: [],
-      currentRooms: [{ roomId: 'room-1', label: 'A-101', allocated: 10, finalized: true }, { roomId: 'room-2', label: 'A-102', allocated: 30, finalized: false }],
+      currentRooms: [
+        { roomId: 'room-1', label: 'A-101', allocated: 10, finalized: true },
+        { roomId: 'room-2', label: 'A-102', allocated: 30, finalized: false },
+      ],
       studentsToPlace: 30,
     };
     ROOM_REQUESTS = [...ROOM_REQUESTS, created];
@@ -1829,7 +1973,14 @@ export const handlers = [
     const body = ((await request.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
     const req = ROOM_REQUESTS[idx];
     LAST_ROOM_REQUEST_ACTION = { action: 'approve', id: req.id, body };
-    ROOM_REQUESTS[idx] = { ...req, status: 'APPROVED', approvedRoomIds: (body.room_ids as string[] | undefined) ?? req.requestedRoomIds, reviewNote: (body.note as string | undefined) ?? null, reviewedAt: NOW(), updatedAt: NOW() };
+    ROOM_REQUESTS[idx] = {
+      ...req,
+      status: 'APPROVED',
+      approvedRoomIds: (body.room_ids as string[] | undefined) ?? req.requestedRoomIds,
+      reviewNote: (body.note as string | undefined) ?? null,
+      reviewedAt: NOW(),
+      updatedAt: NOW(),
+    };
     const sIdx = EXAM_SESSIONS.findIndex((s) => s.id === req.examSessionId);
     if (sIdx !== -1) EXAM_SESSIONS[sIdx] = { ...EXAM_SESSIONS[sIdx], status: 'SEATING_GENERATION' };
     return HttpResponse.json(ROOM_REQUESTS[idx]);
@@ -2010,9 +2161,7 @@ export const handlers = [
   http.get(`${API_BASE_URL}/rooms/available`, ({ request }) => {
     const url = new URL(request.url);
     const minCapacity = url.searchParams.get('min_capacity');
-    const items = ROOMS.filter(
-      (r) => r.status === 'ACTIVE' && (!minCapacity || r.capacity >= Number(minCapacity)),
-    );
+    const items = ROOMS.filter((r) => r.status === 'ACTIVE' && (!minCapacity || r.capacity >= Number(minCapacity)));
     return HttpResponse.json(items);
   }),
 
@@ -2024,7 +2173,15 @@ export const handlers = [
       bookedRanges: ROOM_ALLOCATION_CONFLICT
         ? [{ start_time: '09:00:00', end_time: '11:00:00', source: 'EXAM_SESSION' as const, exam_session_name: 'Conflicting Session' }]
         : SHARED_HOLDS[room.id]
-          ? [{ start_time: '09:30', end_time: '11:00', source: 'SEAT_HOLD' as const, seats_held: SHARED_HOLDS[room.id].reduce((n, h) => n + h.seats, 0), quiz_titles: SHARED_HOLDS[room.id].map((h) => h.quizTitle) }]
+          ? [
+              {
+                start_time: '09:30',
+                end_time: '11:00',
+                source: 'SEAT_HOLD' as const,
+                seats_held: SHARED_HOLDS[room.id].reduce((n, h) => n + h.seats, 0),
+                quiz_titles: SHARED_HOLDS[room.id].map((h) => h.quizTitle),
+              },
+            ]
           : [],
     }));
     return HttpResponse.json(items);
@@ -2228,6 +2385,8 @@ export const handlers = [
       backupRoom: session.backupRoomId ? toRow(session.backupRoomId) : null,
       strategy: session.roomAllocationStrategy ?? null,
       studentConflicts: [],
+      requesterName: 'Dr. Priya Menon',
+      totalStudents: ROSTER.filter((r) => r.examSessionId === session.id && r.status === 'ASSIGNED').length,
     });
   }),
 
@@ -2318,10 +2477,49 @@ export const handlers = [
     );
   }),
 
+  // Registered before `/roster` so "candidates" is not read as anything else.
+  http.get(`${API_BASE_URL}/exam-sessions/:id/roster/candidates`, ({ params, request }) => {
+    const quizId = new URL(request.url).searchParams.get('quiz_id');
+    const session = EXAM_SESSIONS.find((s) => s.id === params.id);
+    if (!session || !quizId || !session.quizIds.includes(quizId)) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
+    const quiz = QUIZZES.find((q) => q.id === quizId) as (MockQuiz & { batchIds?: string[] }) | undefined;
+    const eligible = STUDENTS.filter((st) => st.status === 'ACTIVE' && (!quiz?.batchIds || quiz.batchIds.includes(st.batchId)));
+    const sitting = ROSTER.filter((r) => r.examSessionId === params.id && r.status === 'ASSIGNED');
+    const labelOf = (batchId: string) => {
+      const b = BATCHES.find((x) => x.id === batchId);
+      return b ? `${b.year} ${b.section}${b.subsection !== b.section ? `/${b.subsection}` : ''}` : batchId;
+    };
+    const students = eligible.map((st) => {
+      const here = sitting.find((r) => r.studentId === st.id);
+      return {
+        id: st.id,
+        name: st.name,
+        rollNumber: st.rollNumber,
+        batchId: st.batchId,
+        batchLabel: labelOf(st.batchId),
+        onRoster: here?.quizId === quizId,
+        otherQuizTitle: here && here.quizId !== quizId ? (QUIZZES.find((q) => q.id === here.quizId)?.title ?? here.quizId) : null,
+      };
+    });
+    const batches = [...new Set(students.map((st) => st.batchId))].map((id) => ({
+      id,
+      label: labelOf(id),
+      total: students.filter((st) => st.batchId === id).length,
+      onRoster: students.filter((st) => st.batchId === id && st.onRoster).length,
+    }));
+    return HttpResponse.json({ batches, students });
+  }),
+
   http.get(`${API_BASE_URL}/exam-sessions/:id/roster`, ({ params, request }) => {
     const url = new URL(request.url);
+    const all = ROSTER.filter((r) => r.examSessionId === params.id);
+    let items = all;
+    const view = url.searchParams.get('view');
+    if (view === 'all') items = items.filter((r) => r.status !== 'CANCELLED');
+    if (view === 'active') items = items.filter((r) => r.status === 'ASSIGNED' && !r.detainedAt);
+    if (view === 'detained') items = items.filter((r) => r.status === 'ASSIGNED' && !!r.detainedAt);
+    if (view === 'removed') items = items.filter((r) => r.status === 'CANCELLED');
     const status = url.searchParams.get('status');
-    let items = ROSTER.filter((r) => r.examSessionId === params.id);
     if (status) items = items.filter((r) => r.status === status);
     const detained = url.searchParams.get('detained');
     if (detained === 'true') items = items.filter((r) => !!r.detainedAt);
@@ -2333,15 +2531,64 @@ export const handlers = [
     // current `quizzes` list.
     const withLabels = items.map((r) => {
       const quiz = QUIZZES.find((q) => q.id === r.quizId);
-      const student = STUDENTS.find((s) => s.id === r.studentId);
+      const student = STUDENTS.find((st) => st.id === r.studentId);
+      const batch = BATCHES.find((b) => b.id === student?.batchId);
       return {
         ...r,
         quizTitle: quiz?.title ?? r.quizId,
+        subjectCode: 'CS301',
         studentName: student?.name ?? r.studentId,
         studentRollNumber: student?.rollNumber ?? '',
+        batchLabel: batch ? `${batch.year} ${batch.section}` : undefined,
+        seat: null,
       };
     });
-    return HttpResponse.json({ items: withLabels, next_cursor: null });
+    const q = url.searchParams.get('q')?.toLowerCase();
+    const found = q ? withLabels.filter((r) => r.studentName.toLowerCase().includes(q) || r.studentRollNumber.toLowerCase().includes(q)) : withLabels;
+    const removed = all.filter((r) => r.status === 'CANCELLED').length;
+    const detainedCount = all.filter((r) => r.status === 'ASSIGNED' && !!r.detainedAt).length;
+    const counts = { all: all.length - removed, active: all.length - removed - detainedCount, detained: detainedCount, removed };
+    return HttpResponse.json({ items: found, next_cursor: null, counts });
+  }),
+
+  http.post(`${API_BASE_URL}/exam-sessions/:id/roster`, async ({ request, params }) => {
+    const body = (await request.json()) as { quiz_id: string; student_ids: string[] };
+    LAST_ROSTER_BULK_BODY = body;
+    let added = 0;
+    let already = 0;
+    const skipped: { student_id: string; name: string | null; roll_number: string | null; reason: string; message: string }[] = [];
+    for (const studentId of body.student_ids) {
+      const student = STUDENTS.find((st) => st.id === studentId);
+      if (ROSTER_CLASH_STUDENT_IDS.includes(studentId)) {
+        skipped.push({
+          student_id: studentId,
+          name: student?.name ?? null,
+          roll_number: student?.rollNumber ?? null,
+          reason: 'CLASH',
+          message: 'Clash',
+        });
+        continue;
+      }
+      const idx = ROSTER.findIndex((r) => r.quizId === body.quiz_id && r.studentId === studentId);
+      if (idx !== -1 && ROSTER[idx].status === 'ASSIGNED') {
+        already += 1;
+        continue;
+      }
+      const entry: MockRosterEntry = {
+        id: idx === -1 ? nextId('roster') : ROSTER[idx].id,
+        quizId: body.quiz_id,
+        examSessionId: params.id as string,
+        studentId,
+        status: 'ASSIGNED',
+        assignedAt: NOW(),
+        cancelledAt: null,
+        createdAt: NOW(),
+        updatedAt: NOW(),
+      };
+      ROSTER = idx === -1 ? [...ROSTER, entry] : ROSTER.map((r, i) => (i === idx ? entry : r));
+      added += 1;
+    }
+    return HttpResponse.json({ added, already_on_roster: already, skipped });
   }),
 
   // Registered before `/roster/:studentId` so "detain" / "allow" are not read as a student id.
@@ -2356,7 +2603,10 @@ export const handlers = [
     }
     let changed = 0;
     ROSTER = ROSTER.map((r) => {
-      const hit = r.examSessionId === params.id && r.status === 'ASSIGNED' && !r.detainedAt &&
+      const hit =
+        r.examSessionId === params.id &&
+        r.status === 'ASSIGNED' &&
+        !r.detainedAt &&
         body.entries.some((e) => e.student_id === r.studentId && e.quiz_id === r.quizId);
       if (!hit) return r;
       changed += 1;
@@ -2369,8 +2619,7 @@ export const handlers = [
     const body = (await request.json()) as { entries: { student_id: string; quiz_id: string }[] };
     let changed = 0;
     ROSTER = ROSTER.map((r) => {
-      const hit = r.examSessionId === params.id && !!r.detainedAt &&
-        body.entries.some((e) => e.student_id === r.studentId && e.quiz_id === r.quizId);
+      const hit = r.examSessionId === params.id && !!r.detainedAt && body.entries.some((e) => e.student_id === r.studentId && e.quiz_id === r.quizId);
       if (!hit) return r;
       changed += 1;
       return { ...r, detainedAt: null, detainReason: null, detainNote: null, updatedAt: NOW() };
@@ -2400,9 +2649,7 @@ export const handlers = [
     if (!body.reason || body.reason.trim().length === 0) {
       return HttpResponse.json({ message: 'A reason is required.' }, { status: 422 });
     }
-    const idx = ROSTER.findIndex(
-      (r) => r.examSessionId === params.id && r.studentId === params.studentId && r.quizId === body.quiz_id,
-    );
+    const idx = ROSTER.findIndex((r) => r.examSessionId === params.id && r.studentId === params.studentId && r.quizId === body.quiz_id);
     if (idx === -1) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
     ROSTER[idx] = { ...ROSTER[idx], status: 'CANCELLED', cancelledAt: NOW(), updatedAt: NOW() };
     return HttpResponse.json(ROSTER[idx]);
@@ -2413,13 +2660,11 @@ export const handlers = [
     const body = (await request.json()) as Record<string, unknown>;
     ENROLLMENT_REQUESTS = [...ENROLLMENT_REQUESTS, { path: '/enrollments', rows: 1 }];
     const dup = ENROLLMENTS.find(
-      (e) => e.studentId === body.student_id && e.subjectId === body.subject_id && e.academicYear === body.academic_year && e.semester === body.semester,
+      (e) =>
+        e.studentId === body.student_id && e.subjectId === body.subject_id && e.academicYear === body.academic_year && e.semester === body.semester,
     );
     if (dup) {
-      return HttpResponse.json(
-        { message: 'This student is already enrolled in this subject for this academic year/semester.' },
-        { status: 409 },
-      );
+      return HttpResponse.json({ message: 'This student is already enrolled in this subject for this academic year/semester.' }, { status: 409 });
     }
     const created: MockEnrollment = {
       id: nextId('enr'),
@@ -2440,7 +2685,8 @@ export const handlers = [
     const results: MockImportJob['results'] = [];
     body.enrollments.forEach((row, i) => {
       const dup = ENROLLMENTS.find(
-        (e) => e.studentId === row.student_id && e.subjectId === row.subject_id && e.academicYear === row.academic_year && e.semester === row.semester,
+        (e) =>
+          e.studentId === row.student_id && e.subjectId === row.subject_id && e.academicYear === row.academic_year && e.semester === row.semester,
       );
       if (dup) {
         results.push({ row: i + 1, status: 'FAILURE', error: 'This student is already enrolled in this subject for this academic year/semester.' });
@@ -2641,9 +2887,7 @@ export const handlers = [
 
   http.get(`${API_BASE_URL}/exam-sessions/:id/seating/current`, ({ request, params }) => {
     const roomId = new URL(request.url).searchParams.get('room_id');
-    const plan = [...SEATING_PLANS]
-      .reverse()
-      .find((p) => p.examSessionId === params.id && p.roomId === roomId && p.status !== 'SUPERSEDED');
+    const plan = [...SEATING_PLANS].reverse().find((p) => p.examSessionId === params.id && p.roomId === roomId && p.status !== 'SUPERSEDED');
     return HttpResponse.json({ seating_plan_id: plan?.id ?? null });
   }),
 
@@ -2667,10 +2911,7 @@ export const handlers = [
     if (idx === -1) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
     const plan = SEATING_PLANS[idx];
     if (plan.status !== 'VALIDATED') {
-      return HttpResponse.json(
-        { message: `Seating plan is in status "${plan.status}" and can only be finalized from VALIDATED.` },
-        { status: 409 },
-      );
+      return HttpResponse.json({ message: `Seating plan is in status "${plan.status}" and can only be finalized from VALIDATED.` }, { status: 409 });
     }
     if (SEATING_FINALIZE_HARD_VIOLATIONS) {
       return HttpResponse.json(
@@ -2690,30 +2931,29 @@ export const handlers = [
     const session = EXAM_SESSIONS.find((s) => s.id === params.id);
     if (!session) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
     if (session.status === 'CANCELLED') {
-      return HttpResponse.json(
-        { message: 'This exam session is CANCELLED and cannot receive new invigilator assignments.' },
-        { status: 409 },
-      );
+      return HttpResponse.json({ message: 'This exam session is CANCELLED and cannot receive new invigilator assignments.' }, { status: 409 });
     }
     const body = (await request.json()) as { room_id: string; faculty_id: string; role: MockInvigilator['role'] };
     const allocatedRoom = EXAM_SESSION_ROOMS.find((r) => r.id === body.room_id);
     if (!allocatedRoom) {
       return HttpResponse.json({ message: 'This room is not allocated to this exam session.' }, { status: 404 });
     }
-    const existing = INVIGILATORS.find(
-      (i) => i.examSessionId === session.id && i.roomId === body.room_id && i.facultyId === body.faculty_id,
-    );
+    const existing = INVIGILATORS.find((i) => i.examSessionId === session.id && i.roomId === body.room_id && i.facultyId === body.faculty_id);
     if (existing) {
-      return HttpResponse.json(
-        { message: 'This faculty is already assigned as an invigilator for this room and session.' },
-        { status: 409 },
-      );
+      return HttpResponse.json({ message: 'This faculty is already assigned as an invigilator for this room and session.' }, { status: 409 });
     }
     if (INVIGILATOR_OVERLAP_CONFLICT) {
       return HttpResponse.json(
         {
           message: 'This faculty is already invigilating an overlapping session (BR-031).',
-          details: [{ type: 'FACULTY_OVERLAP', facultyId: body.faculty_id, conflictingExamSessionId: 'session-other', message: 'This faculty is already invigilating an overlapping session.' }],
+          details: [
+            {
+              type: 'FACULTY_OVERLAP',
+              facultyId: body.faculty_id,
+              conflictingExamSessionId: 'session-other',
+              message: 'This faculty is already invigilating an overlapping session.',
+            },
+          ],
         },
         { status: 409 },
       );
@@ -2753,8 +2993,33 @@ export const handlers = [
     return HttpResponse.json({ items, next_cursor: null });
   }),
 
+  http.get(`${API_BASE_URL}/exam-sessions/:id/invigilators/candidates`, ({ params }) => {
+    const department = (id: string) => {
+      const d = DEPARTMENTS.find((x) => x.id === id);
+      return d ? { code: d.code, name: d.name } : null;
+    };
+    const items = FACULTY.filter((f) => f.status === 'ACTIVE').map((f) => ({
+      id: f.id,
+      name: f.name,
+      employeeCode: f.employeeCode,
+      department: department(f.departmentId),
+      assignedRoomId: INVIGILATORS.find((i) => i.examSessionId === params.id && i.facultyId === f.id)?.roomId ?? null,
+      busy: INVIGILATOR_BUSY[f.id] ?? [],
+    }));
+    return HttpResponse.json({ items });
+  }),
+
   http.get(`${API_BASE_URL}/exam-sessions/:id/invigilators`, ({ params }) => {
-    const items = INVIGILATORS.filter((i) => i.examSessionId === params.id);
+    const items = INVIGILATORS.filter((i) => i.examSessionId === params.id).map((i) => {
+      const f = FACULTY.find((x) => x.id === i.facultyId);
+      const d = f ? DEPARTMENTS.find((x) => x.id === f.departmentId) : undefined;
+      return {
+        ...i,
+        ...(f && !('facultyName' in i) ? { facultyName: f.name } : {}),
+        facultyDepartment: d ? { code: d.code, name: d.name } : null,
+        notification: 'NOTIFIED' as const,
+      };
+    });
     return HttpResponse.json({ items, next_cursor: null });
   }),
 
@@ -2854,10 +3119,7 @@ export const handlers = [
       return HttpResponse.json(existing);
     }
     if (existing.locked && !body.reason) {
-      return HttpResponse.json(
-        { message: 'This attendance record is locked — a reason is required to change it (BR-035).' },
-        { status: 423 },
-      );
+      return HttpResponse.json({ message: 'This attendance record is locked — a reason is required to change it (BR-035).' }, { status: 423 });
     }
     ATTENDANCE[idx] = { ...existing, status: body.status, updatedAt: NOW() };
     return HttpResponse.json(ATTENDANCE[idx]);
@@ -2899,9 +3161,7 @@ export const handlers = [
       );
     }
     const allocatedRoomIds = EXAM_SESSION_ROOMS.map((r) => r.id);
-    const finalizedRoomIds = new Set(
-      SEATING_PLANS.filter((p) => p.examSessionId === session.id && p.status === 'FINALIZED').map((p) => p.roomId),
-    );
+    const finalizedRoomIds = new Set(SEATING_PLANS.filter((p) => p.examSessionId === session.id && p.status === 'FINALIZED').map((p) => p.roomId));
     const notReady = allocatedRoomIds.filter((id) => !finalizedRoomIds.has(id));
     if (allocatedRoomIds.length === 0 || notReady.length > 0) {
       return HttpResponse.json(
@@ -2949,7 +3209,12 @@ export const handlers = [
   // real polling progress rather than an instant terminal state.
   ...(['attendance', 'seating-plan', 'incident-report', 'room-utilization'] as const).map((path) => {
     const reportType = (
-      { attendance: 'ATTENDANCE', 'seating-plan': 'SEATING_PLAN', 'incident-report': 'INCIDENT_REPORT', 'room-utilization': 'ROOM_UTILIZATION' } as const
+      {
+        attendance: 'ATTENDANCE',
+        'seating-plan': 'SEATING_PLAN',
+        'incident-report': 'INCIDENT_REPORT',
+        'room-utilization': 'ROOM_UTILIZATION',
+      } as const
     )[path];
     return http.post(`${API_BASE_URL}/reports/${path}`, async ({ request }) => {
       const body = (await request.json()) as { exam_session_id?: string; format?: 'CSV' | 'EXCEL' };

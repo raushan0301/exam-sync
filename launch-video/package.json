@@ -1,0 +1,23 @@
+{
+  "name": "exam-sync-launch-video",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render ExamSyncLaunch out/exam-sync-launch.mp4",
+    "capture": "node capture/capture.mjs",
+    "voice": "node scripts/voice.mjs",
+    "durations": "node scripts/voice.mjs --durations-only",
+    "still": "remotion still ExamSyncLaunch"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.548",
+    "@remotion/google-fonts": "^4.0.548",
+    "@types/react": "^18.3.32",
+    "playwright-core": "^1.65.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.548",
+    "typescript": "^5.9.3"
+  }
+}

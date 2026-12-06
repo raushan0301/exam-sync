@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from './msw/server';
@@ -134,14 +134,33 @@ function setUpBaseFixtures(sessionOverrides: Partial<MockExamSession> = {}) {
   setMockRoomSeats(makeSeats(room.id));
   setMockStudents([makeStudent()]);
   setMockRoster([
-    { id: 'roster-1', quizId: 'quiz-1', examSessionId: 'session-1', studentId: 'stu-1', status: 'ASSIGNED', assignedAt: NOW, cancelledAt: null, createdAt: NOW, updatedAt: NOW },
+    {
+      id: 'roster-1',
+      quizId: 'quiz-1',
+      examSessionId: 'session-1',
+      studentId: 'stu-1',
+      status: 'ASSIGNED',
+      assignedAt: NOW,
+      cancelledAt: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
   ]);
   setMockSeatingPlans([
-    { id: 'plan-1', examSessionId: 'session-1', roomId: room.id, strategy: 'SEQUENTIAL', status: 'FINALIZED', softConstraintScore: 0.9, violationReport: [], version: 1, generatedAt: NOW, finalizedAt: NOW },
+    {
+      id: 'plan-1',
+      examSessionId: 'session-1',
+      roomId: room.id,
+      strategy: 'SEQUENTIAL',
+      status: 'FINALIZED',
+      softConstraintScore: 0.9,
+      violationReport: [],
+      version: 1,
+      generatedAt: NOW,
+      finalizedAt: NOW,
+    },
   ]);
-  setMockSeatingAssignments([
-    { id: 'sa-1', seatingPlanId: 'plan-1', studentId: 'stu-1', quizId: 'quiz-1', seatId: 'seat-0-0', createdAt: NOW },
-  ]);
+  setMockSeatingAssignments([{ id: 'sa-1', seatingPlanId: 'plan-1', studentId: 'stu-1', quizId: 'quiz-1', seatId: 'seat-0-0', createdAt: NOW }]);
   setMockAttendance([]);
 }
 
@@ -151,14 +170,14 @@ describe('Faculty attendance marking', () => {
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
     await screen.findByText(/midterm session — attendance/i);
-    expect(await screen.findByText(/all students are marked present/i)).toBeInTheDocument();
+    expect(await screen.findByText(/everyone starts as present — mark only the absentees/i)).toBeInTheDocument();
     expect(await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance present/i)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('1 present · 0 absent — 1 students'));
+    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('Present 1 · Absent 0 · Unmarked 0 / 1'));
 
     // One tap marks the absentee, no panel involved.
     await userEvent.click(screen.getByLabelText(/seat a1, jane doe \(r001\), attendance present/i));
     expect(await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('0 present · 1 absent'));
+    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('Present 0 · Absent 1'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
@@ -181,7 +200,18 @@ describe('Faculty attendance marking', () => {
   it('updates the seat color/tooltip the instant it is clicked, before the mark request resolves (optimistic, no visible lag)', async () => {
     setUpBaseFixtures();
     setMockAttendance([
-      { id: 'att-1', quizStudentAssignmentId: 'roster-1', seatId: 'seat-0-0', status: 'PRESENT', method: 'SEAT_BASED', markedByFacultyId: 'fac-1', markedAt: NOW, locked: false, createdAt: NOW, updatedAt: NOW },
+      {
+        id: 'att-1',
+        quizStudentAssignmentId: 'roster-1',
+        seatId: 'seat-0-0',
+        status: 'PRESENT',
+        method: 'SEAT_BASED',
+        markedByFacultyId: 'fac-1',
+        markedAt: NOW,
+        locked: false,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
     ]);
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
@@ -200,7 +230,18 @@ describe('Faculty attendance marking', () => {
   it('toggles Present -> Absent on a second click of an already-marked, unlocked seat', async () => {
     setUpBaseFixtures();
     setMockAttendance([
-      { id: 'att-1', quizStudentAssignmentId: 'roster-1', seatId: 'seat-0-0', status: 'PRESENT', method: 'SEAT_BASED', markedByFacultyId: 'fac-1', markedAt: NOW, locked: false, createdAt: NOW, updatedAt: NOW },
+      {
+        id: 'att-1',
+        quizStudentAssignmentId: 'roster-1',
+        seatId: 'seat-0-0',
+        status: 'PRESENT',
+        method: 'SEAT_BASED',
+        markedByFacultyId: 'fac-1',
+        markedAt: NOW,
+        locked: false,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
     ]);
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
@@ -218,15 +259,24 @@ describe('Faculty attendance marking', () => {
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
     await screen.findByText(/midterm session — attendance/i);
-    expect(
-      await screen.findByText(/attendance marking will be available once the session starts/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/attendance marking will be available once the session starts/i)).toBeInTheDocument();
   });
 
   it('re-marking a locked record without a reason shows the 423 and requires one', async () => {
     setUpBaseFixtures();
     setMockAttendance([
-      { id: 'att-1', quizStudentAssignmentId: 'roster-1', seatId: 'seat-0-0', status: 'PRESENT', method: 'SEAT_BASED', markedByFacultyId: 'fac-1', markedAt: NOW, locked: true, createdAt: NOW, updatedAt: NOW },
+      {
+        id: 'att-1',
+        quizStudentAssignmentId: 'roster-1',
+        seatId: 'seat-0-0',
+        status: 'PRESENT',
+        method: 'SEAT_BASED',
+        markedByFacultyId: 'fac-1',
+        markedAt: NOW,
+        locked: true,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
     ]);
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
@@ -246,10 +296,67 @@ describe('Faculty attendance marking', () => {
     expect(within(panel).getByRole('button', { name: /^absent$/i })).toBeEnabled();
     await userEvent.click(within(panel).getByRole('button', { name: /^absent$/i }));
 
-    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('0 present · 1 absent'));
+    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('Present 0 · Absent 1'));
   });
 });
 
 // `within` is used above but only imported implicitly via testing-library's screen helpers in some setups —
 // import explicitly to be safe across testing-library versions.
 import { within } from '@testing-library/react';
+
+describe('Attendance marking — list mode, search and the action bar', () => {
+  it('list mode: P / A buttons set the status and the save indicator confirms it', async () => {
+    setUpBaseFixtures();
+    renderWithProviders(<FacultyAttendanceMarkingPage />);
+
+    await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance present/i);
+    await userEvent.click(screen.getByRole('button', { name: 'List' }));
+    const present = await screen.findByRole('button', { name: 'Present: Jane Doe' });
+    expect(present).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Absent: Jane Doe' }));
+    expect(screen.getByRole('button', { name: 'Absent: Jane Doe' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('Present 0 · Absent 1'));
+    await waitFor(() => expect(screen.getByTestId('save-status')).toHaveTextContent(/saved · \d+s ago/i));
+  });
+
+  it('search filters the list by roll number or name', async () => {
+    setUpBaseFixtures();
+    renderWithProviders(<FacultyAttendanceMarkingPage />);
+
+    await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance present/i);
+    await userEvent.click(screen.getByRole('button', { name: 'List' }));
+    const search = screen.getByRole('searchbox', { name: /search by roll number or name/i });
+    fireEvent.change(search, { target: { value: 'r001' } });
+    expect(screen.getAllByTestId('attendance-row')).toHaveLength(1);
+    fireEvent.change(search, { target: { value: 'nobody' } });
+    expect(screen.getByText('No student matches this search.')).toBeInTheDocument();
+  });
+
+  it('offers "Mark all unmarked as Present" only while someone is unmarked, behind a confirmation', async () => {
+    setUpBaseFixtures();
+    // The automatic fill on open fails, leaving the student unmarked (later calls fall through to the normal mock).
+    let failAutoFill = true;
+    let failedCalls = 0;
+    server.use(
+      http.post(`${API_BASE_URL}/exam-sessions/:id/rooms/:roomId/attendance/mark-all-present`, () => {
+        if (!failAutoFill) return undefined;
+        failedCalls++;
+        return HttpResponse.json({ message: 'Attendance service unavailable.' }, { status: 422 });
+      }),
+    );
+    renderWithProviders(<FacultyAttendanceMarkingPage />);
+
+    expect(await screen.findByLabelText(/seat a1, jane doe \(r001\), attendance not yet marked/i)).toBeInTheDocument();
+    expect(await screen.findByText(/couldn't mark everyone present/i)).toBeInTheDocument();
+    // Tried once on open — a failure must not make it retry in a loop.
+    expect(failedCalls).toBe(1);
+    failAutoFill = false;
+    await userEvent.click(await screen.findByRole('button', { name: /mark all unmarked as present \(1\)/i }));
+    const dialog = await screen.findByRole('dialog', { name: /mark all unmarked as present/i });
+    await userEvent.click(within(dialog).getByRole('button', { name: /mark present/i }));
+
+    await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('Present 1 · Absent 0 · Unmarked 0 / 1'));
+    expect(screen.queryByRole('button', { name: /mark all unmarked as present/i })).not.toBeInTheDocument();
+  });
+});

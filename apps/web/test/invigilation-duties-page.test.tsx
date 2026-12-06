@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { setTokens } from '@/lib/token-storage';
-import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from './utils/renderWithProviders';
 import {
   setMockFaculty,
@@ -65,88 +64,79 @@ function makeRoom(overrides: Partial<MockRoom> = {}): MockRoom {
   };
 }
 
+const FACULTY_ROW = { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Test', departmentId: 'dept-1', employeeCode: 'F001', status: 'ACTIVE' as const, createdAt: NOW, updatedAt: NOW };
+const duty = (id: string, examSessionId: string) => ({ id, examSessionId, roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR' as const, assignedAt: NOW, createdAt: NOW });
+
 describe('FacultyInvigilationDutiesPage', () => {
-  it('splits COMPLETED and CANCELLED-session duties into a History section (each tagged with its own status), keeping everything else in the main active list', async () => {
+  it('shows the soonest duty large, later ones under Upcoming, and finished ones in History with their status', async () => {
     signInAsFaculty();
-    setMockFaculty([
-      { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Test', departmentId: 'dept-1', employeeCode: 'F001', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
-    ]);
-    setMockRooms([makeRoom()]);
+    setMockFaculty([FACULTY_ROW]);
+    setMockRooms([makeRoom({ roomNumber: 'LT-101' })]);
     setMockExamSessions([
-      makeSession({ id: 'session-active', name: 'Active Session', status: 'IN_PROGRESS' }),
-      makeSession({ id: 'session-done', name: 'Completed Session', status: 'COMPLETED' }),
-      makeSession({ id: 'session-cancelled', name: 'Cancelled Session', status: 'CANCELLED' }),
+      makeSession({ id: 'session-next', name: 'Next Session', status: 'FINALIZED', sessionDate: '2026-03-01' }),
+      makeSession({ id: 'session-later', name: 'Later Session', status: 'FINALIZED', sessionDate: '2026-03-09' }),
+      makeSession({ id: 'session-done', name: 'Completed Session', status: 'COMPLETED', sessionDate: '2026-02-01' }),
+      makeSession({ id: 'session-cancelled', name: 'Cancelled Session', status: 'CANCELLED', sessionDate: '2026-02-02' }),
     ]);
-    setMockInvigilators([
-      { id: 'inv-1', examSessionId: 'session-active', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
-      { id: 'inv-2', examSessionId: 'session-done', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
-      { id: 'inv-3', examSessionId: 'session-cancelled', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
-    ]);
+    setMockInvigilators([duty('inv-1', 'session-later'), duty('inv-2', 'session-next'), duty('inv-3', 'session-done'), duty('inv-4', 'session-cancelled')]);
 
     renderWithProviders(<FacultyInvigilationDutiesPage />);
 
-    const activeRow = await screen.findByText('Active Session');
-    expect(activeRow).toBeInTheDocument();
+    const next = await screen.findByTestId('next-duty');
+    expect(next).toHaveTextContent('Next Session');
+    expect(within(next).getByTestId('next-duty-room')).toHaveTextContent('LT-101');
+    expect(within(next).getByRole('link', { name: /View seating/ })).toHaveAttribute('href', '/faculty/exam-sessions/session-next#section-seating');
 
-    const historyHeading = await screen.findByRole('heading', { name: 'History' });
-    const historySection = historyHeading.closest('div')!.parentElement!;
-    const completedRow = within(historySection).getByText('Completed Session').closest('tr')!;
-    expect(within(completedRow).getByText('Completed')).toBeInTheDocument();
-    expect(within(completedRow).getByRole('button', { name: /view attendance/i })).toBeInTheDocument();
+    const upcoming = screen.getAllByTestId('duty-group');
+    expect(upcoming).toHaveLength(1);
+    expect(upcoming[0]).toHaveTextContent('Later Session');
 
-    const cancelledRow = within(historySection).getByText('Cancelled Session').closest('tr')!;
-    expect(within(cancelledRow).getByText('Cancelled')).toBeInTheDocument();
-    expect(within(cancelledRow).queryByRole('button', { name: /view attendance/i })).not.toBeInTheDocument();
-
-    // Neither historical session should also appear in the main (active) table.
-    const mainTables = screen.getAllByRole('table');
-    expect(within(mainTables[0]).queryByText('Completed Session')).not.toBeInTheDocument();
-    expect(within(mainTables[0]).queryByText('Cancelled Session')).not.toBeInTheDocument();
+    const history = screen.getAllByTestId('duty-history-row');
+    expect(history.map((r) => r.textContent)).toEqual([expect.stringContaining('Cancelled Session'), expect.stringContaining('Completed Session')]);
+    expect(within(history[1]).getByRole('link', { name: /View attendance/ })).toHaveAttribute('href', '/faculty/exam-sessions/session-done/attendance');
+    expect(within(history[0]).queryByRole('link')).not.toBeInTheDocument();
   });
 
-  it('hides the History section entirely when no duty is for a COMPLETED session', async () => {
+  it('a running exam offers Mark attendance for that room', async () => {
     signInAsFaculty();
-    setMockFaculty([
-      { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Test', departmentId: 'dept-1', employeeCode: 'F001', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
-    ]);
+    setMockFaculty([FACULTY_ROW]);
     setMockRooms([makeRoom()]);
     setMockExamSessions([makeSession({ id: 'session-active', name: 'Active Session', status: 'IN_PROGRESS' })]);
-    setMockInvigilators([
-      { id: 'inv-1', examSessionId: 'session-active', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
-    ]);
+    setMockInvigilators([duty('inv-1', 'session-active')]);
 
     renderWithProviders(<FacultyInvigilationDutiesPage />);
 
-    await screen.findByText('Active Session');
-    expect(screen.queryByRole('heading', { name: 'History' })).not.toBeInTheDocument();
+    const next = await screen.findByTestId('next-duty');
+    expect(within(next).getByRole('link', { name: /Mark attendance/ })).toHaveAttribute('href', '/faculty/exam-sessions/session-active/attendance#room-room-1');
+    expect(screen.queryByRole('region', { name: 'History' })).not.toBeInTheDocument();
   });
 
-  it('shows two exam sessions sharing the same room at overlapping times as ONE row, with ONE Mark Attendance button that opens the running exam (the page shows both on one grid)', async () => {
+  it('shows two exam sessions sharing the same room at overlapping times as ONE duty with one attendance button for the running exam', async () => {
     signInAsFaculty();
-    setMockFaculty([
-      { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Test', departmentId: 'dept-1', employeeCode: 'F001', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
-    ]);
+    setMockFaculty([FACULTY_ROW]);
     setMockRooms([makeRoom()]);
     setMockExamSessions([
       makeSession({ id: 'session-a', name: 'DBMS Session', status: 'FINALIZED', startTime: '09:00:00', endTime: '11:00:00' }),
       makeSession({ id: 'session-b', name: 'OS Session', status: 'IN_PROGRESS', startTime: '10:00:00', endTime: '12:00:00' }),
     ]);
-    setMockInvigilators([
-      { id: 'inv-a', examSessionId: 'session-a', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
-      { id: 'inv-b', examSessionId: 'session-b', roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR', assignedAt: NOW, createdAt: NOW },
-    ]);
+    setMockInvigilators([duty('inv-a', 'session-a'), duty('inv-b', 'session-b')]);
 
     renderWithProviders(<FacultyInvigilationDutiesPage />);
 
-    const group = await screen.findByTestId('duty-group');
-    expect(within(group).getByText('Shared room · 2 exams')).toBeInTheDocument();
-    expect(within(group).getByText('DBMS Session')).toBeInTheDocument();
-    expect(within(group).getByText('OS Session')).toBeInTheDocument();
-    const row = group.closest('tr')!;
-    const buttons = within(row).getAllByRole('button', { name: /mark attendance/i });
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]).toHaveTextContent('Mark Attendance · 2 exams');
-    await userEvent.click(buttons[0]);
-    expect(pushMock).toHaveBeenCalledWith('/faculty/exam-sessions/session-b/attendance');
+    const next = await screen.findByTestId('next-duty');
+    expect(next).toHaveTextContent('DBMS Session + OS Session');
+    expect(next).toHaveTextContent('Shared room · 2 exams');
+    const links = within(next).getAllByRole('link', { name: /Mark attendance/ });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveTextContent('Mark attendance · 2 exams');
+    expect(links[0]).toHaveAttribute('href', '/faculty/exam-sessions/session-b/attendance#room-room-1');
+  });
+
+  it('shows the empty state with no duties', async () => {
+    signInAsFaculty();
+    setMockFaculty([FACULTY_ROW]);
+    setMockInvigilators([]);
+    renderWithProviders(<FacultyInvigilationDutiesPage />);
+    expect(await screen.findByTestId('duties-empty')).toHaveTextContent('No invigilation duties assigned.');
   });
 });

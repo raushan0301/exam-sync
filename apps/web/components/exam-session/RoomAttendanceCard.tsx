@@ -1,24 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { Lock, Search, Siren } from 'lucide-react';
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
-import { Alert, Card, ErrorState, SkeletonText } from '@/components/ui';
-import { SeatMap } from '@/components/seating/SeatMap';
+import { Alert, Button, ConfirmationDialog, ErrorState, SkeletonText, cn } from '@/components/ui';
 import { PrintSeatingPlan } from '@/components/seating/PrintSeatingPlan';
 import { AttendanceQuickMarkPanel } from '@/components/exam-session/AttendanceQuickMarkPanel';
+import { AttendanceList, AttendanceSeatGrid, matchesSearch } from '@/components/exam-session/AttendanceMarking';
 import { apiFetch } from '@/lib/api-client';
 import { fetchList } from '@/lib/queries/fetch-list';
 import { queryKeys } from '@/lib/queries/queryKeys';
 import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { mapError } from '@/lib/error-mapping';
-import type {
-  Attendance,
-  AttendanceOverviewRow,
-  AttendanceStatus,
-  ExamSessionRoom,
-  SeatingAssignment,
-  SeatingPlan,
-} from '@/lib/queries/types';
+import type { Attendance, AttendanceOverviewRow, AttendanceStatus, ExamSessionRoom, SeatingAssignment, SeatingPlan } from '@/lib/queries/types';
 
 /** One exam held in this room. The first one is the page's own session. */
 export interface RoomExam {
@@ -119,10 +114,7 @@ export function RoomAttendanceCard({
     });
     return map;
   }, [planQueries, exams]);
-  const assignments = useMemo(
-    () => planQueries.flatMap((q) => (q.data?.status === 'FINALIZED' ? q.data.assignments : [])),
-    [planQueries],
-  );
+  const assignments = useMemo(() => planQueries.flatMap((q) => (q.data?.status === 'FINALIZED' ? q.data.assignments : [])), [planQueries]);
   const attendanceBySeatId = useMemo(() => {
     const map = new Map<string, Attendance>();
     for (const q of attendanceQueries) for (const a of q.data?.items ?? []) map.set(a.seatId, a);
@@ -157,30 +149,35 @@ export function RoomAttendanceCard({
 
   // Everyone starts as Present: per exam, once its finalized plan and attendance list are loaded, any seated student
   // without a record yet is marked Present in one go (once per visit), so the invigilator only marks absentees.
-  const [autoFilled, setAutoFilled] = useState<Set<string>>(new Set());
+  // A ref, not state: starting the request pushes a synchronous query update that re-runs this effect before a
+  // state update would land, so a state guard could fire the request again and again.
+  const autoFilled = useRef<Set<string>>(new Set());
   const [autoFillErrors, setAutoFillErrors] = useState<string[]>([]);
   useEffect(() => {
     exams.forEach((exam, i) => {
       const plan = planQueries[i]?.data;
       const attendance = attendanceQueries[i];
-      if (autoFilled.has(exam.id) || plan?.status !== 'FINALIZED' || !attendance?.isSuccess) return;
+      if (autoFilled.current.has(exam.id) || plan?.status !== 'FINALIZED' || !attendance?.isSuccess) return;
       const marked = new Set((attendance.data?.items ?? []).map((a) => a.seatId));
       if (!plan.assignments.some((a) => !marked.has(a.seatId))) return;
-      setAutoFilled((prev) => new Set(prev).add(exam.id));
+      autoFilled.current.add(exam.id);
       // mutateAsync: each exam's request reports its own failure (two `mutate` calls would drop the first's callbacks).
       markAllPresentMutation.mutateAsync(exam.id).catch((err) => {
         setAutoFillErrors((prev) => [...prev, `${shared ? `${exam.name}: ` : ''}${mapError(err).description}`]);
       });
     });
-  }, [exams, planQueries, attendanceQueries, autoFilled, markAllPresentMutation, shared]);
+  }, [exams, planQueries, attendanceQueries, markAllPresentMutation, shared]);
 
   const statusOf = (seatId: string) => optimisticStatusBySeatId.get(seatId) ?? attendanceBySeatId.get(seatId)?.status;
   const countsFor = (list: SeatingAssignment[]) => {
-    const marked = list.filter((a) => statusOf(a.seatId) !== undefined).length;
+    const present = list.filter((a) => statusOf(a.seatId) === 'PRESENT').length;
     const absent = list.filter((a) => statusOf(a.seatId) === 'ABSENT').length;
-    return { marked, absent, present: marked - absent, total: list.length };
+    const unmarked = list.filter((a) => statusOf(a.seatId) === undefined).length;
+    return { present, absent, other: list.length - present - absent - unmarked, unmarked, total: list.length };
   };
   const total = countsFor(assignments);
+  const countsLine = (c: ReturnType<typeof countsFor>) =>
+    `Present ${c.present} · Absent ${c.absent}${c.other ? ` · Other ${c.other}` : ''} · Unmarked ${c.unmarked} / ${c.total}`;
 
   const anyPlanLoading = planIdQueries.some((q) => q.isLoading) || planQueries.some((q, i) => !!planIds[i] && q.isLoading);
   const lookupError = planIdQueries.find((q) => q.isError)?.error ?? planQueries.find((q) => q.isError)?.error;
@@ -189,54 +186,168 @@ export function RoomAttendanceCard({
     .map((q, i) => (q.data && q.data.status !== 'FINALIZED' ? `${exams[i].name} (${q.data.status})` : null))
     .filter(Boolean);
   const markingPending = markAllPresentMutation.isPending;
+  const anyLocked = [...attendanceBySeatId.values()].some((a) => a.locked);
 
-  function onSeatClick(assignment: SeatingAssignment, attendance: Attendance | undefined) {
+  const [view, setView] = useState<'map' | 'list'>('map');
+  const [search, setSearch] = useState('');
+  const [confirmMarkAll, setConfirmMarkAll] = useState(false);
+  // Save indicator: how many writes are in flight, when the last one landed.
+  const [inFlight, setInFlight] = useState(0);
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, []);
+  function track<T>(promise: Promise<T>): Promise<T> {
+    setInFlight((n) => n + 1);
+    return promise.then(
+      (v) => {
+        setInFlight((n) => n - 1);
+        setLastSavedAt(Date.now());
+        setClock(Date.now());
+        return v;
+      },
+      (err) => {
+        setInFlight((n) => n - 1);
+        throw err;
+      },
+    );
+  }
+
+  /** Sets a student's status; `next` omitted switches Present ↔ Absent. Locked records go through the reason panel. */
+  function setStatus(assignment: SeatingAssignment, next?: 'PRESENT' | 'ABSENT') {
     setToggleError(null);
     const examId = examIdBySeatId.get(assignment.seatId);
     if (!examId) return;
+    const attendance = attendanceBySeatId.get(assignment.seatId);
     // A locked record needs a reason before it can change (BR-035) — that goes through the panel below.
     if (attendance?.locked) {
       setActiveSeat({ examId, assignment, attendance });
       return;
     }
-    const nextStatus: AttendanceStatus = attendance?.status === 'PRESENT' ? 'ABSENT' : 'PRESENT';
+    const nextStatus: AttendanceStatus = next ?? (statusOf(assignment.seatId) === 'PRESENT' ? 'ABSENT' : 'PRESENT');
+    if (statusOf(assignment.seatId) === nextStatus) return;
     setOptimisticStatusBySeatId((prev) => new Map(prev).set(assignment.seatId, nextStatus));
     const promise = attendance
       ? updateMutation.mutateAsync({ examId, attendanceId: attendance.id, status: nextStatus })
       : markMutation.mutateAsync({ examId, studentId: assignment.student.id, status: nextStatus });
-    promise.catch((err) => {
+    track(promise).catch((err) => {
       setToggleError(mapError(err).description);
       setOptimisticStatusBySeatId((prev) => {
-        const next = new Map(prev);
-        next.delete(assignment.seatId);
-        return next;
+        const nextMap = new Map(prev);
+        nextMap.delete(assignment.seatId);
+        return nextMap;
       });
     });
   }
 
+  async function markAllUnmarked() {
+    setConfirmMarkAll(false);
+    setToggleError(null);
+    const examIds = new Set(assignments.filter((a) => statusOf(a.seatId) === undefined).map((a) => examIdBySeatId.get(a.seatId)));
+    for (const examId of examIds) {
+      if (!examId) continue;
+      await track(markAllPresentMutation.mutateAsync(examId)).catch((err) => setToggleError(mapError(err).description));
+    }
+  }
+
+  const seatLabelById = useMemo(() => new Map((seatsQuery.data ?? []).map((s) => [s.id, s.seatLabel])), [seatsQuery.data]);
+  const assignmentBySeatId = useMemo(() => new Map(assignments.map((a) => [a.seatId, a])), [assignments]);
+  const takenMap = useMemo(() => new Map(takenByOthers.map((t) => [t.seatId, t.quizTitle])), [takenByOthers]);
+  const listRows = useMemo(() => {
+    const rows = assignments.map((a) => ({ seatLabel: seatLabelById.get(a.seatId) ?? '—', assignment: a }));
+    rows.sort((x, y) => x.seatLabel.localeCompare(y.seatLabel, undefined, { numeric: true }));
+    return rows;
+  }, [assignments, seatLabelById]);
+
+  const saveText =
+    inFlight > 0 || markingPending
+      ? 'Saving…'
+      : toggleError
+        ? "Last change wasn't saved"
+        : lastSavedAt
+          ? `Saved · ${Math.max(0, Math.round((clock - lastSavedAt) / 1000))}s ago`
+          : 'All changes saved';
+  const ready = !anyPlanLoading && assignments.length > 0;
+
   return (
-    <Card
-      header={
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-text">
-            {room.building} · Floor {room.floor} · Room {room.roomNumber}
-          </h3>
-          {mainPlan && mainPlanId && (
-            <PrintSeatingPlan
-              session={session}
-              room={room}
-              seats={seatsQuery.data ?? []}
-              assignments={mainPlan.assignments}
-              takenByOthers={mainPlan.takenByOthers}
-              statusLabel={mainPlan.status === 'FINALIZED' ? 'Finalized' : 'Draft — not finalized yet'}
-              disabled={seatsQuery.isLoading}
-            />
-          )}
+    <section aria-label={`Room ${room.roomNumber} attendance`} className="relative rounded-xl border border-border bg-surface shadow-sm">
+      {/* ── Sticky header: room, counts, search, view toggle ── */}
+      <header className="sticky top-0 z-10 flex flex-col gap-3 rounded-t-xl border-b border-border bg-surface/95 p-4 backdrop-blur">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-md bg-primary-900 px-2 py-1 font-mono text-sm font-semibold text-white">{room.roomNumber}</span>
+              <h3 className="truncate text-base font-semibold text-text">{session.name}</h3>
+            </div>
+            <p className="mt-1 text-xs text-text-muted">
+              {room.building} · Floor {room.floor}
+            </p>
+            <p className="mt-1 font-mono text-xs text-text" data-testid="attendance-counts">
+              {markingPending && total.unmarked > 0 ? 'Marking everyone present…' : countsLine(total)}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={`/faculty/incidents/new?session=${exams[0].id}&room=${room.id}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-danger-border bg-danger-bg px-3 text-xs font-semibold text-danger-text hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            >
+              <Siren size={14} aria-hidden="true" />
+              Report incident
+            </Link>
+            {mainPlan && mainPlanId && (
+              <PrintSeatingPlan
+                session={session}
+                room={room}
+                seats={seatsQuery.data ?? []}
+                assignments={mainPlan.assignments}
+                takenByOthers={mainPlan.takenByOthers}
+                statusLabel={mainPlan.status === 'FINALIZED' ? 'Finalized' : 'Draft — not finalized yet'}
+                disabled={seatsQuery.isLoading}
+              />
+            )}
+          </div>
         </div>
-      }
-      padding="dense"
-    >
-      <div className="flex flex-col gap-3">
+        {ready && (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative min-w-0 flex-1">
+              <span className="sr-only">Search by roll number or name</span>
+              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-subtle" aria-hidden="true" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Roll or name…"
+                className="h-10 w-full rounded-md border border-border bg-neutral-50 pl-9 pr-3 text-sm text-text placeholder:text-text-subtle focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-200"
+              />
+            </label>
+            <div className="flex rounded-md border border-border bg-neutral-100 p-0.5" role="group" aria-label="View">
+              {(
+                [
+                  ['map', 'Seat map'],
+                  ['list', 'List'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={view === value}
+                  onClick={() => setView(value)}
+                  className={cn(
+                    'h-9 rounded px-3 text-xs font-semibold',
+                    view === value ? 'bg-surface text-text shadow-sm' : 'text-text-muted hover:text-text',
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </header>
+
+      <div className="flex flex-col gap-3 p-4">
         {anyPlanLoading && <SkeletonText lines={4} />}
 
         {!anyPlanLoading && lookupError && (
@@ -250,37 +361,34 @@ export function RoomAttendanceCard({
           </Alert>
         )}
 
-        {!anyPlanLoading && assignments.length > 0 && (
-          <div className="flex flex-col gap-3">
+        {ready && (
+          <>
+            {anyLocked && (
+              <div className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-bg px-3 py-2 text-sm text-warning-text">
+                <Lock size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>
+                  <span className="font-semibold">Attendance is locked.</span> The exam has completed — changing a status needs a written reason.
+                </span>
+              </div>
+            )}
             {shared && (
               <Alert color="info" title="Shared room — every exam in one grid">
-                This room is shared by {exams.map((e) => e.name).join(' and ')}. All their students are below; each seat is
-                marked for its own exam. Hover a seat to see the student&apos;s roll no. and quiz.
+                This room is shared by {exams.map((e) => e.name).join(' and ')}. All their students are below; each seat is marked for its own exam.
               </Alert>
             )}
-            <Alert color="info" title="All students are marked Present">
-              Mark only the absentees: tap a student&apos;s seat to mark them Absent (it turns red). Tap it again to undo.
-            </Alert>
-            <p className="text-sm text-text-muted" data-testid="attendance-counts">
-              {markingPending
-                ? 'Marking everyone present…'
-                : `${total.present} present · ${total.absent} absent${total.marked < total.total ? ` · ${total.total - total.marked} not marked` : ''} — ${total.total} students`}
-            </p>
             {shared && !markingPending && (
-              <ul className="flex flex-col gap-0.5 text-xs text-text-muted" data-testid="attendance-counts-by-exam">
-                {exams.map((exam) => {
-                  const c = countsFor(assignments.filter((a) => examIdBySeatId.get(a.seatId) === exam.id));
-                  return (
-                    <li key={exam.id}>
-                      {exam.name}: {c.present} present · {c.absent} absent — {c.total} students
-                    </li>
-                  );
-                })}
+              <ul className="flex flex-col gap-0.5 font-mono text-xs text-text-muted" data-testid="attendance-counts-by-exam">
+                {exams.map((exam) => (
+                  <li key={exam.id}>
+                    {exam.name}: {countsLine(countsFor(assignments.filter((a) => examIdBySeatId.get(a.seatId) === exam.id)))}
+                  </li>
+                ))}
               </ul>
             )}
+            {!anyLocked && <p className="text-xs text-text-muted">Everyone starts as Present — mark only the absentees. Tap again to undo.</p>}
             {autoFillErrors.length > 0 && (
               <Alert color="warning" title="Couldn't mark everyone present">
-                {autoFillErrors.join(' ')} Students not yet marked show grey; tap a seat to mark it.
+                {autoFillErrors.join(' ')} Students not yet marked show ···; tap a seat to mark it.
               </Alert>
             )}
             {toggleError && (
@@ -288,19 +396,22 @@ export function RoomAttendanceCard({
                 {toggleError}
               </Alert>
             )}
+
             {seatsQuery.isLoading ? (
               <SkeletonText lines={4} />
-            ) : (
-              <SeatMap
+            ) : view === 'map' ? (
+              <AttendanceSeatGrid
                 seats={seatsQuery.data ?? []}
-                assignments={assignments}
-                coloring="attendance"
-                takenByOthers={takenByOthers}
-                attendanceBySeatId={attendanceBySeatId}
-                attendanceOverrideBySeatId={optimisticStatusBySeatId}
-                onAttendanceSeatClick={onSeatClick}
+                assignmentBySeatId={assignmentBySeatId}
+                statusOf={statusOf}
+                takenByOthers={takenMap}
+                search={search}
+                onSeatClick={(a) => setStatus(a)}
               />
+            ) : (
+              <AttendanceList rows={listRows.filter((r) => matchesSearch(r.assignment, search))} statusOf={statusOf} onSet={setStatus} />
             )}
+
             {activeSeat && (
               <AttendanceQuickMarkPanel
                 examSessionId={activeSeat.examId}
@@ -309,9 +420,39 @@ export function RoomAttendanceCard({
                 onClose={() => setActiveSeat(null)}
               />
             )}
-          </div>
+          </>
         )}
       </div>
-    </Card>
+
+      {/* ── Sticky action bar ── */}
+      {ready && (
+        <footer className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-b-xl border-t border-border bg-surface/95 px-4 py-3 backdrop-blur">
+          <span className="flex items-center gap-2 text-xs text-text-muted" role="status" data-testid="save-status">
+            <span
+              className={cn(
+                'h-2 w-2 rounded-full',
+                inFlight > 0 || markingPending ? 'bg-warning-text' : toggleError ? 'bg-danger-text' : 'bg-success-text',
+              )}
+              aria-hidden="true"
+            />
+            {saveText}
+          </span>
+          {total.unmarked > 0 && !anyLocked && (
+            <Button onClick={() => setConfirmMarkAll(true)} loading={markingPending} className="w-full sm:w-auto">
+              Mark all unmarked as Present ({total.unmarked})
+            </Button>
+          )}
+        </footer>
+      )}
+
+      <ConfirmationDialog
+        open={confirmMarkAll}
+        onOpenChange={setConfirmMarkAll}
+        title="Mark all unmarked as Present?"
+        description={`${total.unmarked} student${total.unmarked === 1 ? '' : 's'} not yet marked will be recorded as Present. Students you already marked keep their status.`}
+        confirmLabel="Mark Present"
+        onConfirm={markAllUnmarked}
+      />
+    </section>
   );
 }

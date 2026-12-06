@@ -31,6 +31,8 @@ vi.mock('next/navigation', () => ({
 import NewIncidentPage from '@/app/faculty/incidents/new/page';
 import FacultyIncidentsPage from '@/app/faculty/incidents/page';
 import AdminIncidentsPage from '@/app/admin/incidents/page';
+import { SessionIncidentsPanel } from '@/components/exam-session/SessionIncidentsPanel';
+import type { ExamSessionDetail } from '@/lib/queries/types';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const FACULTY_TOKEN = 'incident-faculty-token';
@@ -64,12 +66,35 @@ const CANCELLED_SESSION_ID = '22222222-2222-4222-8222-222222222222';
 const ROOM_ID = '33333333-3333-4333-8333-333333333333';
 
 /** Seeds the faculty's own invigilation duties — the form's exam-session dropdown is built from these. */
-function seedDuties(sessions: { id: string; name: string; status: string }[] = [{ id: SESSION_ID, name: 'Cyber quiz 1 — Exam', status: 'IN_PROGRESS' }]) {
+function seedDuties(
+  sessions: { id: string; name: string; status: string }[] = [{ id: SESSION_ID, name: 'Cyber quiz 1 — Exam', status: 'IN_PROGRESS' }],
+) {
   setMockFaculty([
-    { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Smith', departmentId: 'd1', employeeCode: 'E001', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
+    {
+      id: 'fac-1',
+      userId: FACULTY_USER.id,
+      name: 'Dr. Smith',
+      departmentId: 'd1',
+      employeeCode: 'E001',
+      status: 'ACTIVE',
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
   ]);
   setMockRooms([
-    { id: ROOM_ID, building: 'E', floor: 3, roomNumber: 'E-306', capacity: 28, rows: 4, columns: 7, status: 'ACTIVE', accessibilityInfo: null, createdAt: NOW, updatedAt: NOW },
+    {
+      id: ROOM_ID,
+      building: 'E',
+      floor: 3,
+      roomNumber: 'E-306',
+      capacity: 28,
+      rows: 4,
+      columns: 7,
+      status: 'ACTIVE',
+      accessibilityInfo: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
   ]);
   setMockExamSessions(
     sessions.map((x) => ({
@@ -127,7 +152,7 @@ describe('incident-workflow: getAvailableActionsForStatus', () => {
 });
 
 describe('Faculty: report incident', () => {
-  it('lists only the faculty\'s own active duties — completed and cancelled sessions are excluded', async () => {
+  it("lists only the faculty's own active duties — completed and cancelled sessions are excluded", async () => {
     signInAsFaculty();
     seedDuties([
       { id: SESSION_ID, name: 'Cyber quiz 1 — Exam', status: 'IN_PROGRESS' },
@@ -139,7 +164,7 @@ describe('Faculty: report incident', () => {
     expect(screen.queryByRole('option', { name: /old cancelled exam/i })).not.toBeInTheDocument();
   });
 
-  it('lists ALL of the faculty\'s duties even when the server paginates them (cap is 200 per page)', async () => {
+  it("lists ALL of the faculty's duties even when the server paginates them (cap is 200 per page)", async () => {
     signInAsFaculty();
     seedDuties();
     const duties = Array.from({ length: 230 }, (_, i) => ({
@@ -177,7 +202,7 @@ describe('Faculty: report incident', () => {
     expect(await screen.findByText(/no invigilation duties found/i)).toBeInTheDocument();
   });
 
-  it('creates an incident for the picked session, carrying that duty\'s room', async () => {
+  it("creates an incident for the picked session, carrying that duty's room", async () => {
     signInAsFaculty();
     setMockIncidents([]);
     setIncidentNotInvigilator(false);
@@ -185,7 +210,7 @@ describe('Faculty: report incident', () => {
     renderWithProviders(<NewIncidentPage />);
 
     await pickDuty();
-    await userEvent.selectOptions(screen.getByLabelText(/incident type/i), 'CHEATING_SUSPICION');
+    await userEvent.click(screen.getByRole('radio', { name: /suspected cheating/i }));
     await userEvent.click(screen.getByRole('radio', { name: /^high$/i }));
     await userEvent.type(screen.getByLabelText(/^description/i), 'Found with unauthorized notes.');
 
@@ -203,7 +228,7 @@ describe('Faculty: report incident', () => {
     renderWithProviders(<NewIncidentPage />);
 
     await screen.findByRole('option', { name: /cyber quiz 1/i });
-    await userEvent.selectOptions(screen.getByLabelText(/incident type/i), 'MISCONDUCT');
+    await userEvent.click(screen.getByRole('radio', { name: /misconduct/i }));
     await userEvent.click(screen.getByRole('button', { name: /report incident/i }));
 
     expect(await screen.findByText(/select the exam session you are invigilating/i)).toBeInTheDocument();
@@ -218,7 +243,7 @@ describe('Faculty: report incident', () => {
     renderWithProviders(<NewIncidentPage />);
 
     await pickDuty();
-    await userEvent.selectOptions(screen.getByLabelText(/incident type/i), 'MISCONDUCT');
+    await userEvent.click(screen.getByRole('radio', { name: /misconduct/i }));
     await userEvent.click(screen.getByRole('radio', { name: /^low$/i }));
     await userEvent.type(screen.getByLabelText(/^description/i), 'Talking during exam.');
     await userEvent.click(screen.getByRole('button', { name: /report incident/i }));
@@ -229,19 +254,63 @@ describe('Faculty: report incident', () => {
 });
 
 describe('Faculty: own incident list', () => {
-  it('excludes status-action UI and never renders disclose', async () => {
+  it('shows KPIs and rows, and a read-only detail panel with the status timeline (no actions, no disclose)', async () => {
     signInAsFaculty();
-    setMockIncidents([makeIncident()]);
+    setMockIncidents([
+      makeIncident({ studentLabel: 'Aarav Mehta (CS24-018)', roomNumber: 'LT-101', seatLabel: 'R3-C1', examSessionName: 'Mid-Term CSE' }),
+      makeIncident({ id: 'inc-2', status: 'UNDER_REVIEW', severity: 'LOW', description: 'Projector failed.' }),
+    ]);
+    setMockIncidentHistory([
+      {
+        id: 'h1',
+        incidentId: 'inc-1',
+        action: 'CREATE',
+        actorId: FACULTY_USER.id,
+        previousStatus: null,
+        newStatus: 'OPEN',
+        resolution: null,
+        notes: null,
+        createdAt: NOW,
+      },
+    ]);
     renderWithProviders(<FacultyIncidentsPage />);
 
     await screen.findByText(/my reported incidents/i);
-    expect(screen.queryByText(/disclose/i)).not.toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: /view/i }));
+    const rows = await screen.findAllByTestId('incident-row');
+    expect(rows).toHaveLength(2);
+    const kpis = screen.getAllByTestId('incident-kpi');
+    expect(kpis[0]).toHaveTextContent('1Open');
+    expect(kpis[1]).toHaveTextContent('1Under review');
+    expect(within(rows[0]).getByText('CS24-018')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('LT-101 · R3-C1')).toBeInTheDocument();
 
-    const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).queryByRole('button', { name: /investigate/i })).not.toBeInTheDocument();
-    expect(within(drawer).queryByText(/history/i)).not.toBeInTheDocument();
+    await userEvent.click(rows[0]);
+    const detail = await screen.findByTestId('incident-detail');
+    expect(within(detail).getByText(/managed by an administrator/i)).toBeInTheDocument();
+    expect(await within(detail).findByTestId('incident-timeline')).toHaveTextContent(/reported by you/i);
+    expect(within(detail).queryByRole('button', { name: /investigate|resolve|escalate/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/disclose/i)).not.toBeInTheDocument();
+  });
+
+  it('filters by KPI chip and search, and shows the empty state when nothing is reported', async () => {
+    signInAsFaculty();
+    setMockIncidents([makeIncident(), makeIncident({ id: 'inc-2', status: 'UNDER_REVIEW', description: 'Projector failed.' })]);
+    renderWithProviders(<FacultyIncidentsPage />);
+
+    await screen.findAllByTestId('incident-row');
+    await userEvent.click(screen.getAllByTestId('incident-kpi')[1]);
+    expect(screen.getAllByTestId('incident-row')).toHaveLength(1);
+    expect(screen.getByText('Projector failed.')).toBeInTheDocument();
+
+    await userEvent.type(screen.getByRole('searchbox', { name: /search incidents/i }), 'nothing like this');
+    expect(screen.getByTestId('incidents-filtered-empty')).toBeInTheDocument();
+  });
+
+  it('shows the empty state for a faculty with no reports', async () => {
+    signInAsFaculty();
+    setMockIncidents([]);
+    renderWithProviders(<FacultyIncidentsPage />);
+    expect(await screen.findByTestId('incidents-empty')).toBeInTheDocument();
   });
 });
 
@@ -347,5 +416,91 @@ describe('Admin: triage table', () => {
     await userEvent.click(within(modal).getByRole('button', { name: /^resolve$/i }));
 
     expect(await within(modal).findByText(/resolution note is required/i)).toBeInTheDocument();
+  });
+});
+
+describe('Report incident — prefilled from the exam-day screens', () => {
+  it("picks the duty for ?session= and loads that room's seat map without an extra tap", async () => {
+    signInAsFaculty();
+    seedDuties();
+    window.history.pushState({}, '', `/faculty/incidents/new?session=${SESSION_ID}&room=${ROOM_ID}`);
+    try {
+      renderWithProviders(<NewIncidentPage />);
+      const select = (await screen.findByLabelText(/^exam session/i)) as HTMLSelectElement;
+      await waitFor(() => expect(select.value).not.toBe(''));
+      expect(select.selectedOptions[0]).toHaveTextContent('Cyber quiz 1 — Exam · E E-306 · 2026-09-22');
+      expect(screen.getByText(/tap a seat below to attach/i)).toBeInTheDocument();
+      expect(screen.getByRole('radiogroup', { name: /incident type/i })).toBeInTheDocument();
+      expect(screen.getByTestId('incident-time')).toHaveTextContent(/recorded when you submit/i);
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+});
+
+describe('Session incidents section', () => {
+  const session = { id: 'session-1', status: 'IN_PROGRESS' } as ExamSessionDetail;
+  const labelled = (o: Partial<MockIncident> & Record<string, unknown>) => makeIncident(o) as MockIncident;
+
+  it("ADMIN: lists only this session's incidents, shows details and history, and reviews then resolves with a note", async () => {
+    signInAsAdmin();
+    setMockIncidents([
+      labelled({
+        id: 'inc-1',
+        severity: 'CRITICAL',
+        incidentType: 'UNAUTHORIZED_MATERIAL',
+        studentLabel: 'Aarav Mehta (CS24-001)',
+        roomNumber: 'LT-101',
+        seatLabel: 'A1',
+        reportedByName: 'Dr. Priya Menon',
+        description: 'Smartwatch on desk.',
+      }),
+      labelled({ id: 'inc-2', examSessionId: 'other-session', description: 'Elsewhere.' }),
+    ]);
+    renderWithProviders(<SessionIncidentsPanel session={session} isAdmin />);
+
+    const section = await screen.findByRole('region', { name: 'Session incidents' });
+    expect(await within(section).findAllByTestId('incident-row')).toHaveLength(1);
+    expect(within(section).getByText('1 open')).toBeInTheDocument();
+    const row = within(section).getByTestId('incident-row');
+    expect(row).toHaveTextContent('Critical');
+    expect(row).toHaveTextContent('Aarav Mehta');
+    expect(row).toHaveTextContent('CS24-001 · A1');
+    expect(row).toHaveTextContent('LT-101');
+
+    await userEvent.click(within(row).getByRole('button', { name: /unauthorized material, aarav mehta — show details/i }));
+    const details = await screen.findByRole('complementary', { name: 'Incident details' });
+    expect(details).toHaveTextContent('Reported by Dr. Priya Menon');
+    expect(details).toHaveTextContent('Smartwatch on desk.');
+    expect(within(details).getByRole('button', { name: 'Resolve' })).toBeDisabled();
+
+    await userEvent.click(within(details).getByRole('button', { name: 'Review' }));
+    await waitFor(() => expect(within(details).getByRole('button', { name: 'Resolve' })).toBeEnabled());
+    expect(within(details).getAllByText('Under review').length).toBeGreaterThan(0);
+
+    // Resolving needs a note.
+    await userEvent.click(within(details).getByRole('button', { name: 'Resolve' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: /resolve this incident/i })).getByRole('button', { name: /^resolve$/i }));
+    expect(await within(details).findByText(/add a note saying why/i)).toBeInTheDocument();
+
+    await userEvent.type(within(details).getByLabelText(/review or resolution note/i), 'Watch confiscated; reported to controller.');
+    await userEvent.click(within(details).getByRole('button', { name: 'Resolve' }));
+    await userEvent.click(within(await screen.findByRole('dialog', { name: /resolve this incident/i })).getByRole('button', { name: /^resolve$/i }));
+    await waitFor(() => expect(within(details).getAllByText('Resolved').length).toBeGreaterThan(0));
+  });
+
+  it('FACULTY: read-only details (no actions, no history), and Report incident opens the form for this session', async () => {
+    signInAsFaculty();
+    setMockIncidents([labelled({ id: 'inc-1', description: 'Passing notes.' })]);
+    renderWithProviders(<SessionIncidentsPanel session={session} isAdmin={false} />);
+
+    const section = await screen.findByRole('region', { name: 'Session incidents' });
+    expect(within(section).getByRole('link', { name: /report incident/i })).toHaveAttribute('href', '/faculty/incidents/new?session=session-1');
+    expect(within(section).getByText(/only incidents you reported/i)).toBeInTheDocument();
+    await userEvent.click(await within(section).findByRole('button', { name: /show details/i }));
+    const details = await screen.findByRole('complementary', { name: 'Incident details' });
+    expect(within(details).queryByRole('button', { name: 'Review' })).not.toBeInTheDocument();
+    expect(within(details).queryByTestId('incident-history')).not.toBeInTheDocument();
+    expect(details).toHaveTextContent('An admin reviews and closes incidents.');
   });
 });

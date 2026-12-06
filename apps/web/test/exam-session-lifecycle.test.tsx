@@ -8,6 +8,8 @@ import {
   setMockExamSessions,
   setMockExamSessionRooms,
   setMockExamSessionConflictResult,
+  setMockConflictPreviewResult,
+  LAST_CONFLICT_PREVIEW_BODY,
   setMockExamSessionRescheduleConflict,
   setMockQuizzes,
   setMockQuizRoomHolds,
@@ -98,53 +100,115 @@ function beforeEachReset() {
   // quiz-lifecycle.test.tsx pattern — no global beforeEach in this suite).
 }
 
-describe('New Exam Session', () => {
-  it('picks an approved quiz first, then creates a session and attaches it', async () => {
+describe('New Exam Session (3-step wizard)', () => {
+  // Future dates: the wizard refuses a date in the past.
+  const quiz = (over: Partial<MockQuiz> = {}) => makeQuiz({ preferredDate: '2030-02-01', preferredTime: '1970-01-01T10:00:00.000Z', ...over });
+
+  async function fillDetails(date = '2030-04-01') {
+    await userEvent.type(screen.getByLabelText(/session name/i), 'Final Session');
+    await userEvent.type(screen.getByLabelText(/^date/i), date);
+    await setTimeField(/start time/i, '9', '00', 'AM');
+    await setTimeField(/end time/i, '11', '00', 'AM');
+  }
+
+  async function toReview() {
+    await userEvent.click(screen.getByRole('button', { name: /next: quizzes/i }));
+    await userEvent.click(await screen.findByRole('checkbox', { name: /approved quiz/i }));
+    await userEvent.click(screen.getByRole('button', { name: /next: review/i }));
+  }
+
+  it('goes details → quizzes → review, checks conflicts, then creates the session and attaches the quiz', async () => {
     signInAsAdmin();
     setMockExamSessions([]);
-    setMockQuizzes([makeQuiz()]);
+    setMockQuizzes([quiz()]);
+    setMockConflictPreviewResult({ hard: [], warnings: [] });
     push.mockClear();
 
     renderWithProviders(<NewExamSessionPage />);
+    await screen.findByRole('heading', { name: 'Session details' });
+    await fillDetails();
+    expect(screen.getByText('2 h 0 min')).toBeInTheDocument();
+    await toReview();
 
-    await userEvent.click(await screen.findByRole("radio"));
-
-    await userEvent.clear(screen.getByLabelText(/^name/i));
-    await userEvent.type(screen.getByLabelText(/^name/i), 'Final Session');
-    await userEvent.clear(screen.getByLabelText(/date/i));
-    await userEvent.type(screen.getByLabelText(/date/i), '2026-04-01');
-    await setTimeField(/start time/i, '9', '00', 'AM');
-    await setTimeField(/end time/i, '11', '00', 'AM');
-
-    await userEvent.click(screen.getByRole('button', { name: /create.*attach quiz/i }));
+    expect(await screen.findByText(/no conflicts/i)).toBeInTheDocument();
+    expect(LAST_CONFLICT_PREVIEW_BODY).toEqual({ quiz_ids: ['quiz-1'], session_date: '2030-04-01', start_time: '09:00', end_time: '11:00' });
+    await userEvent.click(screen.getByRole('button', { name: /create session/i }));
 
     await waitFor(() => expect(push).toHaveBeenCalled());
-    const [destination] = push.mock.calls[0] as [string];
-    expect(destination).toMatch(/^\/faculty\/exam-sessions\/.+/);
+    expect(push.mock.calls[0][0]).toMatch(/^\/faculty\/exam-sessions\/.+/);
+  });
+
+  it('fills the schedule from a quiz’s approved slot in one click', async () => {
+    signInAsAdmin();
+    setMockExamSessions([]);
+    setMockQuizzes([quiz()]);
+
+    renderWithProviders(<NewExamSessionPage />);
+    await userEvent.click(await screen.findByRole('button', { name: /approved quiz.*01 feb 2030/i }));
+
+    expect(screen.getByLabelText(/session name/i)).toHaveValue('Approved Quiz — Exam');
+    expect(screen.getByLabelText(/^date/i)).toHaveValue('2030-02-01');
+    expect(screen.getByText('1 h 0 min')).toBeInTheDocument();
+  });
+
+  it('stops on step 1 with errors for missing fields and a date in the past', async () => {
+    signInAsAdmin();
+    setMockExamSessions([]);
+    setMockQuizzes([quiz()]);
+
+    renderWithProviders(<NewExamSessionPage />);
+    await screen.findByRole('heading', { name: 'Session details' });
+    await userEvent.click(screen.getByRole('button', { name: /next: quizzes/i }));
+    expect(await screen.findAllByRole('alert')).not.toHaveLength(0);
+    expect(screen.getByRole('heading', { name: 'Session details' })).toBeInTheDocument();
+
+    await fillDetails('2020-01-01');
+    await userEvent.click(screen.getByRole('button', { name: /next: quizzes/i }));
+    expect(await screen.findByText(/can.t be in the past/i)).toBeInTheDocument();
+  });
+
+  it('blocks "Create session" when the conflict check finds a clash, and says why', async () => {
+    signInAsAdmin();
+    setMockExamSessions([]);
+    setMockQuizzes([quiz()]);
+    setMockConflictPreviewResult({
+      hard: [{ type: 'STUDENT_OVERLAP', message: 'Asha Rao (23CSE001) already has an active assignment in "Mid-Term", whose time window overlaps this session (BR-019).' }],
+      warnings: [],
+    });
+
+    renderWithProviders(<NewExamSessionPage />);
+    await screen.findByRole('heading', { name: 'Session details' });
+    await fillDetails();
+    await toReview();
+
+    expect(await screen.findByText(/1 conflict to fix first/i)).toBeInTheDocument();
+    expect(screen.getByText(/Asha Rao \(23CSE001\)/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /create session/i })).toBeDisabled();
+    setMockConflictPreviewResult({ hard: [], warnings: [] });
   });
 
   describe('held rooms vs the approved date and time', () => {
-    const HELD = { 'quiz-1': [{ roomId: 'room-a', kind: 'MAIN' as const, seatsHeld: 60, holdDate: '2026-02-01', startTime: '1970-01-01T10:00:00.000Z', endTime: '1970-01-01T11:00:00.000Z' }] };
+    const HELD = { 'quiz-1': [{ roomId: 'room-a', kind: 'MAIN' as const, seatsHeld: 60, holdDate: '2030-02-01', startTime: '1970-01-01T10:00:00.000Z', endTime: '1970-01-01T11:00:00.000Z' }] };
 
-    it('asks first when the session is created for a DIFFERENT date or time than the quiz\'s held rooms — and what will happen', async () => {
+    it('asks first when the session is for a DIFFERENT date or time than the quiz’s held rooms — and says what will happen', async () => {
       signInAsAdmin();
       setMockExamSessions([]);
-      setMockQuizzes([makeQuiz({ preferredTime: '1970-01-01T10:00:00.000Z' })]);
+      setMockQuizzes([quiz()]);
       setMockQuizRoomHolds(HELD);
       push.mockClear();
 
       renderWithProviders(<NewExamSessionPage />);
-      await userEvent.click(await screen.findByRole('radio'));
-      await userEvent.clear(screen.getByLabelText(/date/i));
-      await userEvent.type(screen.getByLabelText(/date/i), '2026-04-01');
-      await userEvent.click(screen.getByRole('button', { name: /create.*attach quiz/i }));
+      await screen.findByRole('heading', { name: 'Session details' });
+      await fillDetails();
+      await toReview();
+      await screen.findByText(/no conflicts/i);
+      await userEvent.click(screen.getByRole('button', { name: /create session/i }));
 
       const dialog = await screen.findByRole('dialog');
       expect(within(dialog).getByText('Different date or time — held rooms will be released')).toBeInTheDocument();
-      expect(within(dialog).getByText(/held for 2026-02-01, 10:00–11:00/)).toBeInTheDocument();
-      expect(within(dialog).getByText(/checked again for the new time/i)).toBeInTheDocument();
+      expect(within(dialog).getByText(/held for 2030-02-01, 10:00–11:00/)).toBeInTheDocument();
       expect(within(dialog).getByText(/request rooms again and an admin must approve/i)).toBeInTheDocument();
-      expect(push).not.toHaveBeenCalled(); // nothing is created until they confirm
+      expect(push).not.toHaveBeenCalled();
 
       await userEvent.click(within(dialog).getByRole('button', { name: /release rooms and continue/i }));
       await waitFor(() => expect(push).toHaveBeenCalled());
@@ -154,16 +218,16 @@ describe('New Exam Session', () => {
     it('"Keep the approved time" closes the dialog and creates nothing', async () => {
       signInAsAdmin();
       setMockExamSessions([]);
-      setMockQuizzes([makeQuiz({ preferredTime: '1970-01-01T10:00:00.000Z' })]);
+      setMockQuizzes([quiz()]);
       setMockQuizRoomHolds(HELD);
       push.mockClear();
 
       renderWithProviders(<NewExamSessionPage />);
-      await userEvent.click(await screen.findByRole('radio'));
-      await userEvent.clear(screen.getByLabelText(/date/i));
-      await userEvent.type(screen.getByLabelText(/date/i), '2026-04-01');
-      await userEvent.click(screen.getByRole('button', { name: /create.*attach quiz/i }));
-
+      await screen.findByRole('heading', { name: 'Session details' });
+      await fillDetails();
+      await toReview();
+      await screen.findByText(/no conflicts/i);
+      await userEvent.click(screen.getByRole('button', { name: /create session/i }));
       await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /keep the approved time/i }));
 
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -174,15 +238,15 @@ describe('New Exam Session', () => {
     it('does not ask when the session is at exactly the approved date and time', async () => {
       signInAsAdmin();
       setMockExamSessions([]);
-      setMockQuizzes([makeQuiz({ preferredTime: '1970-01-01T10:00:00.000Z' })]);
+      setMockQuizzes([quiz()]);
       setMockQuizRoomHolds(HELD);
       push.mockClear();
 
       renderWithProviders(<NewExamSessionPage />);
-      await userEvent.click(await screen.findByRole('radio')); // the form is pre-filled from the quiz's slot
-      await screen.findByDisplayValue('2026-02-01');
-      await waitFor(() => expect(screen.getByRole('button', { name: /create.*attach quiz/i })).toBeEnabled());
-      await userEvent.click(screen.getByRole('button', { name: /create.*attach quiz/i }));
+      await userEvent.click(await screen.findByRole('button', { name: /approved quiz.*01 feb 2030/i }));
+      await toReview();
+      await screen.findByText(/no conflicts/i);
+      await userEvent.click(screen.getByRole('button', { name: /create session/i }));
 
       await waitFor(() => expect(push).toHaveBeenCalled());
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -190,44 +254,34 @@ describe('New Exam Session', () => {
     });
   });
 
-  it('excludes an already-scheduled quiz from the picker and lists it under "Already scheduled" instead', async () => {
+  it('shows an already-scheduled quiz as not pickable, with a link to its session', async () => {
     signInAsAdmin();
     setMockExamSessions([makeSession({ id: 'session-existing', quizIds: ['quiz-1'], status: 'IN_PROGRESS' })]);
-    setMockQuizzes([makeQuiz({ id: 'quiz-1', title: 'Already Scheduled Quiz' }), makeQuiz({ id: 'quiz-2', title: 'Fresh Quiz' })]);
+    setMockQuizzes([quiz({ id: 'quiz-1', title: 'Already Scheduled Quiz' }), quiz({ id: 'quiz-2', title: 'Fresh Quiz' })]);
 
     renderWithProviders(<NewExamSessionPage />);
+    await screen.findByRole('heading', { name: 'Session details' });
+    await fillDetails();
+    await userEvent.click(screen.getByRole('button', { name: /next: quizzes/i }));
 
-    await screen.findByText('Already Scheduled Quiz');
-    expect(screen.getByText(/fresh quiz/i)).toBeInTheDocument();
-    // Only the unscheduled quiz is pickable — exactly one radio input.
-    expect(screen.getAllByRole('radio')).toHaveLength(1);
-    expect(screen.getByRole('radio', { name: /fresh quiz/i })).toBeInTheDocument();
+    expect(await screen.findByText('Already Scheduled Quiz')).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+    expect(screen.getByRole('checkbox', { name: /fresh quiz/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /open session/i })).toBeInTheDocument();
   });
 
-  it('shows an empty state when there are no approved quizzes to schedule', async () => {
+  it('shows an empty state on the quizzes step when there are no approved quizzes', async () => {
     signInAsAdmin();
     setMockExamSessions([]);
     setMockQuizzes([]);
 
     renderWithProviders(<NewExamSessionPage />);
+    await screen.findByRole('heading', { name: 'Session details' });
+    await fillDetails();
+    await userEvent.click(screen.getByRole('button', { name: /next: quizzes/i }));
 
-    expect(await screen.findByText(/no approved quizzes/i)).toBeInTheDocument();
-  });
-
-  it('shows a validation error when required fields are missing after picking a quiz', async () => {
-    signInAsAdmin();
-    setMockExamSessions([]);
-    setMockQuizzes([makeQuiz()]);
-
-    renderWithProviders(<NewExamSessionPage />);
-
-    await userEvent.click(await screen.findByRole("radio"));
-    await userEvent.clear(screen.getByLabelText(/^name/i));
-
-    await userEvent.click(screen.getByRole('button', { name: /create.*attach quiz/i }));
-
-    expect(await screen.findAllByRole('alert')).not.toHaveLength(0);
+    expect(await screen.findByText(/no approved quizzes yet/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /next: review/i })).toBeDisabled();
   });
 });
 
@@ -244,7 +298,7 @@ describe('Exam Session detail', () => {
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    expect(await screen.findByText('Midterm Session')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Midterm Session' })).toBeInTheDocument();
     expect(screen.getAllByText('Draft').length).toBeGreaterThan(0);
     expect(await screen.findByText('Approved Quiz')).toBeInTheDocument();
   });
@@ -258,7 +312,7 @@ describe('Exam Session detail', () => {
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(screen.getByText('No quizzes attached yet.')).toBeInTheDocument();
 
     const select = screen.getByLabelText(/attach a quiz/i);
@@ -294,7 +348,7 @@ describe('Exam Session detail', () => {
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /^reschedule$/i }));
 
     const dialog = await screen.findByRole('dialog');
@@ -316,7 +370,7 @@ describe('Exam Session detail', () => {
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /^reschedule$/i }));
 
     const dialog = await screen.findByRole('dialog');
@@ -339,7 +393,7 @@ describe('Exam Session detail', () => {
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /check conflicts/i }));
 
     expect(await screen.findByText(/1 hard conflict/i)).toBeInTheDocument();

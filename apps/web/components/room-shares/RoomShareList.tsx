@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Alert, Badge, Button, Card, EmptyState, ErrorState, Modal, SkeletonText, Textarea } from '@/components/ui';
+import { Inbox } from 'lucide-react';
+import { Alert, Badge, Button, Card, ErrorState, Modal, SkeletonText, Textarea, cn } from '@/components/ui';
 import type { BadgeColor } from '@/components/ui/Badge';
 import { useRoomShares } from '@/lib/queries/useRoomShares';
 import { useAcceptRoomShare, useDeclineRoomShare } from '@/lib/mutations/useRoomShareMutations';
@@ -17,12 +18,89 @@ const STATUS: Record<RoomShareStatus, { label: string; color: BadgeColor }> = {
   CANCELLED: { label: 'Closed', color: 'neutral' },
 };
 
+type Filter = 'ALL' | RoomShareStatus;
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: 'ALL', label: 'All' },
+  { value: 'PENDING', label: 'Waiting' },
+  { value: 'ACCEPTED', label: 'Agreed' },
+  { value: 'DECLINED', label: 'Declined' },
+  { value: 'CANCELLED', label: 'Closed' },
+];
+
+function FilterChips({ value, onChange, label }: { value: Filter; onChange: (f: Filter) => void; label: string }) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-1">
+      {FILTERS.map((f) => (
+        <button
+          key={f.value}
+          type="button"
+          aria-pressed={value === f.value}
+          onClick={() => onChange(f.value)}
+          className={cn(
+            'h-7 rounded px-2.5 text-xs font-medium',
+            value === f.value ? 'bg-primary-900 text-white' : 'bg-neutral-100 text-text-muted hover:text-text',
+          )}
+        >
+          {f.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function RoomTile({ share, own, strong }: { share: RoomShare; own?: boolean; strong?: boolean }) {
+  return (
+    <div
+      className={cn(
+        'flex w-28 shrink-0 flex-col items-center rounded-lg px-3 py-2 text-center',
+        strong
+          ? 'bg-primary-900 text-white'
+          : share.status === 'DECLINED' || share.status === 'CANCELLED'
+            ? 'bg-neutral-100 text-text'
+            : 'bg-primary-50 text-primary-900',
+      )}
+    >
+      <span className="text-[10px] font-semibold uppercase tracking-wide opacity-80">{own ? 'Your room' : 'Room'}</span>
+      <span className="font-mono text-xl font-semibold">{share.room.roomNumber}</span>
+      <span className="text-[11px] opacity-80">{share.room.capacity} cap</span>
+    </div>
+  );
+}
+
+function OverlapPill({ share }: { share: RoomShare }) {
+  return (
+    <span className="rounded bg-info-bg px-2 py-0.5 font-mono text-xs text-info-text">
+      Overlap: {share.startTime.slice(0, 5)} – {share.endTime.slice(0, 5)}
+    </span>
+  );
+}
+
+function EmptyCard({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="flex flex-col items-center gap-1 rounded-xl border border-border bg-surface px-6 py-8 text-center">
+      <Inbox size={20} className="text-text-muted" aria-hidden="true" />
+      <p className="text-sm font-semibold text-text">{title}</p>
+      <p className="text-xs text-text-muted">{text}</p>
+    </div>
+  );
+}
+
+const quizLine = (q: RoomShare['requesterQuiz']) => (q.subject ? `${q.subject.code} · ${q.subject.name} — ${q.title}` : `“${q.title}”`);
+const decided = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+
+/** "A-101" when the room number already names it (no "Block A-A-101"), else "B-107". */
 export function roomLabel(share: Pick<RoomShare, 'room'>): string {
-  return `${share.room.building}-${share.room.roomNumber}`;
+  return /[a-z]/i.test(share.room.roomNumber) ? share.room.roomNumber : `${share.room.building}-${share.room.roomNumber}`;
 }
 
 function when(share: RoomShare): string {
-  return `${share.shareDate.slice(0, 10)}, ${formatTime(share.startTime)}–${formatTime(share.endTime)}`;
+  const day = new Date(`${share.shareDate.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  return `${day} · ${formatTime(share.startTime)} – ${formatTime(share.endTime)}`;
 }
 
 /**
@@ -40,8 +118,15 @@ export function RoomShareList() {
   const [confirmAll, setConfirmAll] = useState(false);
   const [acceptingAll, setAcceptingAll] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [inFilter, setInFilter] = useState<Filter>('ALL');
+  const [outFilter, setOutFilter] = useState<Filter>('ALL');
 
-  if (sharesQuery.isLoading) return <Card><SkeletonText lines={4} /></Card>;
+  if (sharesQuery.isLoading)
+    return (
+      <Card>
+        <SkeletonText lines={4} />
+      </Card>
+    );
   if (sharesQuery.isError) {
     return <ErrorState description={mapError(sharesQuery.error).description} onRetry={() => sharesQuery.refetch()} />;
   }
@@ -92,8 +177,10 @@ export function RoomShareList() {
     }
   }
 
+  const filtered = (list: RoomShare[], f: Filter) => (f === 'ALL' ? list : list.filter((s) => s.status === f));
+
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       {notice && (
         <Alert key={notice} color="success" dismissible>
           {notice}
@@ -105,91 +192,138 @@ export function RoomShareList() {
         </Alert>
       )}
 
-      <Card
-        header={
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-text">Asking to share your rooms</h2>
+      <section aria-label="Asking to share your rooms" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-text">
+            Asking to share your rooms
+            <span className="rounded-full bg-primary-900 px-2 font-mono text-xs text-white">{incoming.length}</span>
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
             {pendingIncoming.length > 1 && (
               <Button size="sm" onClick={() => setConfirmAll(true)} disabled={acceptingAll || accept.isPending}>
                 Accept all ({pendingIncoming.length})
               </Button>
             )}
+            <FilterChips value={inFilter} onChange={setInFilter} label="Filter incoming requests" />
           </div>
-        }
-        padding="dense"
-      >
+        </div>
         {incoming.length === 0 ? (
-          <EmptyState title="No requests" description="When another faculty member wants to hold their exam in a room your quiz uses, it shows here." />
+          <EmptyCard
+            title="No room share requests for your rooms"
+            text="When another faculty member asks to share one of your rooms, it appears here."
+          />
         ) : (
-          <ul className="flex flex-col divide-y divide-border" data-testid="incoming-shares">
-            {incoming.map((s) => (
-              <li key={s.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm">
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-text">{s.requesterName}</span>
+          <ul className="flex flex-col gap-3" data-testid="incoming-shares">
+            {filtered(incoming, inFilter).map((s) => (
+              <li key={s.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface p-4 shadow-sm">
+                <RoomTile share={s} own strong={s.status === 'PENDING'} />
+                <div className="min-w-0 flex-1 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-text">{s.requesterName}</span>
                     <Badge color={STATUS[s.status].color}>{STATUS[s.status].label}</Badge>
+                    <OverlapPill share={s} />
                   </div>
-                  <p className="text-text">
-                    wants to hold &ldquo;{s.requesterQuiz.title}&rdquo; ({s.seatsRequested} seats) in <strong>{roomLabel(s)}</strong>, which
-                    your quiz &ldquo;{s.ownerQuiz.title}&rdquo; uses.
+                  <p className="mt-1 text-text">
+                    {quizLine(s.requesterQuiz)} wants {s.seatsRequested} seats in <strong className="font-mono">{roomLabel(s)}</strong>, which your
+                    quiz &ldquo;{s.ownerQuiz.title}&rdquo; uses.
                   </p>
-                  <p className="text-text-muted">{when(s)} · room has {s.room.capacity} seats</p>
-                  {s.status === 'DECLINED' && s.declineReason && <p className="text-text-muted">Your reason: {s.declineReason}</p>}
+                  <p className="font-mono text-xs text-text-muted">{when(s)}</p>
+                  {s.status === 'ACCEPTED' && (
+                    <p className="mt-1 text-xs text-success-text">Seats are first come, first served when seating is generated.</p>
+                  )}
+                  {s.status === 'DECLINED' && s.declineReason && <p className="mt-1 text-xs text-danger-text">Your reason: {s.declineReason}</p>}
                 </div>
-                {s.status === 'PENDING' && (
+                {s.status === 'PENDING' ? (
                   <div className="flex gap-2">
-                    <Button variant="secondary" onClick={() => { setDeclining(s); setReason(''); }} disabled={acceptingAll}>
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setDeclining(s);
+                        setReason('');
+                      }}
+                      disabled={acceptingAll}
+                    >
                       Decline
                     </Button>
                     <Button onClick={() => onAccept(s)} loading={accept.isPending && accept.variables === s.id} disabled={acceptingAll}>
-                      Accept
+                      Agree to share
                     </Button>
                   </div>
+                ) : (
+                  s.decidedAt && (
+                    <span className="text-xs text-text-muted">
+                      {STATUS[s.status].label} on {decided(s.decidedAt)}
+                    </span>
+                  )
                 )}
               </li>
             ))}
           </ul>
         )}
-      </Card>
+      </section>
 
-      <Card header={<h2 className="text-sm font-semibold text-text">Your requests to share</h2>} padding="dense">
+      <section aria-label="Your requests to share" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-text">
+            Your requests to share
+            <span className="rounded-full bg-neutral-100 px-2 font-mono text-xs text-text-muted">{outgoing.length}</span>
+          </h2>
+          <FilterChips value={outFilter} onChange={setOutFilter} label="Filter your requests" />
+        </div>
         {outgoing.length === 0 ? (
-          <EmptyState title="No requests" description="If you pick a room another faculty member's quiz already uses, they are asked when you submit." />
+          <EmptyCard
+            title="You haven't asked to share any rooms"
+            text="If you pick a room another faculty member's quiz already uses, they are asked when you submit."
+          />
         ) : (
-          <ul className="flex flex-col divide-y divide-border" data-testid="outgoing-shares">
-            {outgoing.map((s) => (
-              <li key={s.id} className="flex flex-col gap-1 py-3 text-sm">
-                <div className="flex items-center gap-2">
-                  <Link href={`/faculty/quizzes/${s.requesterQuiz.id}`} className="font-medium text-primary hover:underline">
-                    {s.requesterQuiz.title}
-                  </Link>
-                  <Badge color={STATUS[s.status].color}>{STATUS[s.status].label}</Badge>
+          <ul className="flex flex-col gap-3" data-testid="outgoing-shares">
+            {filtered(outgoing, outFilter).map((s) => (
+              <li key={s.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface p-4 shadow-sm">
+                <RoomTile share={s} />
+                <div className="min-w-0 flex-1 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-text">Requested from {s.ownerName}</span>
+                    <Badge color={STATUS[s.status].color}>{STATUS[s.status].label}</Badge>
+                    <OverlapPill share={s} />
+                  </div>
+                  <p className="mt-1">
+                    <Link href={`/faculty/quizzes/${s.requesterQuiz.id}`} className="font-medium text-primary-800 hover:underline">
+                      {quizLine(s.requesterQuiz)}
+                    </Link>{' '}
+                    · {s.seatsRequested} seats · shared with &ldquo;{s.ownerQuiz.title}&rdquo;
+                  </p>
+                  <p className="text-text">
+                    {s.status === 'PENDING'
+                      ? `Waiting for ${s.ownerName} to agree to share ${roomLabel(s)}.`
+                      : s.status === 'ACCEPTED'
+                        ? `${s.ownerName} agreed to share ${roomLabel(s)}.`
+                        : s.status === 'DECLINED'
+                          ? `${s.ownerName} declined to share ${roomLabel(s)}${s.declineReason ? `: ${s.declineReason}` : '.'}`
+                          : `Request for ${roomLabel(s)} closed.`}
+                  </p>
+                  <p className="font-mono text-xs text-text-muted">{when(s)}</p>
                 </div>
-                <p className="text-text">
-                  {s.status === 'PENDING'
-                    ? `Waiting for ${s.ownerName} to agree to share ${roomLabel(s)}.`
-                    : s.status === 'ACCEPTED'
-                      ? `${s.ownerName} agreed to share ${roomLabel(s)}.`
-                      : s.status === 'DECLINED'
-                        ? `${s.ownerName} declined to share ${roomLabel(s)}${s.declineReason ? `: ${s.declineReason}` : '.'}`
-                        : `Request for ${roomLabel(s)} closed.`}
-                </p>
-                <p className="text-text-muted">{when(s)} · {s.seatsRequested} seats · shared with &ldquo;{s.ownerQuiz.title}&rdquo;</p>
               </li>
             ))}
           </ul>
         )}
-      </Card>
+      </section>
 
       <Modal
         open={confirmAll}
-        onOpenChange={(open) => { if (!open && !acceptingAll) setConfirmAll(false); }}
+        onOpenChange={(open) => {
+          if (!open && !acceptingAll) setConfirmAll(false);
+        }}
         title={`Accept all ${pendingIncoming.length} requests?`}
         description="Each faculty member's quiz will share the room with yours at the listed time."
         footer={
           <>
-            <Button variant="secondary" onClick={() => setConfirmAll(false)} disabled={acceptingAll}>Cancel</Button>
-            <Button onClick={onAcceptAll} loading={acceptingAll}>Accept all</Button>
+            <Button variant="secondary" onClick={() => setConfirmAll(false)} disabled={acceptingAll}>
+              Cancel
+            </Button>
+            <Button onClick={onAcceptAll} loading={acceptingAll}>
+              Accept all
+            </Button>
           </>
         }
       >
@@ -204,13 +338,19 @@ export function RoomShareList() {
 
       <Modal
         open={!!declining}
-        onOpenChange={(open) => { if (!open) setDeclining(null); }}
+        onOpenChange={(open) => {
+          if (!open) setDeclining(null);
+        }}
         title="Decline sharing this room?"
         description={declining ? `${declining.requesterName}'s quiz goes back to choosing another room. They will see your reason.` : undefined}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setDeclining(null)} disabled={decline.isPending}>Cancel</Button>
-            <Button variant="destructive" onClick={onDecline} loading={decline.isPending} disabled={!reason.trim()}>Decline</Button>
+            <Button variant="secondary" onClick={() => setDeclining(null)} disabled={decline.isPending}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={onDecline} loading={decline.isPending} disabled={!reason.trim()}>
+              Decline
+            </Button>
           </>
         }
       >

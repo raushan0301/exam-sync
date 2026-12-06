@@ -57,7 +57,12 @@ export interface ListQuizzesParams {
  * exam-sessions.service.ts.
  */
 export interface QuizWithSchedule extends Quiz {
-  examSession: { id: string; status: string } | null;
+  examSession: { id: string; status: string; name: string; sessionDate: Date } | null;
+  /** REJECTED rows only: the admin's reason from the latest rejection. */
+  rejectionReason: string | null;
+  /** For list cards: the quiz's subject and its batches as "year section/subsection" labels. */
+  subject: { code: string; name: string };
+  batchLabels: string[];
   /** Rooms this quiz asked to share where the other faculty hasn't answered yet (admin can't approve until they do). */
   waitingForShare: { ownerName: string; room: string }[];
 }
@@ -81,7 +86,7 @@ export interface QuizAllocatedRoom {
  * are the real, booked rooms.
  */
 export interface QuizDetail extends Quiz {
-  examSession: { id: string; status: string; rooms: QuizAllocatedRoom[] } | null;
+  examSession: { id: string; status: string; name: string; sessionDate: Date; startTime: Date; endTime: Date; rooms: QuizAllocatedRoom[] } | null;
   /** Seats currently held for this quiz (approved, rooms not allocated yet) — main rooms and, when locked, the backup. */
   roomHolds: QuizRoomHold[];
   /** Requests to share a room with another faculty's quiz — this quiz asking (OUTGOING) or being asked (INCOMING). */
@@ -226,6 +231,10 @@ export class QuizzesService {
           select: {
             id: true,
             status: true,
+            name: true,
+            sessionDate: true,
+            startTime: true,
+            endTime: true,
             allocatedRooms: { select: { allocatedCapacity: true, room: true } },
           },
         },
@@ -236,6 +245,10 @@ export class QuizzesService {
       ? {
           id: attachment.examSession.id,
           status: attachment.examSession.status,
+          name: attachment.examSession.name,
+          sessionDate: attachment.examSession.sessionDate,
+          startTime: attachment.examSession.startTime,
+          endTime: attachment.examSession.endTime,
           rooms: attachment.examSession.allocatedRooms.map((r) => ({
             id: r.room.id,
             building: r.room.building,
@@ -317,12 +330,16 @@ export class QuizzesService {
       ...cursorFindManyArgs(params.cursor, limit),
       where,
       orderBy: { createdAt: 'asc' },
+      include: {
+        subject: { select: { code: true, name: true } },
+        batches: { select: { batch: { select: { year: true, section: true, subsection: true } } } },
+      },
     });
 
     const attachments = rows.length
       ? await this.prisma.examSessionQuiz.findMany({
           where: { quizId: { in: rows.map((q) => q.id) }, isActiveAttachment: true },
-          select: { quizId: true, examSession: { select: { id: true, status: true } } },
+          select: { quizId: true, examSession: { select: { id: true, status: true, name: true, sessionDate: true } } },
         })
       : [];
     const examSessionByQuizId = new Map(attachments.map((a) => [a.quizId, a.examSession]));
@@ -345,10 +362,23 @@ export class QuizzesService {
       waitingByQuizId.set(w.requesterQuizId, list);
     }
 
-    const enriched: QuizWithSchedule[] = rows.map((q) => ({
+    const rejectedIds = rows.filter((q) => q.status === QuizStatus.REJECTED).map((q) => q.id);
+    const rejections = rejectedIds.length
+      ? await this.prisma.quizApprovalHistory.findMany({
+          where: { quizId: { in: rejectedIds }, newStatus: QuizStatus.REJECTED },
+          orderBy: { createdAt: 'desc' },
+          select: { quizId: true, reason: true },
+        })
+      : [];
+    const rejectionByQuizId = new Map<string, string | null>();
+    for (const r of rejections ?? []) if (!rejectionByQuizId.has(r.quizId)) rejectionByQuizId.set(r.quizId, r.reason);
+
+    const enriched: QuizWithSchedule[] = rows.map(({ batches, ...q }) => ({
       ...q,
+      batchLabels: batches.map(({ batch }) => `${batch.year} ${batch.section}${batch.subsection && batch.subsection !== batch.section ? `/${batch.subsection}` : ''}`),
       examSession: examSessionByQuizId.get(q.id) ?? null,
       waitingForShare: waitingByQuizId.get(q.id) ?? [],
+      rejectionReason: rejectionByQuizId.get(q.id) ?? null,
     }));
 
     return toPaginatedResult(enriched, limit);

@@ -17,8 +17,7 @@ export const queryKeys = {
   incidentHistory: (id: string) => ['incidents', 'history', id] as const,
   navCounts: ['nav-counts'] as const,
   roomShares: ['room-shares'] as const,
-  notifications: (params?: Record<string, string | undefined>) =>
-    ['notifications', 'list', params ?? {}] as const,
+  notifications: (params?: Record<string, string | undefined>) => ['notifications', 'list', params ?? {}] as const,
   reportJob: (id: string) => ['report-jobs', 'detail', id] as const,
   auditLogs: (params?: Record<string, string | undefined>) => ['audit-logs', 'list', params ?? {}] as const,
 
@@ -32,21 +31,24 @@ export const queryKeys = {
 
   examSessions: (params?: Record<string, string | undefined>) => ['exam-sessions', 'list', params ?? {}] as const,
   examSession: (id: string) => ['exam-sessions', 'detail', id] as const,
+  examSessionOverview: (id: string) => ['exam-sessions', 'detail', id, 'overview'] as const,
+  examSessionLive: (id: string) => ['exam-sessions', 'detail', id, 'live'] as const,
+  examSessionBoard: (params: Record<string, string | undefined>) => ['exam-sessions', 'board', params] as const,
   roomRequests: (params?: Record<string, string | undefined>) => ['room-requests', 'list', params ?? {}] as const,
   roomRequest: (id: string) => ['room-requests', 'detail', id] as const,
-  extraRooms: (examSessionId: string, emptyColumns?: boolean) => ['exam-sessions', examSessionId, 'rooms', 'extra', emptyColumns ?? 'default'] as const,
+  extraRooms: (examSessionId: string, emptyColumns?: boolean) =>
+    ['exam-sessions', examSessionId, 'rooms', 'extra', emptyColumns ?? 'default'] as const,
   suspensionRequests: (params?: Record<string, string | undefined>) => ['suspension-requests', 'list', params ?? {}] as const,
   examSessionConflicts: (id: string) => ['exam-sessions', 'conflicts', id] as const,
-  examSessionRoster: (id: string, params?: Record<string, string | undefined>) =>
-    ['exam-sessions', 'roster', id, params ?? {}] as const,
+  examSessionRoster: (id: string, params?: Record<string, string | undefined>) => ['exam-sessions', 'roster', id, params ?? {}] as const,
+  examSessionRosterCandidates: (id: string, quizId: string) => ['exam-sessions', 'roster', id, 'candidates', quizId] as const,
 
   rooms: (params?: Record<string, string | undefined>) => ['rooms', 'list', params ?? {}] as const,
   room: (id: string) => ['rooms', 'detail', id] as const,
   availableRooms: (params?: Record<string, string | undefined>) => ['rooms', 'available', params ?? {}] as const,
   roomSuggestions: (examSessionId: string, emptyColumns = false) => ['exam-sessions', examSessionId, 'rooms', 'suggest', emptyColumns] as const,
   roomAvailabilityPreview: (examSessionId: string) => ['exam-sessions', examSessionId, 'rooms', 'preview'] as const,
-  roomsAvailabilityCalendar: (params?: Record<string, string | undefined>) =>
-    ['rooms', 'availability-calendar', params ?? {}] as const,
+  roomsAvailabilityCalendar: (params?: Record<string, string | undefined>) => ['rooms', 'availability-calendar', params ?? {}] as const,
   roomSeats: (roomId: string) => ['rooms', 'seats', roomId] as const,
   roomAvailabilityBlocks: (roomId: string, params?: Record<string, string | undefined>) =>
     ['rooms', 'availability-blocks', roomId, params ?? {}] as const,
@@ -55,6 +57,7 @@ export const queryKeys = {
     ['faculty-assignments', 'list', facultyId, params ?? {}] as const,
 
   seatingPlan: (id: string) => ['seating-plans', 'detail', id] as const,
+  invigilatorCandidates: (sessionId: string) => ['exam-sessions', 'invigilators', sessionId, 'candidates'] as const,
   currentSeatingPlan: (sessionId: string, roomId: string) => ['seating-plans', 'current', sessionId, roomId] as const,
   seatingJob: (id: string) => ['seating-jobs', 'detail', id] as const,
 

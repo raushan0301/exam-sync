@@ -66,11 +66,18 @@ describe('QuizApprovalHistoryService — BR-013 append-only ledger', () => {
   });
 
   it('lists a quiz\'s history in chronological order', async () => {
-    prisma.quizApprovalHistory.findMany.mockResolvedValue([{ id: 'h1' }, { id: 'h2' }]);
-    await expect(service.listForQuiz('q1')).resolves.toEqual([{ id: 'h1' }, { id: 'h2' }]);
+    prisma.quizApprovalHistory.findMany.mockResolvedValue([
+      { id: 'h1', actor: { faculty: { name: 'Dr. Sharma' } } },
+      { id: 'h2', actor: { faculty: null } },
+    ]);
+    await expect(service.listForQuiz('q1')).resolves.toEqual([
+      { id: 'h1', actorName: 'Dr. Sharma' },
+      { id: 'h2', actorName: 'Admin' },
+    ]);
     expect(prisma.quizApprovalHistory.findMany).toHaveBeenCalledWith({
       where: { quizId: 'q1' },
       orderBy: { createdAt: 'asc' },
+      include: { actor: { select: { faculty: { select: { name: true } } } } },
     });
   });
 

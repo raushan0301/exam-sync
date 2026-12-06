@@ -65,6 +65,10 @@ export interface RoomAvailabilityPreview {
   strategy: string | null;
   /** Quiz-stage only — eligible students (by enrollment) already ASSIGNED elsewhere at an overlapping time (BR-019), checked against the quiz's preferred_date/preferred_time so this surfaces BEFORE approval, not only later when actually attaching to a real exam session. Always [] for the exam-session-stage preview (real ASSIGNED students are what's being checked there in the first place). */
   studentConflicts: StudentScheduleConflict[];
+  /** Exam-session stage only: who asked for the rooms (the session's faculty owner). */
+  requesterName?: string | null;
+  /** Exam-session stage only: students who need a seat (ASSIGNED, not detained). */
+  totalStudents?: number;
 }
 
 interface StudentGroup {
@@ -216,11 +220,20 @@ export class RoomAllocationService {
       );
     }
 
-    const attached = await this.prisma.examSessionQuiz.findMany({
-      where: { examSessionId, isActiveAttachment: true },
-      select: { quizId: true },
-    });
-    return this.buildAvailabilityPreview(
+    const [attached, totalStudents, owner] = await Promise.all([
+      this.prisma.examSessionQuiz.findMany({
+        where: { examSessionId, isActiveAttachment: true },
+        select: { quizId: true },
+      }),
+      this.prisma.quizStudentAssignment.count({
+        where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
+      }),
+      this.prisma.examSession.findUnique({
+        where: { id: examSessionId },
+        select: { createdByAdmin: { select: { faculty: { select: { name: true } } } } },
+      }),
+    ]);
+    const preview = await this.buildAvailabilityPreview(
       examSessionId,
       attached.map((a) => a.quizId),
       session.requestedRoomIds,
@@ -231,6 +244,7 @@ export class RoomAllocationService {
       session.endTime,
       session.emptyColumnsPlanned === true,
     );
+    return { ...preview, requesterName: owner?.createdByAdmin?.faculty?.name ?? null, totalStudents };
   }
 
   /**

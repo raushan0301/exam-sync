@@ -1,5 +1,7 @@
 'use client';
 
+import type { ReactNode } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { SharedRoomNote } from './SharedRoomNote';
 import { Button, Checkbox, SearchableSelect } from '@/components/ui';
 import type { AvailableRoomOption, SavedRoomStatus } from '@/lib/queries/types';
@@ -14,6 +16,8 @@ export interface RoomPickerProps {
   onChangeBackupRoomId: (id: string) => void;
   /** What happened to each room saved in the request (from the suggestions response) — names vanished or shrunk rooms. */
   savedRooms?: SavedRoomStatus[];
+  /** Rooms the chosen plan suggests — shown as unticked cards next to the request's own rooms. */
+  suggestedRoomIds?: string[];
 }
 
 /** Rooms in the request that can no longer be used at all at this time — the request can't be saved until they're removed. */
@@ -57,26 +61,18 @@ export function nearestFreeRoom(
   seatsNeeded: number,
 ): AvailableRoomOption | undefined {
   if (candidates.length === 0) return undefined;
-  const distance = (r: AvailableRoomOption) =>
-    near ? (r.building === near.building ? 0 : 1000) + Math.abs(r.floor - near.floor) : 0;
+  const distance = (r: AvailableRoomOption) => (near ? (r.building === near.building ? 0 : 1000) + Math.abs(r.floor - near.floor) : 0);
   const best = Math.min(...candidates.map(distance));
   const closest = candidates.filter((r) => distance(r) === best);
   const fitting = closest.filter((r) => r.capacity >= seatsNeeded).sort((a, b) => a.capacity - b.capacity);
   return fitting[0] ?? [...closest].sort((a, b) => b.capacity - a.capacity)[0];
 }
 
-function roomLabel(r: AvailableRoomOption) {
-  return `${r.building} · Room ${r.roomNumber} (capacity ${r.capacity})`;
+/** Full seats of the room: what is free for this request plus what other exams hold at this time. */
+function fullCapacity(r: AvailableRoomOption): number {
+  return r.capacity + (r.sharedWith ?? []).reduce((sum, h) => sum + h.seats, 0);
 }
 
-/**
- * Manual room picker shared by the quiz-stage and exam-session-stage
- * room-request panels: a live seats-selected/needed counter, a checklist
- * of the rooms a strategy suggested, a "+ Add another room" dropdown
- * offering EVERY available room (not just the suggested subset) so the
- * faculty can build any combination by hand, and a backup-room dropdown
- * offering any room not already selected as a primary.
- */
 /** "40 seats", or "30 seats left · shared, needs Dr A's OK" for a room another faculty's exam uses at this time. */
 function seatHint(r: AvailableRoomOption): string {
   if (!r.sharedWith || r.sharedWith.length === 0) return `${r.capacity} seats`;
@@ -84,7 +80,22 @@ function seatHint(r: AvailableRoomOption): string {
   return `${r.capacity} seats left · shared${owners.length > 0 ? `, needs ${owners.join(' & ')}'s OK` : ''}`;
 }
 
-export function RoomPicker({ allRooms, totalStudents, roomIds, onChangeRoomIds, backupRoomId, onChangeBackupRoomId, savedRooms = [] }: RoomPickerProps) {
+/**
+ * Manual room picker shared by the quiz-stage and exam-session-stage room-request panels: a capacity meter
+ * ("182 students need seats · 160 of 182 covered", green once everyone has a seat), the rooms as cards with a
+ * checkbox (the request's rooms plus whatever the chosen plan suggests), a "+ Add another room" search over EVERY
+ * available room, and an optional backup room.
+ */
+export function RoomPicker({
+  allRooms,
+  totalStudents,
+  roomIds,
+  onChangeRoomIds,
+  backupRoomId,
+  onChangeBackupRoomId,
+  savedRooms = [],
+  suggestedRoomIds = [],
+}: RoomPickerProps) {
   const savedById = new Map(savedRooms.map((r) => [r.roomId, r]));
   // A 0-capacity "room" (no active seats) can't hold anyone — exclude it from every picker so it never shows up as a dead-end choice.
   const usableRooms = allRooms.filter((r) => r.capacity > 0);
@@ -96,8 +107,19 @@ export function RoomPicker({ allRooms, totalStudents, roomIds, onChangeRoomIds, 
   const seated = Math.min(selectedCapacity, totalStudents);
   const remaining = Math.max(0, totalStudents - selectedCapacity);
   const spare = Math.max(0, selectedCapacity - totalStudents);
+  const percent = totalStudents === 0 ? 0 : Math.min(100, Math.round((seated / totalStudents) * 100));
 
+  // Cards: the request's rooms first, then the plan's other suggestions (unticked) so they are one click away.
+  const cardRooms = [
+    ...selectedRooms,
+    ...suggestedRoomIds
+      .filter((id) => !roomIds.includes(id) && id !== backupRoomId)
+      .map((id) => roomsById.get(id))
+      .filter((r): r is AvailableRoomOption => !!r),
+  ];
+  const cardIds = new Set(cardRooms.map((r) => r.roomId));
   const unselectedRooms = usableRooms.filter((r) => !roomIds.includes(r.roomId) && r.roomId !== backupRoomId);
+  const searchableRooms = unselectedRooms.filter((r) => !cardIds.has(r.roomId));
   // Saved rooms that other exams have since taken seats from — still usable, but smaller than when they were saved.
   const shrunk = selectedRooms
     .map((r) => savedById.get(r.roomId))
@@ -117,68 +139,93 @@ export function RoomPicker({ allRooms, totalStudents, roomIds, onChangeRoomIds, 
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1 rounded border border-border bg-surface-muted p-3">
-        <div className="flex items-center justify-between text-sm">
-          <span className="font-medium text-text">
-            {seated} of {totalStudents} students seated
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2 rounded-lg border border-border bg-neutral-50 p-4" data-testid="capacity-meter">
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <span className="font-semibold text-text">
+            {totalStudents} student{totalStudents === 1 ? '' : 's'} need seats · {seated} of {totalStudents} covered
           </span>
-          <span className="text-text-muted">{selectedCapacity} seat{selectedCapacity === 1 ? '' : 's'} selected across {roomIds.length} room{roomIds.length === 1 ? '' : 's'}</span>
+          <span className={`font-mono text-xs ${remaining === 0 ? 'text-success-text' : 'text-text-muted'}`}>{percent}%</span>
         </div>
-        <div className="h-2 w-full overflow-hidden rounded-full bg-surface">
+        <div
+          className="h-2 w-full overflow-hidden rounded-full bg-neutral-200"
+          role="progressbar"
+          aria-label="Students covered by the selected rooms"
+          aria-valuemin={0}
+          aria-valuemax={totalStudents}
+          aria-valuenow={seated}
+        >
           <div
-            className={`h-full rounded-full ${remaining === 0 ? 'bg-success-600' : 'bg-primary-600'}`}
-            style={{ width: `${totalStudents === 0 ? 0 : Math.min(100, (seated / totalStudents) * 100)}%` }}
+            className={`h-full rounded-full transition-all ${remaining === 0 ? 'bg-success-text' : 'bg-primary-600'}`}
+            style={{ width: `${percent}%` }}
           />
         </div>
-        {remaining > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-danger-text">
-              {remaining} student{remaining === 1 ? '' : 's'} still need a seat
-              {shrunk.length > 0 ? ' — some of your rooms now have fewer free seats than when you saved them' : ''} — add another room.
-            </p>
-            {suggestion && (
-              <Button size="sm" variant="secondary" onClick={() => addRoom(suggestion.roomId)} data-testid="add-nearest-room">
-                Add nearest free room: {suggestion.building}-{suggestion.roomNumber} ({suggestion.capacity} seats)
-              </Button>
-            )}
-          </div>
-        ) : spare > 0 ? (
-          <p className="text-xs text-text-muted">{spare} spare seat{spare === 1 ? '' : 's'} in the current selection.</p>
-        ) : (
-          <p className="text-xs text-success-text">Every student has a seat.</p>
-        )}
+        <p className="text-xs text-text-muted">
+          {selectedCapacity} seat{selectedCapacity === 1 ? '' : 's'} selected across {roomIds.length} room{roomIds.length === 1 ? '' : 's'}
+          {remaining === 0 && spare > 0 ? ` · ${spare} spare seat${spare === 1 ? '' : 's'} in the current selection.` : ''}
+          {remaining === 0 && spare === 0 && totalStudents > 0 ? ' · Every student has a seat.' : ''}
+        </p>
       </div>
 
-      <div className="flex flex-col gap-2 rounded border border-border p-3">
-        <p className="text-xs font-medium text-text-muted">Rooms in this request — untick to remove.</p>
-        {selectedRooms.length === 0 && missingRoomIds.length === 0 ? (
+      {remaining > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-bg px-4 py-3 text-sm text-warning-text">
+          <p className="flex items-start gap-2">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span>
+              <span className="font-medium">
+                {remaining} student{remaining === 1 ? '' : 's'} still need a seat
+              </span>
+              {shrunk.length > 0 ? ' — some of your rooms now have fewer free seats than when you saved them' : ''} — add another room.
+            </span>
+          </p>
+          {suggestion && (
+            <Button size="sm" variant="secondary" onClick={() => addRoom(suggestion.roomId)} data-testid="add-nearest-room">
+              Add nearest free room: {suggestion.building}-{suggestion.roomNumber} ({suggestion.capacity} seats)
+            </Button>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">Rooms in this request</p>
+        {cardRooms.length === 0 && missingRoomIds.length === 0 ? (
           <p className="text-sm text-text-muted">No rooms selected yet.</p>
         ) : (
-          <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
-            {selectedRooms.map((r) => (
-              <li key={r.roomId}>
-                <Checkbox label={roomLabel(r)} checked onChange={() => toggleRoom(r.roomId)} />
-                <ShrunkNote saved={savedById.get(r.roomId)} short={remaining > 0} />
-                <SharedRoomNote sharedWith={r.sharedWith} left={r.capacity} className="pl-7 text-xs text-info-text" />
-              </li>
+          <ul className="flex flex-col gap-2">
+            {cardRooms.map((r) => (
+              <RoomCard
+                key={r.roomId}
+                room={r}
+                checked={roomIds.includes(r.roomId)}
+                onToggle={() => toggleRoom(r.roomId)}
+                extra={
+                  <>
+                    <ShrunkNote saved={savedById.get(r.roomId)} short={remaining > 0} />
+                    <SharedRoomNote sharedWith={r.sharedWith} left={r.capacity} className="text-xs text-info-text" />
+                  </>
+                }
+              />
             ))}
             {missingRoomIds.map((id) => (
-              <li key={id} data-testid="unavailable-room">
+              <li
+                key={id}
+                data-testid="unavailable-room"
+                className="rounded-lg border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger-text"
+              >
                 <Checkbox label={`${unavailableRoomText(savedById.get(id))} — untick to remove it`} checked onChange={() => toggleRoom(id)} />
               </li>
             ))}
           </ul>
         )}
 
-        {unselectedRooms.length > 0 && (
+        {searchableRooms.length > 0 && (
           <SearchableSelect
             label="Add another room"
             value=""
             onChange={addRoom}
             placeholder={`Choose from all ${usableRooms.length} available rooms…`}
             searchPlaceholder="Search by building or room number…"
-            options={unselectedRooms.map((r) => ({ value: r.roomId, label: `Room ${r.roomNumber}`, group: r.building, hint: seatHint(r) }))}
+            options={searchableRooms.map((r) => ({ value: r.roomId, label: `Room ${r.roomNumber}`, group: r.building, hint: seatHint(r) }))}
           />
         )}
       </div>
@@ -199,6 +246,62 @@ export function RoomPicker({ allRooms, totalStudents, roomIds, onChangeRoomIds, 
   );
 }
 
+/** One room as a selectable card: code, where it is, its size, seats free for this request, and who else uses it. */
+function RoomCard({ room, checked, onToggle, extra }: { room: AvailableRoomOption; checked: boolean; onToggle: () => void; extra?: ReactNode }) {
+  const full = fullCapacity(room);
+  const usedByOthers = full - room.capacity;
+  const sharedTitles = [...new Set((room.sharedWith ?? []).map((h) => h.quizTitle))];
+  return (
+    <li>
+      <label
+        className={`flex cursor-pointer items-start gap-3 rounded-lg border px-4 py-3 text-sm transition-colors ${
+          checked ? 'border-primary-400 bg-primary-50' : 'border-border bg-surface hover:bg-neutral-50'
+        }`}
+      >
+        <input
+          type="checkbox"
+          className="mt-1 h-4 w-4 accent-primary-600"
+          checked={checked}
+          onChange={onToggle}
+          aria-label={`${room.building} · Room ${room.roomNumber} (capacity ${full})`}
+        />
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <span className="font-mono text-base font-semibold text-text">{room.roomNumber}</span>
+              <span className="text-xs text-text-muted">
+                {room.building} · {floorLabel(room.floor)}
+              </span>
+            </span>
+            <span className="font-mono text-sm font-semibold text-success-text">{room.capacity} free</span>
+          </span>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
+            <span>
+              Capacity: <span className="font-semibold text-text">{full}</span>
+            </span>
+            {sharedTitles.length > 0 && (
+              <span className="rounded-sm bg-info-bg px-1.5 py-0.5 font-medium text-info-text">
+                Shared with: {sharedTitles.slice(0, 2).join(', ')}
+                {sharedTitles.length > 2 ? ' and others' : ''} ({usedByOthers} seat{usedByOthers === 1 ? '' : 's'} used)
+              </span>
+            )}
+          </span>
+          {extra}
+        </span>
+      </label>
+    </li>
+  );
+}
+
+/** "Ground floor", "1st floor", "2nd floor", … */
+export function floorLabel(floor: number): string {
+  if (floor === 0) return 'Ground floor';
+  if (floor < 0) return `Basement ${-floor}`;
+  const mod100 = floor % 100;
+  const suffix = mod100 >= 11 && mod100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][floor % 10] ?? 'th');
+  return `${floor}${suffix} floor`;
+}
+
 /**
  * "B-107 — only 3 of its 42 seats are free (39 used by DBMS Quiz)": shown while the request is short of seats, for a
  * saved room other exams use seats in — that's why it holds fewer students than it could.
@@ -206,7 +309,7 @@ export function RoomPicker({ allRooms, totalStudents, roomIds, onChangeRoomIds, 
 function ShrunkNote({ saved, short }: { saved: SavedRoomStatus | undefined; short: boolean }) {
   if (!short || !saved || saved.heldBy.length === 0 || saved.freeSeats >= saved.fullSeats) return null;
   return (
-    <p className="pl-7 text-xs text-warning-text" data-testid="shrunk-room">
+    <p className="text-xs text-warning-text" data-testid="shrunk-room">
       {saved.building}-{saved.roomNumber} — only {saved.freeSeats} of its {saved.fullSeats} seats are free ({heldText(saved)}).
     </p>
   );

@@ -16,6 +16,21 @@ export function useMarkNotificationRead() {
     mutationFn: (id: string) => apiFetch<Notification | null>(`/me/notifications/${id}/read`, { method: 'PATCH' }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications', 'list'] });
+      // The sidebar's Notifications badge is the unread count from /me/nav-counts.
+      queryClient.invalidateQueries({ queryKey: ['nav-counts'] });
+    },
+  });
+}
+
+/** PATCH /me/notifications/read-all — marks every unread notification of the caller read. */
+export function useMarkAllNotificationsRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiFetch<{ updated: number }>('/me/notifications/read-all', { method: 'PATCH' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['notifications', 'list'] });
+      // The sidebar's Notifications badge is the unread count from /me/nav-counts.
+      queryClient.invalidateQueries({ queryKey: ['nav-counts'] });
     },
   });
 }

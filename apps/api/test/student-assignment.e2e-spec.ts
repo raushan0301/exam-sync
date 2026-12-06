@@ -618,4 +618,128 @@ describe('Student Assignment (e2e) — Phase 9', () => {
         .expect(404);
     });
   });
+
+  describe('Roster screen — candidates, bulk add, search/view/counts', () => {
+    it('lists eligible candidates by section, adds many at once and skips the ineligible', async () => {
+      const a = await createStudent(batchAId);
+      const b = await createStudent(batchAId);
+      const ineligible = await createStudent(batchAId);
+      await enrollStudent(a.id, batchAId);
+      await enrollStudent(b.id, batchAId);
+      const quiz = await createApprovedQuiz([batchAId]);
+      const session = await createSessionWithQuiz(quiz.id);
+
+      const before = await request(app.getHttpServer())
+        .get(`/exam-sessions/${session.id}/roster/candidates`)
+        .query({ quiz_id: quiz.id })
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .expect(200);
+      const ids = before.body.students.map((s: { id: string }) => s.id);
+      expect(ids).toEqual(expect.arrayContaining([a.id, b.id]));
+      expect(ids).not.toContain(ineligible.id);
+      expect(before.body.students.find((s: { id: string }) => s.id === a.id)).toEqual(
+        expect.objectContaining({ onRoster: false, batchId: batchAId, otherQuizTitle: null }),
+      );
+      expect(before.body.batches).toEqual([expect.objectContaining({ id: batchAId, onRoster: 0 })]);
+
+      const added = await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/roster`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ quiz_id: quiz.id, student_ids: [a.id, b.id, ineligible.id] })
+        .expect(200);
+      expect(added.body.added).toBe(2);
+      expect(added.body.already_on_roster).toBe(0);
+      expect(added.body.skipped).toEqual([expect.objectContaining({ student_id: ineligible.id, reason: 'NOT_ELIGIBLE' })]);
+
+      const again = await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/roster`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ quiz_id: quiz.id, student_ids: [a.id] })
+        .expect(200);
+      expect(again.body).toEqual({ added: 0, already_on_roster: 1, skipped: [] });
+
+      const after = await request(app.getHttpServer())
+        .get(`/exam-sessions/${session.id}/roster/candidates`)
+        .query({ quiz_id: quiz.id })
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .expect(200);
+      expect(after.body.students.find((s: { id: string }) => s.id === b.id).onRoster).toBe(true);
+    });
+
+    it('guards the new endpoints: ADMIN 403, unrelated faculty 404, bad input 400', async () => {
+      const quiz = await createApprovedQuiz([batchAId]);
+      const session = await createSessionWithQuiz(quiz.id);
+      const student = await createStudent(batchAId);
+
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/roster`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ quiz_id: quiz.id, student_ids: [student.id] })
+        .expect(403);
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/roster`)
+        .set('Authorization', `Bearer ${facultyBToken}`)
+        .send({ quiz_id: quiz.id, student_ids: [student.id] })
+        .expect(404);
+      await request(app.getHttpServer())
+        .get(`/exam-sessions/${session.id}/roster/candidates`)
+        .query({ quiz_id: quiz.id })
+        .set('Authorization', `Bearer ${facultyBToken}`)
+        .expect(404);
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/roster`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ quiz_id: quiz.id, student_ids: [] })
+        .expect(400);
+      await request(app.getHttpServer())
+        .get(`/exam-sessions/${session.id}/roster`)
+        .query({ view: 'everyone' })
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .expect(400);
+    });
+
+    it('filters by view and search text, returns chip counts and batch labels, ordered by roll number', async () => {
+      const a = await createStudent(batchAId);
+      const b = await createStudent(batchAId);
+      await enrollStudent(a.id, batchAId);
+      await enrollStudent(b.id, batchAId);
+      const quiz = await createApprovedQuiz([batchAId]);
+      const session = await createSessionWithQuiz(quiz.id);
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/roster`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ quiz_id: quiz.id, student_ids: [a.id, b.id] })
+        .expect(200);
+      await request(app.getHttpServer())
+        .post(`/exam-sessions/${session.id}/roster/detain`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ entries: [{ student_id: b.id, quiz_id: quiz.id }], reason: 'FEE_DUES' })
+        .expect(200);
+
+      const all = await request(app.getHttpServer())
+        .get(`/exam-sessions/${session.id}/roster`)
+        .query({ view: 'all' })
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .expect(200);
+      expect(all.body.counts).toEqual({ all: 2, active: 1, detained: 1, removed: 0 });
+      const rolls = all.body.items.map((r: { studentRollNumber: string }) => r.studentRollNumber);
+      expect(rolls).toEqual([...rolls].sort());
+      expect(all.body.items).toHaveLength(2);
+      expect(all.body.items[0]).toEqual(expect.objectContaining({ subjectCode: expect.any(String), batchLabel: expect.any(String), seat: null }));
+
+      const detained = await request(app.getHttpServer())
+        .get(`/exam-sessions/${session.id}/roster`)
+        .query({ view: 'detained' })
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(200);
+      expect(detained.body.items.map((r: { studentId: string }) => r.studentId)).toEqual([b.id]);
+
+      const searched = await request(app.getHttpServer())
+        .get(`/exam-sessions/${session.id}/roster`)
+        .query({ view: 'all', q: `${suffix}-${studentCounter - 1}` })
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .expect(200);
+      expect(searched.body.items.map((r: { studentId: string }) => r.studentId)).toEqual([a.id]);
+    });
+  });
 });

@@ -1,8 +1,12 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { ExamSessionsService } from './exam-sessions.service';
+import { ExamSessionOverviewService } from './exam-session-overview.service';
+import { ExamSessionBoardService } from './exam-session-board.service';
+import { ExamSessionLiveService } from './exam-session-live.service';
 import { CreateExamSessionDto } from './dto/create-exam-session.dto';
 import { RescheduleExamSessionDto } from './dto/reschedule-exam-session.dto';
 import { UpdateSessionQuizzesDto } from './dto/update-session-quizzes.dto';
+import { PreviewSessionConflictsDto } from './dto/preview-session-conflicts.dto';
 import { Roles } from '../../common/auth/roles.decorator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
@@ -21,7 +25,12 @@ import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
  */
 @Controller('exam-sessions')
 export class ExamSessionsController {
-  constructor(private readonly examSessionsService: ExamSessionsService) {}
+  constructor(
+    private readonly examSessionsService: ExamSessionsService,
+    private readonly overviewService: ExamSessionOverviewService,
+    private readonly boardService: ExamSessionBoardService,
+    private readonly liveService: ExamSessionLiveService,
+  ) {}
 
   /**
    * FACULTY only (ADMIN lost write access to the lifecycle entirely). No
@@ -36,11 +45,52 @@ export class ExamSessionsController {
     return this.examSessionsService.create(dto, actor);
   }
 
+  /** Dry-run conflict check for a session not created yet (the "New exam session" wizard's review step). Writes nothing. */
+  @Roles(ROLE.FACULTY)
+  @Post('conflict-preview')
+  @HttpCode(HttpStatus.OK)
+  conflictPreview(@Body() dto: PreviewSessionConflictsDto, @CurrentUser() actor: AuthenticatedUser) {
+    return this.examSessionsService.previewConflicts(dto, actor);
+  }
+
+  /**
+   * The Exam Sessions list page in one call: summary counts, one tab of enriched rows (cursor-paginated) and subject
+   * filter options. Same scoping as `GET /exam-sessions`. Declared before `:id` so "board" is not taken for an id.
+   */
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
+  @Get('board')
+  board(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('tab') tab?: string,
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+    @Query('subjectId') subjectId?: string,
+    @Query('range') range?: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.boardService.getBoard(actor, { tab, q, status, subjectId, range, cursor, limit: limit ? parseInt(limit, 10) : undefined });
+  }
+
   /** "scoped" per API_CONTRACT.md — resolved inside the service (ADMIN sees any session, unscoped; FACULTY sees a session iff they own/co-instruct an attached quiz). */
   @Roles(ROLE.ADMIN, ROLE.FACULTY)
   @Get(':id')
   findOne(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
     return this.examSessionsService.getDetail(id, actor);
+  }
+
+  /** Counts + recent activity for the session detail page's Overview — same scoping as `GET :id`. */
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
+  @Get(':id/overview')
+  overview(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.overviewService.getOverview(id, actor);
+  }
+
+  /** Exam-day monitor: per-room attendance counts, invigilators and incident counts, plus the newest incidents — same scoping as `GET :id`. */
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
+  @Get(':id/live')
+  live(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.liveService.getLive(id, actor);
   }
 
   /**
@@ -52,11 +102,7 @@ export class ExamSessionsController {
    */
   @Roles(ROLE.ADMIN, ROLE.FACULTY)
   @Get()
-  list(
-    @CurrentUser() actor: AuthenticatedUser,
-    @Query('cursor') cursor?: string,
-    @Query('limit') limit?: string,
-  ) {
+  list(@CurrentUser() actor: AuthenticatedUser, @Query('cursor') cursor?: string, @Query('limit') limit?: string) {
     return this.examSessionsService.list(actor, {
       cursor,
       limit: limit ? parseInt(limit, 10) : undefined,
@@ -66,22 +112,14 @@ export class ExamSessionsController {
   /** FACULTY only, ownership-gated inside the service (own-or-co-instruct at least one currently active attachment, except on a brand-new session's first attach). */
   @Roles(ROLE.FACULTY)
   @Patch(':id/quizzes')
-  updateQuizzes(
-    @Param('id') id: string,
-    @Body() dto: UpdateSessionQuizzesDto,
-    @CurrentUser() actor: AuthenticatedUser,
-  ) {
+  updateQuizzes(@Param('id') id: string, @Body() dto: UpdateSessionQuizzesDto, @CurrentUser() actor: AuthenticatedUser) {
     return this.examSessionsService.attachAndDetachQuizzes(id, dto, actor);
   }
 
   /** FACULTY only, ownership-gated inside the service (404 if the session exists but isn't theirs — mirrors quizzes.service.ts's own PATCH convention). */
   @Roles(ROLE.FACULTY)
   @Post(':id/reschedule')
-  reschedule(
-    @Param('id') id: string,
-    @Body() dto: RescheduleExamSessionDto,
-    @CurrentUser() actor: AuthenticatedUser,
-  ) {
+  reschedule(@Param('id') id: string, @Body() dto: RescheduleExamSessionDto, @CurrentUser() actor: AuthenticatedUser) {
     return this.examSessionsService.reschedule(id, dto, actor);
   }
 

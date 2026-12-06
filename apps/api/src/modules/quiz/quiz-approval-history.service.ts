@@ -52,10 +52,13 @@ export class QuizApprovalHistoryService {
     });
   }
 
-  async listForQuiz(quizId: string): Promise<QuizApprovalHistory[]> {
-    return this.prisma.quizApprovalHistory.findMany({
+  /** Oldest first, each row with `actorName`: the faculty's name, else "Admin" (an admin account has no faculty row). */
+  async listForQuiz(quizId: string): Promise<(QuizApprovalHistory & { actorName: string })[]> {
+    const rows = await this.prisma.quizApprovalHistory.findMany({
       where: { quizId },
       orderBy: { createdAt: 'asc' },
+      include: { actor: { select: { faculty: { select: { name: true } } } } },
     });
+    return rows.map(({ actor, ...row }) => ({ ...row, actorName: actor?.faculty?.name ?? 'Admin' }));
   }
 }

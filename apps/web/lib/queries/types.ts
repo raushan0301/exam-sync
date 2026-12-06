@@ -54,7 +54,13 @@ export interface Quiz {
    * the exam session this quiz is CURRENTLY actively attached to, if any.
    * `null`/absent means not yet scheduled (or its attachment was detached).
    */
-  examSession?: { id: string; status: ExamSessionStatus } | null;
+  examSession?: { id: string; status: ExamSessionStatus; name?: string; sessionDate?: string } | null;
+  /** List rows only, REJECTED quizzes: the admin's reason from the latest rejection. */
+  rejectionReason?: string | null;
+  /** List rows only: the quiz's subject. */
+  subject?: { code: string; name: string };
+  /** List rows only: batches as "year section/subsection" labels. */
+  batchLabels?: string[];
   /** List rows only: rooms this SUBMITTED quiz asked to share where the other faculty hasn't answered yet. */
   waitingForShare?: { ownerName: string; room: string }[];
 }
@@ -85,7 +91,16 @@ export interface QuizDetail extends Quiz {
   roomHolds?: QuizRoomHold[];
   /** Requests to share a room with another faculty's quiz — asked by this quiz (OUTGOING) or of it (INCOMING). */
   roomShares?: RoomShare[];
-  examSession: { id: string; status: ExamSessionStatus; rooms: QuizAllocatedRoom[] } | null;
+  examSession: {
+    id: string;
+    status: ExamSessionStatus;
+    /** Absent from older API builds. */
+    name?: string;
+    sessionDate?: string;
+    startTime?: string;
+    endTime?: string;
+    rooms: QuizAllocatedRoom[];
+  } | null;
 }
 
 export type QuizApprovalAction = 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RESUBMITTED' | 'SUSPENDED';
@@ -104,6 +119,8 @@ export interface QuizApprovalHistoryEntry {
   previousStatus: QuizStatus;
   newStatus: QuizStatus;
   createdAt: string;
+  /** The faculty's name, or "Admin" (absent from older API builds). */
+  actorName?: string;
 }
 
 export type IncidentStatus = 'OPEN' | 'UNDER_REVIEW' | 'ESCALATED' | 'RESOLVED' | 'DISMISSED';
@@ -146,10 +163,15 @@ export interface Incident {
   roomLabel: string | null;
   studentLabel: string | null;
   quizTitle: string | null;
+  /** Room number alone ("A-101"). */
+  roomNumber?: string | null;
+  seatLabel?: string | null;
+  reportedByName?: string | null;
+  resolvedAt?: string | null;
 }
 
 /**
- * `GET /incidents/{id}/history` row (ADMIN only) — verified against the
+ * `GET /incidents/{id}/history` row (ADMIN, or the FACULTY who reported it) — verified against the
  * Prisma `IncidentHistory` model: one row per transition, INCLUDING the
  * initial CREATE→OPEN row (BR-039), ordered by createdAt asc.
  */
@@ -320,6 +342,47 @@ export interface ExamSession {
   updatedAt: string;
 }
 
+export type ExamSessionBoardTab = 'upcoming' | 'today' | 'needs_action' | 'completed' | 'cancelled';
+
+export interface ExamSessionBoardRow {
+  id: string;
+  name: string;
+  sessionDate: string;
+  startTime: string;
+  endTime: string;
+  status: ExamSessionStatus;
+  subjects: { id: string; code: string; name: string }[];
+  quizCount: number;
+  roomCount: number;
+  studentCount: number;
+  /** Allocated rooms with a VALIDATED/FINALIZED seating plan. */
+  seatedRooms: number;
+  /** Allocated rooms with at least one invigilator. */
+  invigilatedRooms: number;
+  /** First room allocation requested and waiting on admin. */
+  roomsRequested: boolean;
+  pendingRoomRequest: boolean;
+  pendingSuspension: boolean;
+  ownerName: string | null;
+}
+
+/** `GET /exam-sessions/board` — the Exam Sessions list page (summary cards + one tab of rows + subject filter options). */
+export interface ExamSessionBoard {
+  summary: {
+    today: number;
+    todayInProgress: number;
+    /** "HH:MM" 24h wall clock of the next session today that has not started. */
+    todayNextStart: string | null;
+    needsAction: number;
+    waitingOnAdmin: number;
+    active: number;
+    completedThisMonth: number;
+  };
+  subjects: { id: string; code: string; name: string }[];
+  items: ExamSessionBoardRow[];
+  next_cursor: string | null;
+}
+
 /**
  * `GET /exam-sessions/{id}` response shape — verified against
  * `ExamSessionsService.getDetail`: the plain session row plus `quizzes`
@@ -346,6 +409,62 @@ export interface ExamSessionDetail extends ExamSession {
   backupRoom: ExamSessionRoom | null;
   /** True once every allocated room has a VALIDATED/FINALIZED seating plan — the real `status` enum can't express "seating done, just waiting on invigilators" (SEATING_GENERATION covers both), so the progress stepper uses this to show "Seating Generation" as complete and "Assign Invigilator" as the actual next step. */
   seatingReady: boolean;
+}
+
+/** Attendance counts for one room or the whole session (exam-session-live.service.ts). */
+export interface LiveAttendanceCounts {
+  /** Students with a seat in a finalized plan. */
+  seated: number;
+  present: number;
+  absent: number;
+  late: number;
+  /** Excused, medical and other. */
+  other: number;
+  unmarked: number;
+}
+
+export interface LiveRoom extends LiveAttendanceCounts {
+  roomId: string;
+  roomNumber: string;
+  building: string;
+  floor: number;
+  invigilators: { name: string; role: InvigilatorRole }[];
+  /** FACULTY: they invigilate this room, so they can open it to mark attendance. */
+  mine: boolean;
+  incidents: { total: number; open: number; highestOpenSeverity: IncidentSeverity | null };
+}
+
+export interface LiveIncident {
+  id: string;
+  type: IncidentType;
+  severity: IncidentSeverity;
+  status: IncidentStatus;
+  /** Roll number. */
+  studentLabel: string | null;
+  roomNumber: string | null;
+  seatLabel: string | null;
+  reportedBy: string;
+  createdAt: string;
+}
+
+/** GET /exam-sessions/{id}/live — the exam-day monitor. FACULTY see only the incidents they reported. */
+export interface ExamSessionLive {
+  totals: LiveAttendanceCounts;
+  /** Every status change, oldest first (from the audit log). */
+  lifecycle: { status: ExamSessionStatus; at: string; actorName: string }[];
+  /** All incidents the caller may see (the `incidents` feed is only the newest 20). */
+  incidentTotals: { total: number; open: number; bySeverity: Record<IncidentSeverity, number> };
+  rooms: LiveRoom[];
+  incidents: LiveIncident[];
+}
+
+/** GET /exam-sessions/{id}/overview (exam-session-overview.service.ts). */
+export interface ExamSessionOverview {
+  roster: { total: number; detained: number };
+  roomSeating: { roomId: string; status: SeatingPlanStatus | null; softConstraintScore: number | null }[];
+  invigilatedRoomIds: string[];
+  incidents: { total: number; open: number };
+  activity: { id: string; actorName: string; summary: string; tone: 'primary' | 'success' | 'danger' | 'neutral'; at: string }[];
 }
 
 /**
@@ -402,9 +521,9 @@ export interface RoomShare {
   /** INCOMING: another faculty asks to join a room your quiz uses. OUTGOING: your quiz asked to join theirs. */
   direction: 'INCOMING' | 'OUTGOING';
   room: { id: string; building: string; roomNumber: string; capacity: number };
-  requesterQuiz: { id: string; title: string };
+  requesterQuiz: { id: string; title: string; subject?: { code: string; name: string } };
   requesterName: string;
-  ownerQuiz: { id: string; title: string };
+  ownerQuiz: { id: string; title: string; subject?: { code: string; name: string } };
   ownerName: string;
   seatsRequested: number;
   shareDate: string;
@@ -525,6 +644,10 @@ export interface RoomAvailabilityPreview {
   strategy: string | null;
   /** Quiz-stage only — eligible students already booked elsewhere at an overlapping time (BR-019), checked against the quiz's own preferred slot so this shows up before approval. Always [] at the exam-session stage. */
   studentConflicts: StudentScheduleConflict[];
+  /** Exam-session stage only: the session's faculty owner, who asked for the rooms. */
+  requesterName?: string | null;
+  /** Exam-session stage only: students who need a seat (assigned, not detained). */
+  totalStudents?: number;
 }
 
 // -- Rooms / Room Allocation / Student Assignment / Faculty Assignments
@@ -638,6 +761,47 @@ export interface RosterEntry {
   quizTitle: string;
   studentName: string;
   studentRollNumber: string;
+  /** Subject code of the row's quiz (newer API builds). */
+  subjectCode?: string;
+  /** Student's section, "2024 A/A1" (newer API builds). */
+  batchLabel?: string;
+  /** Seat from seating generated so far; null until seated or while detained. */
+  seat?: { room: string; seatLabel: string; finalized: boolean } | null;
+}
+
+export type RosterView = 'all' | 'active' | 'detained' | 'removed';
+
+/** GET /exam-sessions/{id}/roster — a page plus the counts for the filter chips. */
+export interface RosterPage extends PaginatedResult<RosterEntry> {
+  counts?: { all: number; active: number; detained: number; removed: number };
+}
+
+/** GET /exam-sessions/{id}/roster/candidates?quiz_id= — eligible students for one attached quiz, by section. */
+export interface RosterCandidates {
+  batches: { id: string; label: string; total: number; onRoster: number }[];
+  students: {
+    id: string;
+    name: string;
+    rollNumber: string;
+    batchId: string;
+    batchLabel: string;
+    onRoster: boolean;
+    /** Already sits another quiz of this session (can't sit two at once). */
+    otherQuizTitle: string | null;
+  }[];
+}
+
+/** POST /exam-sessions/{id}/roster — bulk add result. */
+export interface AddRosterEntriesResult {
+  added: number;
+  already_on_roster: number;
+  skipped: {
+    student_id: string;
+    name: string | null;
+    roll_number: string | null;
+    reason: 'NOT_FOUND' | 'NOT_ELIGIBLE' | 'CLASH' | 'OTHER_QUIZ';
+    message: string;
+  }[];
 }
 
 /** Immediate (synchronous, despite the `202`) result of `POST /exam-sessions/{id}/assign-students`. */
@@ -667,6 +831,11 @@ export interface FacultyAssignment {
   createdAt: string;
   updatedAt: string;
   endedAt: string | null;
+  /** Only on `GET /faculty/{id}/assignments` (absent from older API builds). */
+  subject?: { code: string; name: string } | null;
+  batchLabel?: string | null;
+  /** Students enrolled in this subject + batch + term. */
+  studentCount?: number;
 }
 
 /** `student_subject_enrollment` — `status` defaults to ENROLLED; `droppedAt` is set, never hard-deleted, on a drop. */
@@ -771,6 +940,22 @@ export interface Invigilator {
   sharedWith?: string[];
   /** Only on `GET /exam-sessions/{id}/invigilators` (absent from older API builds). */
   facultyName?: string;
+  /** Only on `GET /exam-sessions/{id}/invigilators`: the invigilator's department. */
+  facultyDepartment?: { code: string; name: string } | null;
+  /** Only on `GET /exam-sessions/{id}/invigilators`: the in-app assignment notice — SEEN once read; NONE for a shared room's mirrored duty. */
+  notification?: 'SEEN' | 'NOTIFIED' | 'NONE';
+}
+
+/** `GET /exam-sessions/{id}/invigilators/candidates` row — an active faculty member and whether they are free at this time. */
+export interface InvigilatorCandidate {
+  id: string;
+  name: string;
+  employeeCode: string;
+  department: { code: string; name: string } | null;
+  /** The room they already invigilate in this session, if any. */
+  assignedRoomId: string | null;
+  /** Invigilation duties in other exams at an overlapping time (same room = a shared exam, not a clash). */
+  busy: { examSessionName: string; roomId: string; roomLabel: string }[];
 }
 
 /**
@@ -781,9 +966,13 @@ export interface Invigilator {
  */
 export interface InvigilatorDuty extends Invigilator {
   examSession: { name: string; sessionDate: string; startTime: string; endTime: string; status: ExamSessionStatus };
-  room: { building: string; roomNumber: string };
+  room: { building: string; roomNumber: string; floor?: number };
   /** Quizzes sat in this room for this session, with student counts — a shared room's two exams share one card. */
-  quizzes?: { quizId: string; title: string; students: number }[];
+  quizzes?: { quizId: string; title: string; students: number; subjectCode?: string | null; subjectName?: string | null }[];
+  /** The other invigilators of this room in this session (absent from older API builds). */
+  coInvigilators?: { name: string; role: InvigilatorRole }[];
+  /** Attendance marked in this room — only once the exam has started. */
+  attendance?: { present: number; absent: number; marked: number } | null;
 }
 
 export type AttendanceStatus = 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED' | 'MEDICAL' | 'OTHER';
@@ -921,7 +1110,6 @@ export interface AuditLogEntry {
   academicYear: number | null;
   createdAt: string;
 }
-
 
 // -- "Request more rooms" during seating ----------------------------------
 

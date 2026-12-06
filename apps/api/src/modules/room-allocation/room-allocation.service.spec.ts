@@ -36,7 +36,8 @@ function buildPrismaMock() {
     return { count: data.length };
   });
   return {
-    quizStudentAssignment: { groupBy: jest.fn() },
+    quizStudentAssignment: { groupBy: jest.fn(), count: jest.fn().mockResolvedValue(0) },
+    examSession: { findUnique: jest.fn().mockResolvedValue(null) },
     room: { findMany: jest.fn() },
     quiz: { update: jest.fn().mockImplementation((args: any) => Promise.resolve({ id: args.where.id, ...args.data })) },
     examSessionQuiz: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
@@ -769,6 +770,23 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       expect(preview.requestedRooms[0].available).toBe(false);
       expect(preview.requestedRooms[0].reason).toContain('already booked');
       expect(preview.requestedRooms[0].alternatives?.[0].roomId).toBe('room-2');
+    });
+
+    it('names the requester and counts the students who need a seat', async () => {
+      examSessionsService.findById.mockResolvedValue({ ...draftLikeSession, requestedRoomIds: ['room-1'], backupRoomId: null });
+      prisma.room.findMany.mockResolvedValue([{ id: 'room-1', building: 'A', floor: 1, roomNumber: '101', capacity: 30 }]);
+      conflictEngine.checkRoomAllocation.mockResolvedValue({ hard: [], warnings: [] });
+      prisma.quizStudentAssignment.count.mockResolvedValue(28);
+      prisma.examSession.findUnique.mockResolvedValue({ createdByAdmin: { faculty: { name: 'Dr. Priya Menon' } } });
+      roomsService.findAvailable.mockResolvedValue([]);
+
+      const preview = await service.getAvailabilityPreview('s1', admin);
+
+      expect(preview.requesterName).toBe('Dr. Priya Menon');
+      expect(preview.totalStudents).toBe(28);
+      expect(prisma.quizStudentAssignment.count).toHaveBeenCalledWith({
+        where: { examSessionId: 's1', status: 'ASSIGNED', detainedAt: null },
+      });
     });
   });
 

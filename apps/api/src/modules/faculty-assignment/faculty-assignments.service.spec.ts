@@ -25,6 +25,7 @@ function buildPrismaMock() {
     subject: { findMany: jest.fn().mockResolvedValue([]) },
     program: { findMany: jest.fn().mockResolvedValue([]) },
     batch: { findMany: jest.fn().mockResolvedValue([]) },
+    studentSubjectEnrollment: { groupBy: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn((cb: any) => cb(tx)),
   } as any;
 }
@@ -162,6 +163,34 @@ describe('FacultyAssignmentsService — the core M:N junction (BR-007/008/009)',
     it('404s for a non-existent assignment', async () => {
       prisma.facultySubjectBatchAssignment.findUnique.mockResolvedValue(null);
       await expect(service.end('missing', actor)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('listForFaculty', () => {
+    it('adds the subject, a batch label and the enrolled-student count for each row', async () => {
+      prisma.facultySubjectBatchAssignment.findMany.mockResolvedValue([
+        {
+          id: 'a1',
+          subjectId: 's1',
+          batchId: 'b1',
+          academicYear: '2026',
+          semester: 5,
+          subject: { code: 'CS301', name: 'DBMS' },
+          batch: { year: '2023', section: 'A', subsection: 'A1' },
+        },
+      ]);
+      prisma.studentSubjectEnrollment.groupBy.mockResolvedValue([
+        { subjectId: 's1', batchId: 'b1', academicYear: '2026', semester: 5, _count: { _all: 68 } },
+      ]);
+
+      const result = await service.listForFaculty('fac-1', {});
+
+      expect(result.items[0]).toEqual(
+        expect.objectContaining({ subject: { code: 'CS301', name: 'DBMS' }, batchLabel: '2023 A/A1', studentCount: 68 }),
+      );
+      expect(prisma.studentSubjectEnrollment.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { status: 'ENROLLED', subjectId: { in: ['s1'] }, batchId: { in: ['b1'] } } }),
+      );
     });
   });
 

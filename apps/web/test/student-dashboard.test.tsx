@@ -40,7 +40,7 @@ describe('Student dashboard', () => {
 
     renderWithProviders(<StudentDashboardPage />);
 
-    expect(screen.getByText('Student Dashboard')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'My exams' })).toBeInTheDocument();
     expect(await screen.findByText('No exams scheduled')).toBeInTheDocument();
   });
 
@@ -48,19 +48,52 @@ describe('Student dashboard', () => {
     signInAsStudent();
     setMockNotifications([]);
     setMockMyExamSchedule([
-      exam({ examSessionId: 'sess-2', quiz: { id: 'quiz-2', title: 'OS Quiz', durationMinutes: 45, subjectCode: 'CS302', subjectName: 'OS' }, room: null, seatLabel: null, sessionStatus: 'SEATING_GENERATION' }),
+      exam({
+        examSessionId: 'sess-2',
+        sessionDate: '2026-12-22',
+        quiz: { id: 'quiz-2', title: 'OS Quiz', durationMinutes: 45, subjectCode: 'CS302', subjectName: 'OS' },
+        room: null,
+        seatLabel: null,
+        sessionStatus: 'SEATING_GENERATION',
+      }),
       exam(),
-      exam({ examSessionId: 'sess-0', quiz: { id: 'quiz-0', title: 'Maths Quiz', durationMinutes: 30, subjectCode: 'MA101', subjectName: 'Maths' }, sessionStatus: 'COMPLETED', attendanceStatus: 'PRESENT' }),
+      exam({
+        examSessionId: 'sess-0',
+        quiz: { id: 'quiz-0', title: 'Maths Quiz', durationMinutes: 30, subjectCode: 'MA101', subjectName: 'Maths' },
+        sessionStatus: 'COMPLETED',
+        attendanceStatus: 'PRESENT',
+      }),
     ]);
 
     renderWithProviders(<StudentDashboardPage />);
 
-    const upcoming = await screen.findByRole('region', { name: 'Upcoming exams' });
-    expect(within(upcoming).getByText(/Room A-101 \(floor 1\) · Seat C4/)).toBeInTheDocument();
-    expect(within(upcoming).getByText(/room and seat not assigned yet/i)).toBeInTheDocument();
+    // Soonest upcoming exam is the hero card, with its room and seat in large type.
+    const next = await screen.findByRole('region', { name: 'Next exam' });
+    expect(within(next).getByRole('heading', { name: 'DBMS Quiz' })).toBeInTheDocument();
+    expect(within(next).getByText('Seat assigned')).toBeInTheDocument();
+    expect(within(next).getByTestId('next-exam-room')).toHaveTextContent('101');
+    expect(within(next).getByTestId('next-exam-seat')).toHaveTextContent('C4');
+    expect(within(next).getByText(/arrive 15 min early/i)).toBeInTheDocument();
+    // The later one has no seat yet.
+    const upcoming = screen.getByRole('region', { name: 'Upcoming exams' });
+    expect(within(upcoming).getByTestId('upcoming-exam')).toHaveTextContent('OS Quiz');
+    expect(within(upcoming).getByText(/seat will appear here once seating is finalized/i)).toBeInTheDocument();
     const past = screen.getByRole('region', { name: 'Past exams' });
     expect(within(past).getByText('Maths Quiz')).toBeInTheDocument();
     expect(within(past).getByText('Present')).toBeInTheDocument();
+  });
+
+  it('the hero card counts down to the exam', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-12T04:30:00.000Z')); // 10:00 IST, 8 days before
+    signInAsStudent();
+    setMockNotifications([]);
+    setMockMyExamSchedule([exam()]);
+
+    renderWithProviders(<StudentDashboardPage />);
+
+    expect(await screen.findByTestId('next-exam-countdown')).toHaveTextContent('In 8 days');
+    vi.useRealTimers();
   });
 
   it('tells a detained student they may not sit the exam, and why', async () => {
@@ -71,6 +104,9 @@ describe('Student dashboard', () => {
     renderWithProviders(<StudentDashboardPage />);
 
     expect(await screen.findByText(/not permitted to sit this exam — Attendance shortage/)).toBeInTheDocument();
+    const next = screen.getByRole('region', { name: 'Next exam' });
+    expect(within(next).getByText('Not permitted')).toBeInTheDocument();
+    expect(within(next).queryByTestId('next-exam-seat')).not.toBeInTheDocument();
   });
 
   it('loading state renders a skeleton for the notifications panel', () => {

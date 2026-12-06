@@ -13,6 +13,8 @@ import {
   setMockRoster,
   setMockRoomAllocationConflict,
   setMockAssignStudentsResult,
+  setMockRosterClashes,
+  LAST_ROSTER_BULK_BODY,
   VALID_ACCESS_TOKEN,
   VALID_REFRESH_TOKEN,
   ADMIN_USER,
@@ -120,7 +122,7 @@ describe('Roster', () => {
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /assign students/i }));
 
     expect(await screen.findByText(/4 of 5 student\(s\) assigned successfully/)).toBeInTheDocument();
@@ -128,10 +130,7 @@ describe('Roster', () => {
 
   it('does not leak a previous session\'s "assigned successfully" banner onto a different session rendered with the same component instance', async () => {
     signInAsAdmin();
-    setMockExamSessions([
-      makeSession({ id: 'session-1', status: 'DRAFT' }),
-      makeSession({ id: 'session-2', status: 'DRAFT' }),
-    ]);
+    setMockExamSessions([makeSession({ id: 'session-1', status: 'DRAFT' }), makeSession({ id: 'session-2', status: 'DRAFT' })]);
     setMockQuizzes([makeQuiz()]);
     setMockExamSessionRooms([]);
     setMockRoster([]);
@@ -140,7 +139,7 @@ describe('Roster', () => {
 
     const { rerender } = renderWithProviders(<ExamSessionDetailView key="session-1" sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /assign students/i }));
     expect(await screen.findByText(/2 of 2 student\(s\) assigned successfully/)).toBeInTheDocument();
 
@@ -149,11 +148,11 @@ describe('Roster', () => {
     // fiber's (and its mutations') leftover state.
     rerender(<ExamSessionDetailView key="session-2" sessionId="session-2" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(screen.queryByText(/assigned successfully/)).not.toBeInTheDocument();
   });
 
-  it('adds and removes a roster entry (remove requires a reason)', async () => {
+  it('adds students by section in the side panel, reports skipped clashes, then removes one with a reason', async () => {
     signInAsAdmin();
     setMockExamSessions([makeSession()]);
     setMockQuizzes([makeQuiz()]);
@@ -161,40 +160,132 @@ describe('Roster', () => {
     setMockBatches([
       { id: 'batch-1', programId: 'prog-1', year: '2024-2028', section: '3C7', subsection: '3C71', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
     ]);
-    setMockStudents([makeStudent()]);
+    setMockStudents([makeStudent(), makeStudent({ id: 'stu-2', userId: 'u-stu-2', name: 'Ravi Kumar', rollNumber: 'R002' })]);
     setMockRoster([]);
+    setMockRosterClashes(['stu-2']);
+    const user = userEvent.setup();
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
+    await user.click(screen.getByRole('button', { name: /^add students$/i }));
 
-    await screen.findByText('Midterm Session');
-    await userEvent.click(screen.getByRole('button', { name: /add student/i }));
+    const drawer = await screen.findByRole('dialog', { name: 'Add students' });
+    await user.click(await within(drawer).findByLabelText('Section 2024-2028 3C7/3C71'));
+    expect(within(drawer).getByLabelText('R001 Jane Doe')).toBeChecked();
+    expect(within(drawer).getByLabelText('R002 Ravi Kumar')).toBeChecked();
+    await user.click(within(drawer).getByRole('button', { name: 'Add 2 students' }));
 
-    await screen.findByText('Add Students to Roster');
-    const quizSelect = await screen.findByLabelText(/^quiz/i);
-    await userEvent.selectOptions(quizSelect, 'quiz-1');
-    const sectionCheckbox = await screen.findByLabelText(/2024-2028.*3C7-3C71/i);
-    await userEvent.click(sectionCheckbox);
+    expect(await screen.findByText('Added 1 student · 1 skipped (already scheduled at this time)')).toBeInTheDocument();
+    expect(LAST_ROSTER_BULK_BODY).toEqual({ quiz_id: 'quiz-1', student_ids: ['stu-1', 'stu-2'] });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add students' })).not.toBeInTheDocument());
 
-    const studentCheckbox = await screen.findByLabelText(/R001.*Jane Doe/i);
-    await userEvent.click(studentCheckbox);
+    const row = (await screen.findByText('Jane Doe')).closest('tr')!;
+    expect(within(row).getByText('R001')).toBeInTheDocument();
+    expect(within(row).getByText('Active')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All 1' })).toHaveAttribute('aria-pressed', 'true');
 
-    await userEvent.click(screen.getByRole('button', { name: /add.*selected/i }));
+    await user.click(within(row).getByRole('button', { name: 'Actions for Jane Doe' }));
+    await user.click(await screen.findByRole('menuitem', { name: /remove from roster/i }));
+    const dialog = await screen.findByRole('dialog', { name: /remove jane doe from the roster/i });
+    const confirm = within(dialog).getByRole('button', { name: /^remove$/i });
+    expect(confirm).toBeDisabled();
+    await user.type(within(dialog).getByLabelText(/reason/i), 'Withdrew from exam.');
+    await user.click(confirm);
 
-    await waitFor(() => expect(screen.getByText(/1 student\(s\) added successfully/)).toBeInTheDocument());
-    await userEvent.click(screen.getByRole('button', { name: /^close$/i }));
+    expect(await screen.findByText('Removed 1 student from the roster')).toBeInTheDocument();
+    // Removed rows leave the default view but stay on record under their own chip.
+    await waitFor(() => expect(screen.queryByRole('cell', { name: 'Jane Doe' })).not.toBeInTheDocument());
+    await user.click(await screen.findByRole('button', { name: 'Removed 1' }));
+    const removedRow = (await screen.findByRole('cell', { name: 'Jane Doe' })).closest('tr')!;
+    expect(within(removedRow).getByText('Removed')).toBeInTheDocument();
+  });
 
-    await waitFor(() => expect(screen.getByText('Jane Doe')).toBeInTheDocument());
+  it('marks students already on the roster as not pickable and finds specific students by search', async () => {
+    signInAsAdmin();
+    setMockExamSessions([makeSession()]);
+    setMockQuizzes([makeQuiz()]);
+    setMockExamSessionRooms([]);
+    setMockBatches([
+      { id: 'batch-1', programId: 'prog-1', year: '2024-2028', section: '3C7', subsection: '3C71', status: 'ACTIVE', createdAt: NOW, updatedAt: NOW },
+    ]);
+    setMockStudents([makeStudent(), makeStudent({ id: 'stu-2', userId: 'u-stu-2', name: 'Ravi Kumar', rollNumber: 'R002' })]);
+    setMockRoster([
+      {
+        id: 'ros-1',
+        quizId: 'quiz-1',
+        examSessionId: 'session-1',
+        studentId: 'stu-1',
+        status: 'ASSIGNED',
+        assignedAt: NOW,
+        cancelledAt: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+    ]);
+    const user = userEvent.setup();
 
-    await userEvent.click(screen.getByRole('button', { name: /remove/i }));
-    const removeButton = screen.getByRole('button', { name: /^remove$/i });
-    expect(removeButton).toBeDisabled();
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+    await screen.findByText('Jane Doe');
+    await user.click(screen.getByRole('button', { name: /^add students$/i }));
+    const drawer = await screen.findByRole('dialog', { name: 'Add students' });
 
-    await userEvent.type(screen.getByLabelText(/reason/i), 'Withdrew from exam.');
-    await userEvent.click(screen.getByRole('button', { name: /^remove$/i }));
+    await user.type(await within(drawer).findByLabelText(/involve specific students/i), 'ravi');
+    const hits = within(drawer).getByRole('list', { name: 'Matching students' });
+    await user.click(within(hits).getByLabelText('R002 Ravi Kumar'));
+    expect(within(drawer).getByRole('button', { name: 'Add 1 student' })).toBeEnabled();
 
-    // The entry stays on the roster (its status flips to CANCELLED, it's
-    // never deleted) — the row's Remove action disappears instead.
-    await waitFor(() => expect(screen.queryByRole('button', { name: /^remove$/i })).not.toBeInTheDocument());
+    await user.clear(within(drawer).getByLabelText(/involve specific students/i));
+    await user.type(within(drawer).getByLabelText(/involve specific students/i), 'R001');
+    const onRoster = within(within(drawer).getByRole('list', { name: 'Matching students' })).getByLabelText('R001 Jane Doe');
+    expect(onRoster).toBeDisabled();
+    expect(within(drawer).getAllByText('On roster').length).toBeGreaterThan(0);
+  });
+
+  it('filters the table by search text and status chip', async () => {
+    signInAsAdmin();
+    setMockExamSessions([makeSession()]);
+    setMockQuizzes([makeQuiz()]);
+    setMockExamSessionRooms([]);
+    setMockStudents([makeStudent(), makeStudent({ id: 'stu-2', userId: 'u-stu-2', name: 'Ravi Kumar', rollNumber: 'R002' })]);
+    setMockRoster([
+      {
+        id: 'ros-1',
+        quizId: 'quiz-1',
+        examSessionId: 'session-1',
+        studentId: 'stu-1',
+        status: 'ASSIGNED',
+        assignedAt: NOW,
+        cancelledAt: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      {
+        id: 'ros-2',
+        quizId: 'quiz-1',
+        examSessionId: 'session-1',
+        studentId: 'stu-2',
+        status: 'ASSIGNED',
+        assignedAt: NOW,
+        cancelledAt: null,
+        detainedAt: NOW,
+        detainReason: 'ATTENDANCE_SHORTAGE',
+        detainNote: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+    ]);
+    const user = userEvent.setup();
+
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+    await screen.findByText('Jane Doe');
+    expect(screen.getByRole('button', { name: 'Active 1' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Detained 1' }));
+    await waitFor(() => expect(screen.queryByText('Jane Doe')).not.toBeInTheDocument());
+    expect(screen.getByText('Ravi Kumar')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'All 2' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Search name or roll number' }), 'R001');
+    await waitFor(() => expect(screen.queryByText('Ravi Kumar')).not.toBeInTheDocument());
     expect(screen.getByText('Jane Doe')).toBeInTheDocument();
   });
 });
@@ -207,29 +298,45 @@ describe('Detain students (not permitted to sit)', () => {
     setMockExamSessionRooms([]);
     setMockStudents([makeStudent()]);
     setMockRoster([
-      { id: 'ros-1', quizId: 'quiz-1', examSessionId: 'session-1', studentId: 'stu-1', status: 'ASSIGNED', assignedAt: NOW, cancelledAt: null, createdAt: NOW, updatedAt: NOW },
+      {
+        id: 'ros-1',
+        quizId: 'quiz-1',
+        examSessionId: 'session-1',
+        studentId: 'stu-1',
+        status: 'ASSIGNED',
+        assignedAt: NOW,
+        cancelledAt: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
     ]);
+    const user = userEvent.setup();
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
     await screen.findByText('Jane Doe');
 
-    await userEvent.click(screen.getByRole('button', { name: /^detain$/i }));
+    // Bulk bar: select the row, then "Detain selected".
+    await user.click(screen.getByLabelText('Select Jane Doe'));
+    expect(screen.getByText('1 student selected')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /detain selected/i }));
     const dialog = await screen.findByRole('dialog', { name: /detain jane doe/i });
+    expect(within(dialog).getByText(/seat will be cleared; they stay busy for clash checks/i)).toBeInTheDocument();
     const confirm = within(dialog).getByRole('button', { name: /^detain$/i });
     expect(confirm).toBeDisabled(); // a reason is required
 
     // "Other" needs details before it can be confirmed.
-    await userEvent.selectOptions(within(dialog).getByLabelText(/^reason/i), 'OTHER');
+    await user.selectOptions(within(dialog).getByLabelText(/^reason/i), 'OTHER');
     expect(confirm).toBeDisabled();
-    await userEvent.selectOptions(within(dialog).getByLabelText(/^reason/i), 'FEE_DUES');
-    await userEvent.type(within(dialog).getByLabelText(/details/i), 'Semester fee unpaid');
-    await userEvent.click(confirm);
+    await user.selectOptions(within(dialog).getByLabelText(/^reason/i), 'FEE_DUES');
+    await user.type(within(dialog).getByLabelText(/details/i), 'Semester fee unpaid');
+    await user.click(confirm);
 
     expect(await screen.findByText(/1 student detained — they will not be seated/i)).toBeInTheDocument();
     expect(await screen.findByText('Fee dues — Semester fee unpaid')).toBeInTheDocument();
-    expect(screen.getByText('Detained', { selector: 'span' })).toBeInTheDocument(); // the red badge, not the filter option
+    expect(screen.getByText('Detained', { selector: 'span' })).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /allow to sit/i }));
+    await user.click(screen.getByRole('button', { name: 'Actions for Jane Doe' }));
+    await user.click(await screen.findByRole('menuitem', { name: /allow to sit/i }));
     expect(await screen.findByText(/1 student allowed to sit the exam again/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Fee dues — Semester fee unpaid')).not.toBeInTheDocument());
   });
@@ -241,12 +348,24 @@ describe('Detain students (not permitted to sit)', () => {
     setMockExamSessionRooms([]);
     setMockStudents([makeStudent()]);
     setMockRoster([
-      { id: 'ros-1', quizId: 'quiz-1', examSessionId: 'session-1', studentId: 'stu-1', status: 'ASSIGNED', assignedAt: NOW, cancelledAt: null, createdAt: NOW, updatedAt: NOW },
+      {
+        id: 'ros-1',
+        quizId: 'quiz-1',
+        examSessionId: 'session-1',
+        studentId: 'stu-1',
+        status: 'ASSIGNED',
+        assignedAt: NOW,
+        cancelledAt: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
     ]);
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
     await screen.findByText('Jane Doe');
-    expect(screen.queryByRole('button', { name: /^detain$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Actions for Jane Doe' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Select Jane Doe')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^add students$/i })).not.toBeInTheDocument();
   });
 });
 
@@ -277,18 +396,22 @@ describe('Room request + admin approval', () => {
 
     const { unmount } = renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await screen.findByText(/Fewest Classes/i);
-    await userEvent.click(screen.getByRole('button', { name: /submit room request for approval/i }));
+    expect(screen.getByTestId('capacity-meter')).toHaveTextContent(/20 students need seats · 20 of 20 covered/);
+    await userEvent.click(screen.getByRole('button', { name: /send request to admin/i }));
 
     await waitFor(() => expect(screen.getByText(/pending admin approval/i)).toBeInTheDocument());
     unmount();
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="ADMIN" />);
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     expect(await screen.findByText(/pending your approval/i)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /^approve$/i }));
+    expect(screen.getByText('Dr. Priya Menon')).toBeInTheDocument();
+    expect(screen.getByTestId('capacity-vs-students')).toHaveTextContent(/seats \/ 20 students/);
+    expect(screen.getByText(/no room conflicts detected/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^approve allocation$/i }));
 
     await waitFor(() => expect(screen.queryByText(/pending your approval/i)).not.toBeInTheDocument());
   });
@@ -305,13 +428,35 @@ describe('Room request + admin approval', () => {
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="ADMIN" />);
 
-    await screen.findByText('Midterm Session');
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await screen.findByText(/pending your approval/i);
-    await userEvent.click(screen.getByRole('button', { name: /^reject$/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^send back$/i }));
     await userEvent.type(screen.getByLabelText(/reason/i), 'Rooms too far apart.');
-    await userEvent.click(screen.getByRole('button', { name: /reject request/i }));
+    await userEvent.click(screen.getByRole('button', { name: /send back to faculty/i }));
 
     await waitFor(() => expect(screen.queryByText(/pending your approval/i)).not.toBeInTheDocument());
+  });
+
+  it('shows the faculty why a request was sent back, and opens the form again on "Edit and resend"', async () => {
+    signInAsAdmin();
+    setMockExamSessions([makeSession({ roomRejectionReason: 'Lab C-301 has projector maintenance.' })]);
+    setMockQuizzes([makeQuiz()]);
+    setMockExamSessionRooms([]);
+    setMockRooms([makeRoom()]);
+    setMockRoster(rosterFor('session-1', 20));
+    setMockStudents([]);
+    setMockRoomAllocationConflict(false);
+
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    expect(await screen.findByText(/room request sent back by admin/i)).toBeInTheDocument();
+    expect(screen.getByText(/projector maintenance/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/no — use every column/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /edit and resend/i }));
+    await userEvent.click(await screen.findByLabelText(/no — use every column/i));
+    await screen.findByText(/Fewest Classes/i);
+    expect(screen.getByRole('button', { name: /resend request to admin/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /edit and resend/i })).not.toBeInTheDocument();
   });
 
   it('skips the admin-review cycle entirely when the attached quiz already has an admin-approved room — faculty self-service allocates it directly', async () => {

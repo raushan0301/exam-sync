@@ -65,7 +65,11 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
     dbmsSubjectId = (await prisma.subject.create({ data: { departmentId, code: `DBMS-${suffix}`, name: 'DBMS' } })).id;
 
     const facultyIds: Record<string, string> = {};
-    for (const [label, email] of [['A', emailA], ['B', emailB], ['C', emailC]] as const) {
+    for (const [label, email] of [
+      ['A', emailA],
+      ['B', emailB],
+      ['C', emailC],
+    ] as const) {
       const res = await http()
         .post('/faculty')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -78,7 +82,10 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
     facultyBToken = (await http().post('/auth/login').send({ email: emailB, password }).expect(200)).body.access_token;
     facultyCToken = (await http().post('/auth/login').send({ email: emailC, password }).expect(200)).body.access_token;
 
-    for (const [facultyId, role] of [[facultyIds.A, 'PRIMARY_INSTRUCTOR'], [facultyIds.C, 'CO_INSTRUCTOR']]) {
+    for (const [facultyId, role] of [
+      [facultyIds.A, 'PRIMARY_INSTRUCTOR'],
+      [facultyIds.C, 'CO_INSTRUCTOR'],
+    ]) {
       await http()
         .post('/faculty-assignments')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -158,7 +165,13 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
     const res = await http()
       .post('/exam-sessions')
       .set('Authorization', `Bearer ${token}`)
-      .send({ name: `Session ${suffix}-${Date.now()}-${Math.random()}`, session_date: '2026-05-01', start_time: '10:00', end_time: '11:00', ...overrides })
+      .send({
+        name: `Session ${suffix}-${Date.now()}-${Math.random()}`,
+        session_date: '2026-05-01',
+        start_time: '10:00',
+        end_time: '11:00',
+        ...overrides,
+      })
       .expect(201);
     return res.body as { id: string; status: string; version: number };
   }
@@ -265,7 +278,7 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
       expect(res.body.version).toBe(2);
     });
 
-    it('ADMIN cannot attach (403); an unrelated faculty cannot attach someone else\'s quiz (403)', async () => {
+    it("ADMIN cannot attach (403); an unrelated faculty cannot attach someone else's quiz (403)", async () => {
       const quiz = await createApprovedQuiz();
       const session = await createSession();
       expect((await attach(session.id, [quiz.id], adminToken)).status).toBe(403);
@@ -273,7 +286,7 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
       expect((await attach(bSession.id, [quiz.id], facultyBToken)).status).toBe(403);
     });
 
-    it('an unrelated faculty cannot change a session that already has another faculty\'s quiz (404)', async () => {
+    it("an unrelated faculty cannot change a session that already has another faculty's quiz (404)", async () => {
       const session = await createSession();
       expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
       const res = await http()
@@ -415,10 +428,173 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
       }
     });
 
-    it('hides another faculty\'s session (404)', async () => {
+    it("hides another faculty's session (404)", async () => {
       const session = await createSession();
       expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
       await http().get(`/exam-sessions/${session.id}/conflicts`).set('Authorization', `Bearer ${facultyBToken}`).expect(404);
+    });
+  });
+  describe('GET /exam-sessions/:id/overview — command-centre counts and activity', () => {
+    it('returns counts and a readable activity feed for ADMIN and the owner; hides the session from others (404)', async () => {
+      const session = await createSession();
+      expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
+      for (const token of [adminToken, facultyAToken]) {
+        const res = await http().get(`/exam-sessions/${session.id}/overview`).set('Authorization', `Bearer ${token}`).expect(200);
+        expect(res.body.roster).toEqual({ total: 0, detained: 0 });
+        expect(res.body.roomSeating).toEqual([]);
+        expect(res.body.invigilatedRoomIds).toEqual([]);
+        expect(res.body.incidents).toEqual({ total: 0, open: 0 });
+        const summaries = res.body.activity.map((a: { summary: string }) => a.summary);
+        expect(summaries).toEqual(expect.arrayContaining(['created the session', 'attached 1 quiz']));
+        // Only a projection — never the raw audit values.
+        expect(Object.keys(res.body.activity[0]).sort()).toEqual(['actorName', 'at', 'id', 'summary', 'tone']);
+      }
+      await http().get(`/exam-sessions/${session.id}/overview`).set('Authorization', `Bearer ${facultyBToken}`).expect(404);
+    });
+  });
+
+  describe('GET /exam-sessions/:id/live — exam-day monitor', () => {
+    it('returns empty counts for ADMIN and the owner; hides the session from others (404)', async () => {
+      const session = await createSession();
+      expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
+      for (const token of [adminToken, facultyAToken]) {
+        const res = await http().get(`/exam-sessions/${session.id}/live`).set('Authorization', `Bearer ${token}`).expect(200);
+        expect(res.body).toEqual({
+          totals: { seated: 0, present: 0, absent: 0, late: 0, other: 0, unmarked: 0 },
+          lifecycle: expect.any(Array),
+          incidentTotals: { total: 0, open: 0, bySeverity: { LOW: 0, MEDIUM: 0, HIGH: 0, CRITICAL: 0 } },
+          rooms: [],
+          incidents: [],
+        });
+        // Status changes from the audit log, oldest first.
+        expect(res.body.lifecycle[0]).toEqual({ status: 'DRAFT', at: expect.any(String), actorName: expect.any(String) });
+      }
+      await http().get(`/exam-sessions/${session.id}/live`).set('Authorization', `Bearer ${facultyBToken}`).expect(404);
+    });
+  });
+
+  describe('POST /exam-sessions/conflict-preview — dry run before a session exists', () => {
+    const preview = (token: string, body: Record<string, unknown>) =>
+      http().post('/exam-sessions/conflict-preview').set('Authorization', `Bearer ${token}`).send(body);
+    const slot = { session_date: '2026-05-02', start_time: '10:00', end_time: '11:30' };
+
+    it('returns no conflicts for the owner’s free approved quiz, and creates nothing', async () => {
+      const quiz = await createApprovedQuiz();
+      const before = await prisma.examSession.count();
+      const res = await preview(facultyAToken, { quiz_ids: [quiz.id], ...slot }).expect(200);
+      expect(res.body).toEqual({ hard: [], warnings: [] });
+      expect(await prisma.examSession.count()).toBe(before);
+    });
+
+    it('flags a quiz already attached to another session and one that does not fit the window', async () => {
+      const attached = await createApprovedQuiz();
+      const session = await createSession();
+      expect((await attach(session.id, [attached.id])).status).toBe(200);
+      const fresh = await createApprovedQuiz(); // 60-minute quiz
+
+      const elsewhere = await preview(facultyAToken, { quiz_ids: [attached.id], ...slot }).expect(200);
+      expect(elsewhere.body.hard.map((c: { type: string }) => c.type)).toEqual(['QUIZ_ALREADY_ATTACHED_ELSEWHERE']);
+      const tooLong = await preview(facultyAToken, {
+        quiz_ids: [fresh.id],
+        session_date: '2026-05-02',
+        start_time: '10:00',
+        end_time: '10:30',
+      }).expect(200);
+      expect(tooLong.body.hard.map((c: { type: string }) => c.type)).toEqual(['QUIZ_TOO_LONG']);
+    });
+
+    it('refuses quizzes the caller does not own or co-instruct (403), admins (403) and bad input (400)', async () => {
+      const quiz = await createApprovedQuiz();
+      await preview(facultyBToken, { quiz_ids: [quiz.id], ...slot }).expect(403);
+      await preview(adminToken, { quiz_ids: [quiz.id], ...slot }).expect(403);
+      await preview(facultyAToken, { quiz_ids: [], ...slot }).expect(400);
+      await preview(facultyAToken, { quiz_ids: [quiz.id], session_date: '2026-05-02', start_time: '11:00', end_time: '10:00' }).expect(400);
+    });
+
+    it('lists approved quizzes with their subject and batch labels for the wizard’s cards', async () => {
+      const quiz = await createApprovedQuiz();
+      const res = await http().get('/quizzes').query({ status: 'APPROVED', limit: 100 }).set('Authorization', `Bearer ${facultyAToken}`).expect(200);
+      const row = res.body.items.find((q: { id: string }) => q.id === quiz.id);
+      expect(row.subject).toEqual({ code: `DBMS-${suffix}`, name: 'DBMS' });
+      expect(row.batchLabels).toEqual(['2026 A']);
+      expect(row).not.toHaveProperty('batches');
+    });
+  });
+
+  describe('GET /exam-sessions/board', () => {
+    const board = (token: string, query: Record<string, string>) =>
+      http().get('/exam-sessions/board').query(query).set('Authorization', `Bearer ${token}`);
+
+    it('lists the owner’s session with its subjects and counts, and hides it from an unrelated faculty', async () => {
+      const name = `Board Own ${suffix}`;
+      const session = await createSession(facultyAToken, { name });
+      expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
+
+      const own = await board(facultyAToken, { tab: 'upcoming', q: name }).expect(200);
+      expect(own.body.items).toHaveLength(1);
+      expect(own.body.items[0]).toMatchObject({
+        id: session.id,
+        quizCount: 1,
+        roomCount: 0,
+        studentCount: 0,
+        seatedRooms: 0,
+        invigilatedRooms: 0,
+        roomsRequested: false,
+        pendingRoomRequest: false,
+        pendingSuspension: false,
+        ownerName: 'Faculty A',
+      });
+      expect(own.body.items[0].subjects).toEqual([{ id: dbmsSubjectId, code: `DBMS-${suffix}`, name: 'DBMS' }]);
+      expect(own.body.subjects).toEqual(expect.arrayContaining([expect.objectContaining({ id: dbmsSubjectId })]));
+      expect(Object.keys(own.body.summary).sort()).toEqual(
+        ['active', 'completedThisMonth', 'needsAction', 'today', 'todayInProgress', 'todayNextStart', 'waitingOnAdmin'].sort(),
+      );
+
+      // Searching by subject code finds it too; the subject filter narrows to it.
+      expect(
+        (await board(facultyAToken, { tab: 'upcoming', q: `DBMS-${suffix}` }).expect(200)).body.items.map((i: { id: string }) => i.id),
+      ).toContain(session.id);
+      expect((await board(facultyAToken, { tab: 'upcoming', q: name, subjectId: dbmsSubjectId }).expect(200)).body.items).toHaveLength(1);
+
+      expect((await board(facultyBToken, { tab: 'upcoming', q: name }).expect(200)).body.items).toHaveLength(0);
+      expect((await board(adminToken, { tab: 'upcoming', q: name }).expect(200)).body.items).toHaveLength(1);
+    });
+
+    it('puts a draft under the faculty’s "Needs action" but not the admin’s; a pending suspension flips that', async () => {
+      const name = `Board Action ${suffix}`;
+      const session = await createSession(facultyAToken, { name });
+      expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
+
+      expect((await board(facultyAToken, { tab: 'needs_action', q: name }).expect(200)).body.items).toHaveLength(1);
+      expect((await board(adminToken, { tab: 'needs_action', q: name }).expect(200)).body.items).toHaveLength(0);
+
+      await http()
+        .post(`/exam-sessions/${session.id}/suspension-request`)
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({ reason: 'Venue unavailable on that day' })
+        .expect(201);
+
+      expect((await board(facultyAToken, { tab: 'needs_action', q: name }).expect(200)).body.items).toHaveLength(0);
+      const adminView = await board(adminToken, { tab: 'needs_action', q: name }).expect(200);
+      expect(adminView.body.items).toHaveLength(1);
+      expect(adminView.body.items[0].pendingSuspension).toBe(true);
+    });
+
+    it('moves a cancelled session from Upcoming to Cancelled', async () => {
+      const name = `Board Cancelled ${suffix}`;
+      const session = await createSession(facultyAToken, { name });
+      expect((await attach(session.id, [(await createApprovedQuiz()).id])).status).toBe(200);
+      await cancelViaSuspension(session.id);
+
+      expect((await board(facultyAToken, { tab: 'upcoming', q: name }).expect(200)).body.items).toHaveLength(0);
+      const cancelled = await board(facultyAToken, { tab: 'cancelled', q: name }).expect(200);
+      expect(cancelled.body.items.map((i: { id: string; status: string }) => [i.id, i.status])).toEqual([[session.id, 'CANCELLED']]);
+    });
+
+    it('rejects an unknown tab, range or status (400)', async () => {
+      await board(facultyAToken, { tab: 'everything' }).expect(400);
+      await board(facultyAToken, { tab: 'upcoming', range: 'year' }).expect(400);
+      await board(facultyAToken, { tab: 'upcoming', status: 'NOPE' }).expect(400);
     });
   });
 });

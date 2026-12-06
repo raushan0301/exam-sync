@@ -40,9 +40,8 @@ export function useIncidents(params: UseIncidentsParams = {}) {
 }
 
 /**
- * GET /incidents/{id}/history — ADMIN only (@Roles(ROLE.ADMIN) on the real
- * controller). FACULTY-facing incident detail must never call this hook —
- * it would 403.
+ * GET /incidents/{id}/history — ADMIN, or the FACULTY who reported the
+ * incident (any other faculty gets a 404).
  */
 export function useIncidentHistory(id: string | undefined) {
   return useQuery({

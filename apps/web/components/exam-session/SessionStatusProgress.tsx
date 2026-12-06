@@ -94,22 +94,23 @@ export function SessionStatusProgress({ status, invigilatorCount, seatingReady, 
   });
 
   return (
-    <ol
-      className="flex flex-wrap items-start gap-y-4 overflow-x-auto sm:flex-nowrap"
-      aria-label="Exam session progress"
-    >
+    <ol className="flex items-start overflow-x-auto pb-1" aria-label="Exam session progress">
       {steps.map((step, i) => {
         const { done, current } = step;
         const isLast = i === steps.length - 1;
         return (
-          <li key={step.key} className="flex min-w-[92px] flex-1 flex-col items-center gap-1.5 text-center sm:min-w-0">
-            <div className="flex w-full items-center">
+          <li
+            key={step.key}
+            aria-current={current ? 'step' : undefined}
+            className={cn('flex min-w-[96px] flex-col gap-2', !isLast && 'flex-1')}
+          >
+            <div className="flex items-center">
               <span
                 className={cn(
-                  'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs transition-colors',
-                  done && 'bg-success-bg text-success-text',
-                  current && 'bg-info-bg text-info-text font-semibold ring-2 ring-info-text/30',
-                  !done && !current && 'bg-neutral-100 text-text-subtle',
+                  'flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors',
+                  done && 'bg-success-text text-white',
+                  current && 'bg-primary-800 text-white ring-4 ring-primary-100',
+                  !done && !current && 'border border-border-strong bg-surface text-text-subtle',
                 )}
                 aria-hidden="true"
               >
@@ -117,15 +118,20 @@ export function SessionStatusProgress({ status, invigilatorCount, seatingReady, 
               </span>
               {!isLast && (
                 <span
-                  className={cn('h-0.5 flex-1', done ? 'bg-success-bg' : 'bg-neutral-100')}
+                  className={cn('mx-2 h-0.5 flex-1 rounded-full', done ? 'bg-success-text' : 'bg-border')}
                   aria-hidden="true"
                 />
               )}
             </div>
-            <span className={cn('text-xs leading-tight', current ? 'font-medium text-text' : 'text-text-muted')}>
+            <span
+              className={cn(
+                'pr-2 text-xs leading-tight',
+                current ? 'font-semibold text-primary-800' : done ? 'font-medium text-text' : 'text-text-muted',
+              )}
+            >
               {step.label}
+              {current && <span className="sr-only"> (current step)</span>}
             </span>
-            {current && <span className="text-[10px] text-text-subtle">(current)</span>}
           </li>
         );
       })}

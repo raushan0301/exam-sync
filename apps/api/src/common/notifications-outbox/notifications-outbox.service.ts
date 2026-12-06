@@ -107,7 +107,7 @@ export class NotificationsOutboxService {
   }
 }
 
-function buildIdempotencyKey(parts: {
+export function buildIdempotencyKey(parts: {
   eventType: string;
   channel: string;
   recipientType: string;

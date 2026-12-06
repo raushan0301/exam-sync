@@ -1,12 +1,5 @@
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import {
-  NotificationEventType,
-  NotificationRecipientType,
-  Prisma,
-  QuizStatus,
-  RoomShareRequest,
-  RoomShareStatus,
-} from '@exam-sync/db';
+import { NotificationEventType, NotificationRecipientType, Prisma, QuizStatus, RoomShareRequest, RoomShareStatus } from '@exam-sync/db';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsOutboxService } from '../notifications-outbox/notifications-outbox.service';
 import { AuditHookService } from '../audit/audit-hook.service';
@@ -22,9 +15,9 @@ export interface RoomShareView {
   /** INCOMING: someone asks to join a room your quiz uses. OUTGOING: your quiz asked to join someone else's room. */
   direction: 'INCOMING' | 'OUTGOING';
   room: { id: string; building: string; roomNumber: string; capacity: number };
-  requesterQuiz: { id: string; title: string };
+  requesterQuiz: { id: string; title: string; subject?: { code: string; name: string } };
   requesterName: string;
-  ownerQuiz: { id: string; title: string };
+  ownerQuiz: { id: string; title: string; subject?: { code: string; name: string } };
   ownerName: string;
   seatsRequested: number;
   shareDate: string;
@@ -37,8 +30,8 @@ export interface RoomShareView {
 
 const VIEW_INCLUDE = {
   room: { select: { id: true, building: true, roomNumber: true, capacity: true } },
-  requesterQuiz: { select: { id: true, title: true } },
-  ownerQuiz: { select: { id: true, title: true } },
+  requesterQuiz: { select: { id: true, title: true, subject: { select: { code: true, name: true } } } },
+  ownerQuiz: { select: { id: true, title: true, subject: { select: { code: true, name: true } } } },
   requesterFaculty: { select: { name: true, userId: true } },
   ownerFaculty: { select: { name: true, userId: true } },
 } satisfies Prisma.RoomShareRequestInclude;
@@ -52,6 +45,11 @@ type ShareWithRelations = Prisma.RoomShareRequestGetPayload<{ include: typeof VI
  * new overlaps create PENDING requests, overlaps that went away are cancelled, and an agreement given for a different
  * time or fewer seats is replaced by a fresh request.
  */
+
+/** "A-101" when the room number already names it (no "Block A-A-101"), else "B-107". */
+function shareRoomLabel(room: { building: string; roomNumber: string }): string {
+  return /[a-z]/i.test(room.roomNumber) ? room.roomNumber : `${room.building}-${room.roomNumber}`;
+}
 @Injectable()
 export class RoomSharesService {
   constructor(
@@ -75,7 +73,11 @@ export class RoomSharesService {
       where: { requesterQuizId: quizId, status: { in: [RoomShareStatus.PENDING, RoomShareStatus.ACCEPTED] } },
     });
     if (quiz.status !== QuizStatus.SUBMITTED || !window || roomIds.length === 0 || !quiz.studentCount) {
-      await this.cancelRows(tx, mine.filter((r) => r.status === RoomShareStatus.PENDING), { notifyOwner: false });
+      await this.cancelRows(
+        tx,
+        mine.filter((r) => r.status === RoomShareStatus.PENDING),
+        { notifyOwner: false },
+      );
       return [];
     }
 
@@ -86,7 +88,10 @@ export class RoomSharesService {
     const sizes = new Map(
       (await tx.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, capacity: true } })).map((r) => [r.id, r.capacity]),
     );
-    const shares = apportion(quiz.studentCount, quiz.requestedRoomIds.map((id) => sizes.get(id) ?? 0));
+    const shares = apportion(
+      quiz.studentCount,
+      quiz.requestedRoomIds.map((id) => sizes.get(id) ?? 0),
+    );
     const seatsFor = new Map(quiz.requestedRoomIds.map((id, i) => [id, shares[i]]));
     if (quiz.backupRoomId && !seatsFor.has(quiz.backupRoomId)) seatsFor.set(quiz.backupRoomId, Math.max(0, ...shares));
 
@@ -99,7 +104,9 @@ export class RoomSharesService {
     const keep = new Set<string>();
     const created: RoomShareRequest[] = [];
     const sameWindow = (r: RoomShareRequest) =>
-      r.shareDate.getTime() === window.date.getTime() && r.startTime.getTime() === window.start.getTime() && r.endTime.getTime() === window.end.getTime();
+      r.shareDate.getTime() === window.date.getTime() &&
+      r.startTime.getTime() === window.start.getTime() &&
+      r.endTime.getTime() === window.end.getTime();
 
     for (const [roomId, list] of occupants) {
       const seats = seatsFor.get(roomId) ?? 0;
@@ -148,8 +155,16 @@ export class RoomSharesService {
     // (its owner is told, unless a fresh request for the same room and quiz replaces it right away).
     const stale = mine.filter((r) => !keep.has(r.id));
     const replaced = (r: RoomShareRequest) => created.some((c) => c.roomId === r.roomId && c.ownerQuizId === r.ownerQuizId);
-    await this.cancelRows(tx, stale.filter((r) => r.status === RoomShareStatus.PENDING || replaced(r)), { notifyOwner: false });
-    await this.cancelRows(tx, stale.filter((r) => r.status === RoomShareStatus.ACCEPTED && !replaced(r)), { notifyOwner: true });
+    await this.cancelRows(
+      tx,
+      stale.filter((r) => r.status === RoomShareStatus.PENDING || replaced(r)),
+      { notifyOwner: false },
+    );
+    await this.cancelRows(
+      tx,
+      stale.filter((r) => r.status === RoomShareStatus.ACCEPTED && !replaced(r)),
+      { notifyOwner: true },
+    );
 
     for (const row of created) await this.notify(tx, row.id, NotificationEventType.ROOM_SHARE_REQUESTED);
 
@@ -241,7 +256,14 @@ export class RoomSharesService {
       });
       if (count === 0) throw new ConflictException('This request has already been answered or withdrawn.');
       await this.auditHook.record(
-        { actor, action: 'UPDATE', entityType: 'RoomShareRequest', entityId: id, oldValue: { status: row.status }, newValue: { status: RoomShareStatus.ACCEPTED } },
+        {
+          actor,
+          action: 'UPDATE',
+          entityType: 'RoomShareRequest',
+          entityId: id,
+          oldValue: { status: row.status },
+          newValue: { status: RoomShareStatus.ACCEPTED },
+        },
         tx,
       );
       await this.notify(tx, id, NotificationEventType.ROOM_SHARE_ACCEPTED);
@@ -266,7 +288,7 @@ export class RoomSharesService {
 
       const quiz = await tx.quiz.findUniqueOrThrow({ where: { id: row.requesterQuizId } });
       if (quiz.status === QuizStatus.SUBMITTED) {
-        const roomLabel = `${row.room.building}-${row.room.roomNumber}`;
+        const roomLabel = shareRoomLabel(row.room);
         await tx.quiz.update({
           where: { id: quiz.id },
           data: {
@@ -277,12 +299,28 @@ export class RoomSharesService {
         });
         await this.cancelPendingFor(tx, [quiz.id]);
         await this.auditHook.record(
-          { actor, action: 'UPDATE', entityType: 'Quiz', entityId: quiz.id, oldValue: { status: quiz.status }, newValue: { status: QuizStatus.DRAFT }, reason: `Room share declined: ${trimmed}` },
+          {
+            actor,
+            action: 'UPDATE',
+            entityType: 'Quiz',
+            entityId: quiz.id,
+            oldValue: { status: quiz.status },
+            newValue: { status: QuizStatus.DRAFT },
+            reason: `Room share declined: ${trimmed}`,
+          },
           tx,
         );
       }
       await this.auditHook.record(
-        { actor, action: 'UPDATE', entityType: 'RoomShareRequest', entityId: id, oldValue: { status: row.status }, newValue: { status: RoomShareStatus.DECLINED }, reason: trimmed },
+        {
+          actor,
+          action: 'UPDATE',
+          entityType: 'RoomShareRequest',
+          entityId: id,
+          oldValue: { status: row.status },
+          newValue: { status: RoomShareStatus.DECLINED },
+          reason: trimmed,
+        },
         tx,
       );
       await this.notify(tx, id, NotificationEventType.ROOM_SHARE_DECLINED);
@@ -333,7 +371,7 @@ export class RoomSharesService {
       entityVersion: `${eventType}:${r.updatedAt.toISOString()}`,
       payload: {
         room_share_id: r.id,
-        room_label: `${r.room.building}-${r.room.roomNumber}`,
+        room_label: shareRoomLabel(r.room),
         requester_quiz_id: r.requesterQuiz.id,
         requester_quiz_title: r.requesterQuiz.title,
         requester_name: r.requesterFaculty.name,

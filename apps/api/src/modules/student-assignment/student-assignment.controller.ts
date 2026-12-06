@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { QuizStudentAssignmentStatus } from '@exam-sync/db';
-import { StudentAssignmentService } from './student-assignment.service';
+import { ROSTER_VIEWS, RosterView, StudentAssignmentService } from './student-assignment.service';
+import { AddRosterEntriesDto } from './dto/add-roster-entries.dto';
 import { AddRosterEntryDto } from './dto/add-roster-entry.dto';
 import { RemoveRosterEntryDto } from './dto/remove-roster-entry.dto';
 import { AllowStudentsDto, DetainStudentsDto } from './dto/detain-students.dto';
@@ -65,13 +66,35 @@ export class StudentAssignmentController {
     @Query('limit') limit?: string,
     @Query('status') status?: QuizStudentAssignmentStatus,
     @Query('detained') detained?: string,
+    @Query('view') view?: string,
+    @Query('q') q?: string,
   ) {
+    if (view !== undefined && !ROSTER_VIEWS.includes(view as RosterView)) {
+      throw new BadRequestException(`view must be one of: ${ROSTER_VIEWS.join(', ')}`);
+    }
     return this.studentAssignmentService.getRoster(id, actor, {
       cursor,
       limit: limit ? parseInt(limit, 10) : undefined,
       status,
       detained: detained === 'true' ? true : detained === 'false' ? false : undefined,
+      view: view as RosterView | undefined,
+      q: q?.slice(0, 100),
     });
+  }
+
+  /** Students who could be added to one attached quiz, by section. FACULTY only, ownership-gated inside the service. */
+  @Roles(ROLE.FACULTY)
+  @Get(':id/roster/candidates')
+  rosterCandidates(@Param('id') id: string, @Query('quiz_id', new ParseUUIDPipe()) quizId: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.studentAssignmentService.getRosterCandidates(id, quizId, actor);
+  }
+
+  /** Add many students to one attached quiz; ones that can't be added are skipped and listed. FACULTY only. */
+  @Roles(ROLE.FACULTY)
+  @Post(':id/roster')
+  @HttpCode(HttpStatus.OK)
+  addRosterEntries(@Param('id') id: string, @Body() dto: AddRosterEntriesDto, @CurrentUser() actor: AuthenticatedUser) {
+    return this.studentAssignmentService.addRosterEntries(id, dto, actor);
   }
 
   /** FACULTY only, ownership-gated inside the service. */

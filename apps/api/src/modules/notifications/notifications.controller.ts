@@ -19,11 +19,30 @@ export class NotificationsController {
     @CurrentUser() user: AuthenticatedUser,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
+    @Query('unread') unread?: string,
+    @Query('events') events?: string,
   ) {
     return this.notificationsService.listMine(user, {
       cursor,
       limit: limit ? parseInt(limit, 10) : undefined,
+      unread: unread === 'true',
+      events: events
+        ? events
+            .split(',')
+            .map((e) => e.trim())
+            .filter(Boolean)
+        : undefined,
     });
+  }
+
+  @Get('notifications/unread-count')
+  async unreadCount(@CurrentUser() user: AuthenticatedUser) {
+    return this.notificationsService.unreadCount(user);
+  }
+
+  @Patch('notifications/read-all')
+  async markAllRead(@CurrentUser() user: AuthenticatedUser) {
+    return this.notificationsService.markAllRead(user);
   }
 
   @Patch('notifications/:id/read')

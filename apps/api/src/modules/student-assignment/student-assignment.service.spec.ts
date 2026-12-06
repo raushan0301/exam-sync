@@ -25,6 +25,7 @@ function buildPrismaMock() {
     findMany: jest.fn(),
     findFirst: jest.fn().mockResolvedValue(null),
     groupBy: jest.fn().mockResolvedValue([]),
+    count: jest.fn().mockResolvedValue(0),
   };
   // `examSession` is likewise shared between the top-level mock and `tx` —
   // Phase 20 now wraps `assignStudents`'s session status update in its own
@@ -45,6 +46,8 @@ function buildPrismaMock() {
     examSessionQuiz: { findMany: jest.fn(), findFirst: jest.fn() },
     examSession,
     quizStudentAssignment,
+    seatingAssignment: { findMany: jest.fn().mockResolvedValue([]) },
+    student: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
   } as any;
@@ -272,6 +275,49 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
         expect.objectContaining({ examSessionId: 's1', quizIds: ['quiz-1'] }),
         prisma.__tx,
       );
+    });
+  });
+
+  describe('addRosterEntries — bulk add from the roster side panel', () => {
+    it('adds the addable students and reports the rest as skipped (ineligible, clash, other quiz here, already on roster)', async () => {
+      examSessionsService.findById.mockResolvedValue({ id: 's1', status: ExamSessionStatus.ASSIGNING_STUDENTS });
+      prisma.examSessionQuiz.findFirst.mockResolvedValue({ examSessionId: 's1', quizId: 'quiz-1' });
+      quizzesService.findById.mockResolvedValue({ id: 'quiz-1', title: 'DBMS Quiz', subjectId: 'subj-1', academicYear: '2026', semester: 1 });
+      quizzesService.getBatchIds.mockResolvedValue(['batch-A']);
+      enrollmentsService.findEligibleStudentIds.mockResolvedValue(['ok', 'clash', 'other', 'already']);
+      prisma.student.findMany.mockResolvedValue(
+        ['ok', 'clash', 'other', 'already', 'outsider'].map((id) => ({ id, name: `Name ${id}`, rollNumber: `R-${id}` })),
+      );
+      prisma.quizStudentAssignment.findMany
+        .mockResolvedValueOnce([{ id: 'qsa-already', studentId: 'already', quizId: 'quiz-1', examSessionId: 's1', status: QuizStudentAssignmentStatus.ASSIGNED }])
+        .mockResolvedValueOnce([{ studentId: 'other', quiz: { title: 'OS Quiz' } }]);
+      conflictEngine.checkSessionAssembly.mockResolvedValue({
+        hard: [{ type: 'STUDENT_OVERLAP', studentId: 'clash', message: 'Name clash already sits Physics at this time.' }],
+        warnings: [],
+      });
+      prisma.quizStudentAssignment.upsert.mockImplementation(async ({ create }: any) => ({ id: `qsa-${create.studentId}`, ...create }));
+
+      const result = await service.addRosterEntries(
+        's1',
+        { quiz_id: 'quiz-1', student_ids: ['ok', 'clash', 'other', 'already', 'outsider'] },
+        admin,
+      );
+
+      expect(result.added).toBe(1);
+      expect(result.already_on_roster).toBe(1);
+      expect(result.skipped.map((s) => [s.student_id, s.reason])).toEqual([
+        ['outsider', 'NOT_ELIGIBLE'],
+        ['clash', 'CLASH'],
+        ['other', 'OTHER_QUIZ'],
+      ]);
+      expect(prisma.quizStudentAssignment.upsert).toHaveBeenCalledTimes(1);
+      expect(prisma.quizStudentAssignment.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ studentId: 'ok' }) }));
+      expect(auditHook.record).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses once seating is finalized (session past the roster steps)', async () => {
+      examSessionsService.findById.mockResolvedValue({ id: 's1', status: ExamSessionStatus.FINALIZED });
+      await expect(service.addRosterEntries('s1', { quiz_id: 'quiz-1', student_ids: ['ok'] }, admin)).rejects.toThrow(ConflictException);
     });
   });
 
@@ -628,8 +674,8 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
           quizId: 'quiz-1',
           studentId: 'student-1',
           status: QuizStudentAssignmentStatus.ASSIGNED,
-          quiz: { title: 'DBMS Quiz' },
-          student: { name: 'Test Student', rollNumber: '100001' },
+          quiz: { title: 'DBMS Quiz', subject: { code: 'CS301' } },
+          student: { name: 'Test Student', rollNumber: '100001', batch: { year: '2024', section: 'A', subsection: 'A1' } },
         },
       ]);
 
@@ -657,6 +703,51 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
       );
     });
 
+    it('searches name/roll number, narrows by view, returns chip counts and the seat from generated seating', async () => {
+      examSessionsService.findByIdScoped.mockResolvedValue({ id: 's1' });
+      prisma.quizStudentAssignment.findMany.mockResolvedValue([
+        {
+          id: 'a1',
+          quizId: 'quiz-1',
+          studentId: 'student-1',
+          status: QuizStudentAssignmentStatus.ASSIGNED,
+          detainedAt: null,
+          quiz: { title: 'DBMS Quiz', subject: { code: 'CS301' } },
+          student: { name: 'Aarav', rollNumber: 'CS24-018', batch: { year: '2024', section: 'A', subsection: 'A1' } },
+        },
+      ]);
+      prisma.quizStudentAssignment.groupBy.mockResolvedValue([
+        { status: QuizStudentAssignmentStatus.ASSIGNED, _count: { _all: 5 } },
+        { status: QuizStudentAssignmentStatus.CANCELLED, _count: { _all: 2 } },
+      ]);
+      prisma.quizStudentAssignment.count.mockResolvedValue(1);
+      prisma.seatingAssignment.findMany.mockResolvedValue([
+        {
+          studentId: 'student-1',
+          quizId: 'quiz-1',
+          seat: { seatLabel: 'R2-C3' },
+          seatingPlan: { status: 'VALIDATED', room: { building: 'Hall', roomNumber: 'A-204' } },
+        },
+      ]);
+
+      const result = await service.getRoster('s1', admin, { view: 'active', q: ' aar ' });
+
+      expect(prisma.quizStudentAssignment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            examSessionId: 's1',
+            status: QuizStudentAssignmentStatus.ASSIGNED,
+            detainedAt: null,
+            student: { OR: [{ name: { contains: 'aar', mode: 'insensitive' } }, { rollNumber: { contains: 'aar', mode: 'insensitive' } }] },
+          },
+        }),
+      );
+      expect(result.counts).toEqual({ all: 5, active: 4, detained: 1, removed: 2 });
+      expect(result.items[0]).toEqual(
+        expect.objectContaining({ batchLabel: '2024 A/A1', subjectCode: 'CS301', seat: { room: 'A-204', seatLabel: 'R2-C3', finalized: false } }),
+      );
+    });
+
     it("resolves the quiz's title off this row's own quiz relation — stays correct even after cancellation detaches the quiz from the session's active-attachment list", async () => {
       examSessionsService.findByIdScoped.mockResolvedValue({ id: 's1', status: 'CANCELLED', quizzes: [] });
       prisma.quizStudentAssignment.findMany.mockResolvedValue([
@@ -665,8 +756,8 @@ describe('StudentAssignmentService — eligibility-derived assignment, roster ad
           quizId: 'quiz-1',
           studentId: 'student-1',
           status: QuizStudentAssignmentStatus.ASSIGNED,
-          quiz: { title: 'DBMS Quiz' },
-          student: { name: 'Test Student', rollNumber: '100001' },
+          quiz: { title: 'DBMS Quiz', subject: { code: 'CS301' } },
+          student: { name: 'Test Student', rollNumber: '100001', batch: { year: '2024', section: 'A', subsection: 'A1' } },
         },
       ]);
 

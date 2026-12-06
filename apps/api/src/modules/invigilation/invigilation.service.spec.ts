@@ -27,6 +27,9 @@ function buildPrismaMock() {
     examSessionRoom: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     examSessionRoomQuiz: { findMany: jest.fn().mockResolvedValue([]) },
     examInvigilator: { findMany: jest.fn(), findUnique: jest.fn() },
+    attendance: { findMany: jest.fn().mockResolvedValue([]) },
+    notification: { findMany: jest.fn().mockResolvedValue([]) },
+    faculty: { findMany: jest.fn().mockResolvedValue([]) },
     room: { findUnique: jest.fn().mockResolvedValue({ building: 'B', roomNumber: '107' }) },
     $transaction: jest.fn((cb: any) => cb(tx)),
     __tx: tx,
@@ -352,7 +355,7 @@ describe('InvigilationService', () => {
         expect.objectContaining({
           include: {
             examSession: { select: { name: true, sessionDate: true, startTime: true, endTime: true, status: true } },
-            room: { select: { building: true, roomNumber: true } },
+            room: { select: { building: true, roomNumber: true, floor: true } },
           },
         }),
       );
@@ -376,7 +379,32 @@ describe('InvigilationService', () => {
 
       const result = await service.listDuties('fac-1', facultyActor, {});
 
-      expect(result.items[0].quizzes).toEqual([{ quizId: 'q-db', title: 'DBMS', students: 30 }]);
+      expect(result.items[0].quizzes).toEqual([{ quizId: 'q-db', title: 'DBMS', students: 30, subjectCode: null, subjectName: null }]);
+    });
+
+    it('adds co-invigilators and, once the exam has started, the attendance marked in that room', async () => {
+      facultyService.findByUserId.mockResolvedValue({ id: 'fac-1' });
+      prisma.examInvigilator.findMany
+        .mockResolvedValueOnce([
+          { id: 'inv-1', examSessionId: 's1', roomId: 'room-1', examSession: { status: 'COMPLETED' } },
+          { id: 'inv-2', examSessionId: 's2', roomId: 'room-1', examSession: { status: 'FINALIZED' } },
+        ])
+        .mockResolvedValueOnce([{ examSessionId: 's1', roomId: 'room-1', role: 'ASSISTANT_INVIGILATOR', faculty: { name: 'Prof. Iyer' } }]);
+      prisma.attendance.findMany.mockResolvedValue([
+        { status: 'PRESENT', seat: { roomId: 'room-1' }, quizStudentAssignment: { examSessionId: 's1' } },
+        { status: 'PRESENT', seat: { roomId: 'room-1' }, quizStudentAssignment: { examSessionId: 's1' } },
+        { status: 'ABSENT', seat: { roomId: 'room-1' }, quizStudentAssignment: { examSessionId: 's1' } },
+      ]);
+
+      const result = await service.listDuties('fac-1', facultyActor, {});
+
+      expect(prisma.examInvigilator.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ facultyId: { not: 'fac-1' } }) }),
+      );
+      expect(result.items[0].coInvigilators).toEqual([{ name: 'Prof. Iyer', role: 'ASSISTANT_INVIGILATOR' }]);
+      expect(result.items[0].attendance).toEqual({ present: 2, absent: 1, marked: 3 });
+      expect(result.items[1].coInvigilators).toEqual([]);
+      expect(result.items[1].attendance).toBeNull();
     });
 
     it('a faculty can list their OWN duties', async () => {
@@ -450,6 +478,53 @@ describe('InvigilationService', () => {
       examSessionsService.findByIdScoped.mockRejectedValue(new NotFoundException());
 
       await expect(service.listForSession('s1', facultyActor, {})).rejects.toThrow(NotFoundException);
+    });
+
+    it('adds the department and whether the in-app assignment notice was read', async () => {
+      examSessionsService.findByIdScoped.mockResolvedValue(activeSession);
+      const dept = { code: 'CSE', name: 'Computer Science' };
+      prisma.examInvigilator.findMany
+        .mockResolvedValueOnce([
+          { id: 'inv-1', roomId: 'r1', facultyId: 'f1', faculty: { name: 'A', userId: 'u1', department: dept } },
+          { id: 'inv-2', roomId: 'r2', facultyId: 'f2', faculty: { name: 'B', userId: 'u2', department: dept } },
+          { id: 'inv-3', roomId: 'r3', facultyId: 'f3', faculty: { name: 'C', userId: 'u3', department: dept } },
+        ])
+        .mockResolvedValueOnce([]);
+      prisma.notification.findMany.mockResolvedValue([
+        { idempotencyKey: 'INVIGILATOR_ASSIGNED:IN_APP:FACULTY:u1:inv-1:ASSIGNED', readAt: new Date() },
+        { idempotencyKey: 'INVIGILATOR_ASSIGNED:IN_APP:FACULTY:u2:inv-2:ASSIGNED', readAt: null },
+      ]);
+
+      const result = await service.listForSession('s1', admin, {});
+
+      expect(result.items.map((i) => i.notification)).toEqual(['SEEN', 'NOTIFIED', 'NONE']);
+      expect(result.items[0].facultyDepartment).toEqual(dept);
+    });
+  });
+
+  describe('listCandidates — the faculty picker', () => {
+    it('marks who invigilates here and who is busy in another exam at an overlapping time', async () => {
+      examSessionsService.findByIdScoped.mockResolvedValue(activeSession);
+      prisma.faculty.findMany.mockResolvedValue([
+        { id: 'f1', name: 'A', employeeCode: 'E1', department: null },
+        { id: 'f2', name: 'B', employeeCode: 'E2', department: null },
+        { id: 'f3', name: 'C', employeeCode: 'E3', department: null },
+      ]);
+      prisma.examInvigilator.findMany
+        .mockResolvedValueOnce([{ facultyId: 'f1', roomId: 'r1' }])
+        .mockResolvedValueOnce([{ facultyId: 'f2', roomId: 'r9', room: { building: 'B', roomNumber: 'B-9' }, examSession: { name: 'OS Mid-Term' } }]);
+
+      const { items } = await service.listCandidates('s1', facultyActor);
+
+      expect(examSessionsService.findByIdScoped).toHaveBeenCalledWith('s1', facultyActor);
+      expect(items.map((i) => [i.id, i.assignedRoomId, i.busy.map((b) => b.examSessionName)])).toEqual([
+        ['f1', 'r1', []],
+        ['f2', null, ['OS Mid-Term']],
+        ['f3', null, []],
+      ]);
+      expect(prisma.examInvigilator.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ examSessionId: { not: 's1' } }) }),
+      );
     });
   });
 

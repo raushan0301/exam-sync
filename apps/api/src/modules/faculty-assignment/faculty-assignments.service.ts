@@ -24,6 +24,13 @@ import { CreateFacultyAssignmentDto } from './dto/create-faculty-assignment.dto'
  * "Faculty A teaches DBMS to Batch A and B; Faculty B teaches DBMS to
  * Batch C" must be representable and queryable — see this class's tests.
  */
+/** `GET /faculty/{id}/assignments` row: the assignment plus its subject, a batch label and the students enrolled. */
+export type FacultyAssignmentRow = FacultySubjectBatchAssignment & {
+  subject: { code: string; name: string } | null;
+  batchLabel: string | null;
+  studentCount: number;
+};
+
 @Injectable()
 export class FacultyAssignmentsService {
   constructor(
@@ -110,14 +117,40 @@ export class FacultyAssignmentsService {
   async listForFaculty(
     facultyId: string,
     params: { cursor?: string; limit?: number },
-  ): Promise<PaginatedResult<FacultySubjectBatchAssignment>> {
+  ): Promise<PaginatedResult<FacultyAssignmentRow>> {
     const limit = resolveLimit(params.limit);
     const rows = await this.prisma.facultySubjectBatchAssignment.findMany({
       ...cursorFindManyArgs(params.cursor, limit),
       where: { facultyId },
       orderBy: { createdAt: 'asc' },
+      include: {
+        subject: { select: { code: true, name: true } },
+        batch: { select: { year: true, section: true, subsection: true } },
+      },
     });
-    return toPaginatedResult(rows, limit);
+
+    // Students enrolled in each row's subject + batch + term — one grouped query for the page.
+    const counts = rows.length
+      ? await this.prisma.studentSubjectEnrollment.groupBy({
+          by: ['subjectId', 'batchId', 'academicYear', 'semester'],
+          where: {
+            status: 'ENROLLED',
+            subjectId: { in: [...new Set(rows.map((r) => r.subjectId))] },
+            batchId: { in: [...new Set(rows.map((r) => r.batchId))] },
+          },
+          _count: { _all: true },
+        })
+      : [];
+    const key = (r: { subjectId: string; batchId: string; academicYear: string; semester: number }) =>
+      `${r.subjectId}|${r.batchId}|${r.academicYear}|${r.semester}`;
+    const countByKey = new Map((counts ?? []).map((c) => [key(c), c._count._all]));
+
+    const enriched: FacultyAssignmentRow[] = rows.map(({ batch, ...r }) => ({
+      ...r,
+      batchLabel: batch ? `${batch.year} ${batch.section}${batch.subsection && batch.subsection !== batch.section ? `/${batch.subsection}` : ''}` : null,
+      studentCount: countByKey.get(key(r)) ?? 0,
+    }));
+    return toPaginatedResult(enriched, limit);
   }
 
   /**

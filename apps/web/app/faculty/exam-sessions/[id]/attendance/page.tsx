@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { Card, SkeletonText, ErrorState, EmptyState, StatusBadge } from '@/components/ui';
 import { RoomAttendanceCard, type RoomExam } from '@/components/exam-session/RoomAttendanceCard';
@@ -33,6 +34,14 @@ export default function FacultyAttendanceMarkingPage() {
   const sessionQuery = useExamSession(params.id);
   const myFacultyQuery = useMyFaculty();
   const dutiesQuery = useInvigilationDuties(myFacultyQuery.data?.id, { all: true });
+  const roomsReady = !!sessionQuery.data && !dutiesQuery.isLoading;
+
+  // "Open room" on the exam-day monitor links here with #room-<id>: jump to that room once it has rendered.
+  useEffect(() => {
+    if (!roomsReady || typeof window === 'undefined') return;
+    const hash = decodeURIComponent(window.location.hash.slice(1));
+    if (hash.startsWith('room-')) document.getElementById(hash)?.scrollIntoView({ block: 'start' });
+  }, [roomsReady]);
 
   if (sessionQuery.isLoading || myFacultyQuery.isLoading || (!!myFacultyQuery.data?.id && dutiesQuery.isLoading)) {
     return (
@@ -49,15 +58,9 @@ export default function FacultyAttendanceMarkingPage() {
   const session = sessionQuery.data;
   if (!session) return null;
 
-  const assignedRoomIds = new Set(
-    (dutiesQuery.data?.items ?? [])
-      .filter((d) => d.examSessionId === session.id)
-      .map((d) => d.roomId),
-  );
+  const assignedRoomIds = new Set((dutiesQuery.data?.items ?? []).filter((d) => d.examSessionId === session.id).map((d) => d.roomId));
   // Scope strictly to rooms the faculty is assigned to invigilate once their Faculty profile resolves.
-  const visibleRooms = myFacultyQuery.data?.id
-    ? session.rooms.filter((r) => assignedRoomIds.has(r.id))
-    : session.rooms;
+  const visibleRooms = myFacultyQuery.data?.id ? session.rooms.filter((r) => assignedRoomIds.has(r.id)) : session.rooms;
 
   /**
    * Other running exams this faculty member also invigilates in the same room at an overlapping time (a shared room):
@@ -102,18 +105,12 @@ export default function FacultyAttendanceMarkingPage() {
       {session.rooms.length === 0 ? (
         <EmptyState title="No rooms allocated" description="This session has no allocated rooms yet." />
       ) : visibleRooms.length === 0 ? (
-        <EmptyState
-          title="No rooms assigned to you"
-          description="You are not assigned as an invigilator for any room in this exam session."
-        />
+        <EmptyState title="No rooms assigned to you" description="You are not assigned as an invigilator for any room in this exam session." />
       ) : (
         visibleRooms.map((room) => (
-          <RoomAttendanceCard
-            key={room.id}
-            exams={[{ id: session.id, name: session.name }, ...sharedExamsInRoom(room.id)]}
-            session={session}
-            room={room}
-          />
+          <div key={room.id} id={`room-${room.id}`} className="scroll-mt-4">
+            <RoomAttendanceCard exams={[{ id: session.id, name: session.name }, ...sharedExamsInRoom(room.id)]} session={session} room={room} />
+          </div>
         ))
       )}
       <DetainedStudentsCard examSessionId={session.id} />
@@ -127,10 +124,7 @@ function DetainedStudentsCard({ examSessionId }: { examSessionId: string }) {
   const rows = detainedQuery.data?.items ?? [];
   if (rows.length === 0) return null;
   return (
-    <Card
-      header={<h3 className="text-sm font-semibold text-text">Detained — not permitted to sit ({rows.length})</h3>}
-      padding="dense"
-    >
+    <Card header={<h3 className="text-sm font-semibold text-text">Detained — not permitted to sit ({rows.length})</h3>} padding="dense">
       <p className="mb-2 text-xs text-text-muted">These students have no seat and are not marked present or absent. Do not let them sit the exam.</p>
       <ul className="flex flex-col divide-y divide-border text-sm" data-testid="detained-list">
         {rows.map((r) => (

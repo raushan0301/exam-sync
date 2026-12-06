@@ -36,70 +36,85 @@ function signInAsFaculty() {
   setMockInvigilators([]);
 }
 
+const quiz = (id: string, title: string, status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'SUSPENDED') => ({
+  id,
+  title,
+  status,
+  subjectId: 's1',
+  createdByFacultyId: FACULTY_USER.id,
+  academicYear: '2025-2026',
+  semester: 1,
+  createdAt: NOW,
+  updatedAt: NOW,
+});
+
 describe('Faculty dashboard', () => {
-  it('loading state renders skeletons before data resolves', () => {
+  it('greets the faculty by name and shows the four counts', async () => {
     signInAsFaculty();
-    renderWithProviders(<FacultyDashboardPage />);
-
-    expect(screen.getByText('Faculty Dashboard')).toBeInTheDocument();
-    expect(screen.queryByText('No quizzes yet')).not.toBeInTheDocument();
-  });
-
-  it('success state renders quiz-status and incident counts from mocked responses', async () => {
-    signInAsFaculty();
-    setMockQuizzes([
-      {
-        id: 'q1',
-        title: 'Midterm',
-        status: 'DRAFT',
-        subjectId: 's1',
-        createdByFacultyId: FACULTY_USER.id,
-        academicYear: '2025-2026',
-        semester: 1,
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      },
-      {
-        id: 'q2',
-        title: 'Final',
-        status: 'APPROVED',
-        subjectId: 's1',
-        createdByFacultyId: FACULTY_USER.id,
-        academicYear: '2025-2026',
-        semester: 1,
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: '2026-01-01T00:00:00.000Z',
-      },
-    ]);
+    setMockQuizzes([quiz('q1', 'Midterm', 'DRAFT'), quiz('q2', 'Final', 'SUBMITTED'), quiz('q3', 'OS Quiz 2', 'REJECTED')]);
     setMockIncidents([
-      {
-        id: 'i1',
-        incidentType: 'DISRUPTION',
-        severity: 'LOW',
-        status: 'RESOLVED',
-        examSessionId: 'es1',
-        description: 'x',
-        createdAt: '2026-01-01T00:00:00.000Z',
-      },
+      { id: 'i1', incidentType: 'MISCONDUCT', severity: 'LOW', status: 'OPEN', examSessionId: 'es1', description: 'x', createdAt: NOW },
+      { id: 'i2', incidentType: 'MISCONDUCT', severity: 'LOW', status: 'RESOLVED', examSessionId: 'es1', description: 'y', createdAt: NOW },
     ]);
 
     renderWithProviders(<FacultyDashboardPage />);
 
-    expect(await screen.findByText('My Quizzes by Status')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Draft')).toBeInTheDocument());
-    expect(screen.getByText('Approved')).toBeInTheDocument();
-    expect(await screen.findByText('Resolved')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: /Dr\. Smith/ })).toBeInTheDocument();
+    await waitFor(() => {
+      const kpis = screen.getAllByTestId('faculty-kpi').map((k) => k.textContent);
+      expect(kpis[0]).toContain('1'); // submitted
+      expect(kpis[1]).toContain('Rejected · action required');
+      expect(kpis[3]).toMatch(/Open incidents reported\s*1/);
+    });
   });
 
-  it('empty state renders "No quizzes yet" when the list is genuinely empty', async () => {
+  it('lists rejected quizzes and room-share requests under "Needs your attention"', async () => {
+    signInAsFaculty();
+    setMockQuizzes([quiz('q3', 'OS Quiz 2', 'REJECTED')]);
+    setMockIncidents([]);
+    server.use(
+      http.get(`${API_BASE_URL}/room-shares`, () =>
+        HttpResponse.json([
+          {
+            id: 'rs1',
+            status: 'PENDING',
+            direction: 'INCOMING',
+            room: { id: 'r1', building: 'A', roomNumber: 'A-101', capacity: 80 },
+            requesterQuiz: { id: 'qx', title: 'OS Mid' },
+            requesterName: 'Dr. Rao',
+            ownerQuiz: { id: 'q9', title: 'DBMS' },
+            ownerName: 'Dr. Smith',
+            seatsRequested: 30,
+            shareDate: '2026-12-21T00:00:00.000Z',
+            startTime: '10:00',
+            endTime: '12:00',
+            declineReason: null,
+            decidedAt: null,
+            createdAt: NOW,
+          },
+        ]),
+      ),
+    );
+
+    renderWithProviders(<FacultyDashboardPage />);
+
+    const todos = await screen.findAllByTestId('todo-item');
+    expect(todos).toHaveLength(2);
+    expect(todos[0]).toHaveTextContent('Resubmit ‘OS Quiz 2’ — rejected by admin');
+    expect(screen.getByRole('link', { name: 'Fix & resubmit' })).toHaveAttribute('href', '/faculty/quizzes/q3');
+    expect(todos[1]).toHaveTextContent('Respond to room share request from Dr. Rao (A-101, 21 Dec)');
+  });
+
+  it('shows the empty states for a new faculty', async () => {
     signInAsFaculty();
     setMockQuizzes([]);
     setMockIncidents([]);
 
     renderWithProviders(<FacultyDashboardPage />);
 
-    expect(await screen.findByText('No quizzes yet')).toBeInTheDocument();
-    expect(await screen.findByText('No incidents reported')).toBeInTheDocument();
+    expect(await screen.findByText('Create your first quiz')).toBeInTheDocument();
+    expect(await screen.findByTestId('today-empty')).toHaveTextContent('Nothing scheduled today');
+    expect(await screen.findByText('No upcoming exams or duties.')).toBeInTheDocument();
   });
 
   it('error state renders with a working retry that re-fetches', async () => {
@@ -117,12 +132,10 @@ describe('Faculty dashboard', () => {
 
     renderWithProviders(<FacultyDashboardPage />);
 
-    const errorState = await screen.findByText('Something went wrong');
-    expect(errorState).toBeInTheDocument();
-    const retryButton = screen.getAllByRole('button', { name: /retry/i })[0];
-    retryButton.click();
+    expect(await screen.findByText('Something went wrong')).toBeInTheDocument();
+    screen.getAllByRole('button', { name: /retry/i })[0].click();
 
     await waitFor(() => expect(calls).toBeGreaterThanOrEqual(2));
-    await waitFor(() => expect(screen.getByText('No quizzes yet')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Create your first quiz')).toBeInTheDocument());
   });
 });

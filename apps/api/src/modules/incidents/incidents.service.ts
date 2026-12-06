@@ -13,12 +13,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
-import {
-  cursorFindManyArgs,
-  PaginatedResult,
-  resolveLimit,
-  toPaginatedResult,
-} from '../../common/pagination/paginate';
+import { cursorFindManyArgs, PaginatedResult, resolveLimit, toPaginatedResult } from '../../common/pagination/paginate';
 import { ExamSessionsService } from '../exam-session';
 import { FacultyService } from '../faculty';
 import { StudentsService } from '../students';
@@ -42,6 +37,10 @@ export interface IncidentWithLabels extends Incident {
   roomLabel: string | null;
   studentLabel: string | null;
   quizTitle: string | null;
+  /** Room number alone ("A-101"), for compact tables. */
+  roomNumber: string | null;
+  seatLabel: string | null;
+  reportedByName: string | null;
 }
 
 /** Valid `(action, fromStatuses)` pairs — the exact graph from ARCHITECTURE.md §AD-2 #6: `OPEN -> UNDER_REVIEW -> {RESOLVED, DISMISSED, ESCALATED}`; `ESCALATED -> UNDER_REVIEW` (re-review). RESOLVED/DISMISSED are terminal — no action moves out of them ("no reopen path exists by design", EC-031). */
@@ -215,16 +214,10 @@ export class IncidentsService {
 
     const effectiveRoomId = dto.room_id ?? seat?.roomId;
     await this.requireInvigilatorOfRecord(dto.exam_session_id, effectiveRoomId, facultyId);
-
   }
 
   /** Writes one incident with its history row, admin notification (BR-038) and audit entry, inside the caller's transaction. */
-  private async writeIncident(
-    tx: Prisma.TransactionClient,
-    dto: CreateIncidentDto,
-    facultyId: string,
-    actor: AuthenticatedUser,
-  ): Promise<Incident> {
+  private async writeIncident(tx: Prisma.TransactionClient, dto: CreateIncidentDto, facultyId: string, actor: AuthenticatedUser): Promise<Incident> {
     const incident = await tx.incident.create({
       data: {
         examSessionId: dto.exam_session_id,
@@ -298,16 +291,12 @@ export class IncidentsService {
 
     const validFrom = VALID_FROM_STATUSES[dto.action];
     if (!validFrom.includes(existing.status)) {
-      throw new ConflictException(
-        `Incident is in status "${existing.status}" — action "${dto.action}" is not a valid transition from there.`,
-      );
+      throw new ConflictException(`Incident is in status "${existing.status}" — action "${dto.action}" is not a valid transition from there.`);
     }
 
     const requiresResolution = dto.action === IncidentAction.RESOLVE || dto.action === IncidentAction.DISMISS;
     if (requiresResolution && !dto.resolution) {
-      throw new UnprocessableEntityException(
-        `A "resolution" is required for the ${dto.action} action (BR-039/API_CONTRACT.md).`,
-      );
+      throw new UnprocessableEntityException(`A "resolution" is required for the ${dto.action} action (BR-039/API_CONTRACT.md).`);
     }
 
     const newStatus = ACTION_TARGET_STATUS[dto.action] as IncidentStatus;
@@ -317,9 +306,7 @@ export class IncidentsService {
         where: { id },
         data: {
           status: newStatus,
-          ...(requiresResolution
-            ? { resolution: dto.resolution, resolvedByAdminId: actor.id, resolvedAt: new Date() }
-            : {}),
+          ...(requiresResolution ? { resolution: dto.resolution, resolvedByAdminId: actor.id, resolvedAt: new Date() } : {}),
         },
       });
 
@@ -393,25 +380,39 @@ export class IncidentsService {
         room: { select: { building: true, roomNumber: true } },
         student: { select: { name: true, rollNumber: true } },
         quiz: { select: { title: true } },
+        seat: { select: { seatLabel: true } },
+        reportedByFaculty: { select: { name: true } },
       },
       ...cursorFindManyArgs(params.cursor, limit),
     });
     const withLabels: IncidentWithLabels[] = rows.map((row) => {
-      const { examSession, room, student, quiz, ...incident } = row;
+      const { examSession, room, student, quiz, seat, reportedByFaculty, ...incident } = row;
       return {
         ...incident,
         examSessionName: examSession.name,
         roomLabel: room ? `${room.building} · Room ${room.roomNumber}` : null,
         studentLabel: student ? `${student.name} (${student.rollNumber})` : null,
         quizTitle: quiz?.title ?? null,
+        roomNumber: room?.roomNumber ?? null,
+        seatLabel: seat?.seatLabel ?? null,
+        reportedByName: reportedByFaculty?.name ?? null,
       };
     });
     return toPaginatedResult(withLabels, limit);
   }
 
-  /** `GET /incidents/{id}/history` (ADMIN only, per API_CONTRACT.md). */
-  async getHistory(id: string): Promise<IncidentHistory[]> {
-    await this.findById(id);
+  /**
+   * `GET /incidents/{id}/history` — ADMIN, or the FACULTY who reported the incident (so "My Reported Incidents" can
+   * show its status timeline). Any other faculty gets a 404, same as a missing incident, so ids are not confirmed.
+   */
+  async getHistory(id: string, actor?: AuthenticatedUser): Promise<IncidentHistory[]> {
+    const incident = await this.findById(id);
+    if (actor && !actor.roles.includes(ROLE.ADMIN)) {
+      const actingFaculty = await this.facultyService.findByUserId(actor.id);
+      if (!actingFaculty || actingFaculty.id !== incident.reportedByFacultyId) {
+        throw new NotFoundException();
+      }
+    }
     return this.prisma.incidentHistory.findMany({
       where: { incidentId: id },
       orderBy: { createdAt: 'asc' },
@@ -474,11 +475,7 @@ export class IncidentsService {
    * failure on an authenticated, correctly-roled FACULTY, same posture as
    * `AttendanceService.requireInvigilatorOfRecord`.
    */
-  private async requireInvigilatorOfRecord(
-    examSessionId: string,
-    roomId: string | undefined,
-    facultyId: string,
-  ): Promise<void> {
+  private async requireInvigilatorOfRecord(examSessionId: string, roomId: string | undefined, facultyId: string): Promise<void> {
     const invigilatorRow = await this.prisma.examInvigilator.findFirst({
       where: { examSessionId, facultyId, ...(roomId ? { roomId } : {}) },
       select: { facultyId: true },
@@ -493,11 +490,7 @@ export class IncidentsService {
    * The message is a complete sentence naming the incident type, severity (on
    * creation) and the exam — not a raw enum — so it reads clearly on its own.
    */
-  private async notifyAdmins(
-    tx: Prisma.TransactionClient,
-    incident: Incident,
-    event: { title: string; action: IncidentAction },
-  ): Promise<void> {
+  private async notifyAdmins(tx: Prisma.TransactionClient, incident: Incident, event: { title: string; action: IncidentAction }): Promise<void> {
     const admins = await tx.user.findMany({
       where: { roles: { some: { role: { name: ROLE.ADMIN } } } },
       select: { id: true },

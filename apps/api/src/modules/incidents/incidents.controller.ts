@@ -28,11 +28,7 @@ export class IncidentsController {
 
   @Roles(ROLE.ADMIN)
   @Patch(':id/status')
-  updateStatus(
-    @Param('id') id: string,
-    @Body() dto: UpdateIncidentStatusDto,
-    @CurrentUser() actor: AuthenticatedUser,
-  ) {
+  updateStatus(@Param('id') id: string, @Body() dto: UpdateIncidentStatusDto, @CurrentUser() actor: AuthenticatedUser) {
     return this.incidentsService.updateStatus(id, dto, actor);
   }
 
@@ -55,10 +51,10 @@ export class IncidentsController {
     });
   }
 
-  @Roles(ROLE.ADMIN)
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
   @Get(':id/history')
-  getHistory(@Param('id') id: string) {
-    return this.incidentsService.getHistory(id);
+  getHistory(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.incidentsService.getHistory(id, actor);
   }
 
   @Roles(ROLE.ADMIN)

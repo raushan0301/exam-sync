@@ -111,9 +111,12 @@ describe('Room Share Requests page', () => {
     const outgoing = screen.getByTestId('outgoing-shares');
     expect(within(outgoing).getByText('Waiting for Dr. C to agree to share B-107.')).toBeInTheDocument();
 
-    await user.click(within(incoming).getByRole('button', { name: 'Accept' }));
+    await user.click(within(incoming).getByRole('button', { name: 'Agree to share' }));
     await waitFor(() => expect(accepted).toBe('share-1'));
     expect(await within(screen.getByTestId('incoming-shares')).findByText('Agreed')).toBeInTheDocument();
+    // Status filter: "Waiting" hides the agreed request.
+    await user.click(within(screen.getByRole('group', { name: 'Filter incoming requests' })).getByRole('button', { name: 'Waiting' }));
+    expect(within(screen.getByTestId('incoming-shares')).queryByText('Agreed')).not.toBeInTheDocument();
   });
 
   it('requires a reason to decline', async () => {
