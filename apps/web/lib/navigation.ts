@@ -33,6 +33,16 @@ export interface NavGroup {
 
 export type NavEntry = NavLeaf | NavGroup;
 
+/**
+ * Whether a nav item is the current page: the path is its href or below it, and no sibling item matches more
+ * exactly — so on /faculty/incidents/new only "Report Incident" is active, not "My Incidents" too.
+ */
+export function isNavItemActive(pathname: string | null | undefined, href: string | undefined, siblingHrefs: (string | undefined)[] = []): boolean {
+  const matches = (h: string) => !!pathname && (pathname === h || pathname.startsWith(`${h}/`));
+  if (!href || !matches(href)) return false;
+  return !siblingHrefs.some((h) => h && h !== href && h.length > href.length && matches(h));
+}
+
 export function isNavGroup(entry: NavEntry): entry is NavGroup {
   return Array.isArray((entry as NavGroup).items);
 }
@@ -96,6 +106,8 @@ export const FACULTY_NAV: NavEntry[] = [
 
 export const STUDENT_NAV: NavEntry[] = [
   { label: 'My exams', href: '/student/dashboard' },
+  { label: 'Past', href: '/student/past' },
+  { label: 'Subjects', href: '/student/subjects' },
   { label: 'Notifications', href: '/student/notifications', badgeKey: 'notifications' },
 ];
 

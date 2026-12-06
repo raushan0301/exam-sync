@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPathAllowedForRole, dashboardPathForRole, ADMIN_NAV, FACULTY_NAV, STUDENT_NAV, isNavGroup } from '@/lib/navigation';
+import { isPathAllowedForRole, dashboardPathForRole, ADMIN_NAV, FACULTY_NAV, STUDENT_NAV, isNavGroup, isNavItemActive } from '@/lib/navigation';
 
 describe('isPathAllowedForRole (pure path-prefix -> role map)', () => {
   it('allows an admin path for ADMIN', () => {
@@ -55,14 +55,17 @@ describe('nav config data shape', () => {
     expect(FACULTY_NAV).toHaveLength(8);
   });
 
-  it('STUDENT nav has exactly 2 entries (no schedule/attendance-history pages exist yet, so none are listed)', () => {
-    expect(STUDENT_NAV).toHaveLength(2);
-    expect(STUDENT_NAV.map((e) => e.label)).toEqual(['My exams', 'Notifications']);
+  it('STUDENT nav is the four bottom-bar tabs', () => {
+    expect(STUDENT_NAV).toHaveLength(4);
+    expect(STUDENT_NAV.map((e) => e.label)).toEqual(['My exams', 'Past', 'Subjects', 'Notifications']);
   });
 
   it('no role shows a disabled (href-less) entry — every listed item is a real page', () => {
     const hrefless = (nav: typeof ADMIN_NAV) =>
-      nav.flatMap((e) => (isNavGroup(e) ? e.items : [e])).filter((e) => !e.href).map((e) => e.label);
+      nav
+        .flatMap((e) => (isNavGroup(e) ? e.items : [e]))
+        .filter((e) => !e.href)
+        .map((e) => e.label);
     expect(hrefless(ADMIN_NAV)).toEqual([]);
     expect(hrefless(FACULTY_NAV)).toEqual([]);
     expect(hrefless(STUDENT_NAV)).toEqual([]);
@@ -83,8 +86,7 @@ describe('nav config data shape', () => {
 
   it('ADMIN nav Faculty Assignments links to the real page (Milestone 7)', () => {
     const people = ADMIN_NAV.find((e) => e.label === 'People');
-    const faItem =
-      people && isNavGroup(people) ? people.items.find((i) => i.label === 'Faculty Assignments') : undefined;
+    const faItem = people && isNavGroup(people) ? people.items.find((i) => i.label === 'Faculty Assignments') : undefined;
     expect(faItem?.href).toBe('/admin/people/faculty-assignments');
   });
 
@@ -110,5 +112,18 @@ describe('nav config data shape', () => {
     expect(labels.indexOf('Room Requests')).toBe(labels.indexOf('Suspension Requests') + 1);
     const item = ADMIN_NAV.find((e) => e.label === 'Room Requests');
     expect(item && !isNavGroup(item) ? item.href : undefined).toBe('/admin/room-requests');
+  });
+});
+
+describe('isNavItemActive', () => {
+  const group = ['/faculty/incidents', '/faculty/incidents/new'];
+  it('highlights only the most specific item in a group', () => {
+    expect(isNavItemActive('/faculty/incidents/new', '/faculty/incidents/new', group)).toBe(true);
+    expect(isNavItemActive('/faculty/incidents/new', '/faculty/incidents', group)).toBe(false);
+    expect(isNavItemActive('/faculty/incidents', '/faculty/incidents', group)).toBe(true);
+  });
+  it('still matches detail pages under an item, but not look-alike paths', () => {
+    expect(isNavItemActive('/faculty/exam-sessions/abc', '/faculty/exam-sessions')).toBe(true);
+    expect(isNavItemActive('/faculty/quizzes-old', '/faculty/quizzes')).toBe(false);
   });
 });

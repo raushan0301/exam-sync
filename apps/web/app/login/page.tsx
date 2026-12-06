@@ -2,14 +2,12 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { FormProvider, useForm } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import Link from 'next/link';
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
-import { Alert } from '@/components/ui/Alert';
-import { FormField } from '@/components/ui/FormField';
+import { AlertCircle, AlertTriangle, Armchair, BellRing, CheckCircle2, Eye, EyeOff, Loader2, Smartphone, WifiOff } from 'lucide-react';
+import { cn } from '@/components/ui/utils';
 import { useLogin } from '@/lib/mutations/useLogin';
 import { useIdentity } from '@/lib/identity/IdentityProvider';
 import { ApiError, NetworkError } from '@/lib/api-client';
@@ -18,18 +16,14 @@ import { dashboardPathForRole, isPathAllowedForRole } from '@/lib/navigation';
 // Matches the backend's actual class-validator rules exactly:
 // email must be @IsEmail, password just @IsString @MinLength(1).
 const loginSchema = z.object({
-  email: z.string().email('Enter a valid email address.'),
+  email: z.string().min(1, 'Enter your university email.').email('Enter a valid university email.'),
   password: z.string().min(1, 'Password is required.'),
 });
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
 type BannerState =
-  | { kind: 'invalid-credentials'; message: string }
-  | { kind: 'network' }
-  | { kind: 'rate-limited' }
-  | { kind: 'server-error' }
-  | null;
+  { kind: 'invalid-credentials'; message: string } | { kind: 'network' } | { kind: 'rate-limited' } | { kind: 'server-error' } | null;
 
 export default function LoginPage() {
   return (
@@ -50,6 +44,7 @@ function LoginPageInner() {
   const { isAuthenticated, isLoading, primaryRole } = useIdentity();
   const login = useLogin();
   const [banner, setBanner] = useState<BannerState>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
@@ -116,69 +111,209 @@ function LoginPageInner() {
     return null;
   }
 
+  const changed = searchParams?.get('changed') === '1';
+  const { errors } = form.formState;
+
   return (
-    <main
-      className="relative flex min-h-screen items-center justify-center bg-cover bg-center bg-no-repeat px-4"
-      style={{ backgroundImage: "url('/login-bg.jpg')" }}
-    >
-      <div className="absolute inset-0 bg-black/35" aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-sm rounded-lg border border-neutral-300/80 bg-neutral-100/90 p-6 shadow-xl backdrop-blur-md sm:p-8">
-        <h1 className="mb-1 text-xl font-semibold text-text">Exam-Sync</h1>
-        <p className="mb-6 text-sm text-text-muted">Sign in to continue.</p>
+    <main className="flex min-h-screen bg-background">
+      <BrandPanel />
 
-        {banner && (
-          <Alert color="danger" className="mb-4" title={bannerTitle(banner.kind)}>
-            {bannerMessage(banner)}
-          </Alert>
-        )}
+      <div className="flex min-h-screen flex-1 flex-col px-4 py-8 sm:px-8">
+        <div className="flex justify-center lg:hidden">
+          <Logo />
+        </div>
 
-        <FormProvider {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
-            <FormField<LoginFormValues> name="email" label="Email" required>
-              {(field) => (
-                <Input
-                  {...field}
-                  value={(field.value as string) ?? ''}
-                  onChange={(e) => field.onChange(e.target.value)}
-                  type="email"
-                  autoComplete="email"
+        <div className="flex flex-1 items-center justify-center py-8">
+          <div className="w-full max-w-[400px]">
+            <div className="rounded-xl border border-border bg-surface p-6 sm:p-8">
+              <h1 className="text-2xl font-semibold text-text">Sign in</h1>
+              <p className="mt-1 text-sm text-text-muted">Use your university email</p>
+
+              <div className="mt-5 flex flex-col gap-3 empty:hidden">
+                {changed && !banner && (
+                  <Banner tone="success" icon={<CheckCircle2 size={16} />}>
+                    Password updated — sign in with your new password.
+                  </Banner>
+                )}
+                {banner && (
+                  <Banner
+                    tone={banner.kind === 'rate-limited' ? 'warning' : 'danger'}
+                    icon={bannerIcon(banner.kind)}
+                    title={bannerTitle(banner.kind)}
+                  >
+                    {bannerMessage(banner)}
+                  </Banner>
+                )}
+              </div>
+
+              <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="mt-5 flex flex-col gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="login-email" className="text-sm font-semibold text-text">
+                    Email
+                  </label>
+                  <input
+                    id="login-email"
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    placeholder="name@thapar.edu"
+                    disabled={login.isPending}
+                    aria-invalid={!!errors.email || undefined}
+                    aria-describedby={errors.email ? 'login-email-error' : undefined}
+                    className={cn(inputClass, errors.email ? 'border-danger-border' : 'border-border-strong')}
+                    {...form.register('email')}
+                  />
+                  {errors.email && (
+                    <p id="login-email-error" className="text-sm text-danger-text">
+                      {errors.email.message}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor="login-password" className="text-sm font-semibold text-text">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      disabled={login.isPending}
+                      aria-invalid={!!errors.password || undefined}
+                      aria-describedby={errors.password ? 'login-password-error' : undefined}
+                      className={cn(inputClass, 'pr-12', errors.password ? 'border-danger-border' : 'border-border-strong')}
+                      {...form.register('password')}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                      className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-text-muted hover:text-text"
+                    >
+                      {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+                    </button>
+                  </div>
+                  {errors.password && (
+                    <p id="login-password-error" className="text-sm text-danger-text">
+                      {errors.password.message}
+                    </p>
+                  )}
+                </div>
+
+                <p className="text-xs text-text-muted">Forgot password? Contact your exam cell.</p>
+
+                <button
+                  type="submit"
                   disabled={login.isPending}
-                  className="bg-neutral-200/75 border-neutral-300/90 focus:bg-neutral-100"
-                />
-              )}
-            </FormField>
+                  className="flex h-11 items-center justify-center gap-2 rounded-md bg-primary-900 text-sm font-semibold text-white transition-colors hover:bg-primary-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-wait disabled:opacity-80"
+                >
+                  {login.isPending && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
+                  {login.isPending ? 'Signing in…' : 'Sign in'}
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
 
-            <FormField<LoginFormValues> name="password" label="Password" required>
-              {(field) => (
-                <Input
-                  {...field}
-                  value={(field.value as string) ?? ''}
-                  onChange={(e) => field.onChange(e.target.value)}
-                  type="password"
-                  autoComplete="current-password"
-                  disabled={login.isPending}
-                  className="bg-neutral-200/75 border-neutral-300/90 focus:bg-neutral-100"
-                />
-              )}
-            </FormField>
-
-            <Button type="submit" loading={login.isPending} disabled={login.isPending} className="mt-2">
-              Sign in
-            </Button>
-          </form>
-        </FormProvider>
-
-        <div className="mt-6 border-t border-border pt-4 text-center">
-          <Link
-            href="/developers"
-            className="text-xs text-text-muted hover:text-text transition-colors"
-          >
+        <footer className="flex flex-col items-center gap-1 text-xs text-text-muted">
+          <span>Exam-Sync · Thapar Institute</span>
+          <Link href="/developers" className="hover:text-text">
             Meet the team →
           </Link>
-        </div>
+        </footer>
       </div>
     </main>
   );
+}
+
+const inputClass =
+  'h-11 w-full rounded-md border bg-surface px-3 text-base text-text placeholder:text-text-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:bg-neutral-50';
+
+function Logo({ inverted }: { inverted?: boolean }) {
+  return (
+    <span className="flex items-center gap-2.5">
+      <span
+        className={cn(
+          'flex h-9 w-9 items-center justify-center rounded-md text-sm font-bold',
+          inverted ? 'bg-white text-primary-900' : 'bg-primary-900 text-white',
+        )}
+        aria-hidden="true"
+      >
+        ES
+      </span>
+      <span className={cn('text-lg font-semibold', inverted ? 'text-white' : 'text-text')}>Exam-Sync</span>
+    </span>
+  );
+}
+
+const FEATURES = [
+  { Icon: Armchair, text: 'Seat & room before the exam' },
+  { Icon: BellRing, text: 'Live updates if anything changes' },
+  { Icon: Smartphone, text: 'Works on your phone' },
+];
+
+/** Desktop-only brand side: logo, one line, three features. Hidden on phones, where the card is all that matters. */
+function BrandPanel() {
+  return (
+    <aside className="hidden w-[55%] shrink-0 flex-col justify-between bg-primary-900 p-12 text-white lg:flex xl:p-16">
+      <Logo inverted />
+      <div className="max-w-md">
+        <p className="text-4xl font-semibold leading-tight">Your exams, rooms and seats — in one place</p>
+        <ul className="mt-8 flex flex-col gap-4">
+          {FEATURES.map(({ Icon, text }) => (
+            <li key={text} className="flex items-center gap-3 text-[15px] text-primary-50">
+              <span className="flex h-9 w-9 items-center justify-center rounded-md bg-white/10" aria-hidden="true">
+                <Icon size={18} />
+              </span>
+              {text}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <p className="text-xs text-primary-100/80">Exam-Sync · Thapar Institute</p>
+    </aside>
+  );
+}
+
+const BANNER_TONES = {
+  danger: 'border-danger-border bg-danger-bg text-danger-text',
+  warning: 'border-warning-text/30 bg-warning-bg text-warning-text',
+  success: 'border-success-text/30 bg-success-bg text-success-text',
+};
+
+function Banner({
+  tone,
+  icon,
+  title,
+  children,
+}: {
+  tone: keyof typeof BANNER_TONES;
+  icon: React.ReactNode;
+  title?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role={tone === 'success' ? 'status' : 'alert'}
+      className={cn('flex items-start gap-2 rounded-md border px-3 py-2.5 text-sm', BANNER_TONES[tone])}
+    >
+      <span className="mt-0.5 shrink-0" aria-hidden="true">
+        {icon}
+      </span>
+      <p>
+        {title && <span className="font-semibold">{title}. </span>}
+        {children}
+      </p>
+    </div>
+  );
+}
+
+function bannerIcon(kind: NonNullable<BannerState>['kind']) {
+  if (kind === 'rate-limited') return <AlertTriangle size={16} />;
+  if (kind === 'network') return <WifiOff size={16} />;
+  return <AlertCircle size={16} />;
 }
 
 function bannerTitle(kind: NonNullable<BannerState>['kind']): string {
@@ -203,7 +338,7 @@ function bannerMessage(banner: NonNullable<BannerState>): string {
     case 'network':
       return 'Check your connection and try again.';
     case 'rate-limited':
-      return 'Please wait a moment before trying again.';
+      return 'Try again in 1 minute.';
     case 'server-error':
       return 'Please try again later.';
   }

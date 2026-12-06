@@ -27,7 +27,7 @@ describe('Change password page', () => {
     await user.type(await screen.findByLabelText(/current \(temporary\) password/i), 'temp-pass');
     await user.type(screen.getByLabelText(/^new password/i), 'short1');
     await user.type(screen.getByLabelText(/confirm new password/i), 'short1');
-    await user.click(screen.getByRole('button', { name: /set password/i }));
+    await user.click(screen.getByRole('button', { name: /save and continue/i }));
 
     expect(await screen.findByText('Password must be at least 8 characters.')).toBeInTheDocument();
   });
@@ -40,7 +40,7 @@ describe('Change password page', () => {
     await user.type(await screen.findByLabelText(/current \(temporary\) password/i), 'temp-pass');
     await user.type(screen.getByLabelText(/^new password/i), 'nodigitshere');
     await user.type(screen.getByLabelText(/confirm new password/i), 'nodigitshere');
-    await user.click(screen.getByRole('button', { name: /set password/i }));
+    await user.click(screen.getByRole('button', { name: /save and continue/i }));
 
     expect(await screen.findByText('Password must contain at least one number.')).toBeInTheDocument();
   });
@@ -53,7 +53,7 @@ describe('Change password page', () => {
     await user.type(await screen.findByLabelText(/current \(temporary\) password/i), 'temp-pass');
     await user.type(screen.getByLabelText(/^new password/i), 'newpassword1');
     await user.type(screen.getByLabelText(/confirm new password/i), 'different1');
-    await user.click(screen.getByRole('button', { name: /set password/i }));
+    await user.click(screen.getByRole('button', { name: /save and continue/i }));
 
     expect(await screen.findByText('Passwords do not match.')).toBeInTheDocument();
   });
@@ -66,7 +66,7 @@ describe('Change password page', () => {
     await user.type(await screen.findByLabelText(/current \(temporary\) password/i), 'wrong-current-password');
     await user.type(screen.getByLabelText(/^new password/i), 'newpassword1');
     await user.type(screen.getByLabelText(/confirm new password/i), 'newpassword1');
-    await user.click(screen.getByRole('button', { name: /set password/i }));
+    await user.click(screen.getByRole('button', { name: /save and continue/i }));
 
     expect(await screen.findByText('Current password is incorrect.')).toBeInTheDocument();
   });
@@ -80,7 +80,7 @@ describe('Change password page', () => {
     await user.type(await screen.findByLabelText(/current \(temporary\) password/i), 'temp-pass');
     await user.type(screen.getByLabelText(/^new password/i), 'newpassword1');
     await user.type(screen.getByLabelText(/confirm new password/i), 'newpassword1');
-    await user.click(screen.getByRole('button', { name: /set password/i }));
+    await user.click(screen.getByRole('button', { name: /save and continue/i }));
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/login?changed=1'));
     expect(getAccessToken()).toBeNull();

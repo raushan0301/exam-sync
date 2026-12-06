@@ -4,6 +4,7 @@ import { StudentsService } from './students.service';
 import { StudentsAccessRepository } from './students-access.repository';
 import { StudentScheduleController } from './student-schedule.controller';
 import { StudentScheduleService } from './student-schedule.service';
+import { StudentProfileService } from './student-profile.service';
 import { AcademicStructureModule } from '../academic-structure';
 import { AuthModule } from '../auth';
 import { FacultyAssignmentModule } from '../faculty-assignment';
@@ -21,7 +22,7 @@ import { FacultyAssignmentModule } from '../faculty-assignment';
 @Module({
   imports: [AcademicStructureModule, AuthModule, FacultyAssignmentModule],
   controllers: [StudentsController, StudentScheduleController],
-  providers: [StudentsService, StudentsAccessRepository, StudentScheduleService],
+  providers: [StudentsService, StudentsAccessRepository, StudentScheduleService, StudentProfileService],
   exports: [StudentsService],
 })
 export class StudentsModule {}

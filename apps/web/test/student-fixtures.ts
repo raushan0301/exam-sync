@@ -1,0 +1,26 @@
+/** A `GET /me/exam-schedule` row for student page tests. */
+export const studentExam = (overrides: Record<string, unknown> = {}) => ({
+  examSessionId: 'sess-1',
+  sessionName: 'Midterm',
+  sessionDate: '2026-12-20',
+  startTime: '10:00',
+  endTime: '11:00',
+  sessionStatus: 'NOTIFIED',
+  quiz: {
+    id: 'quiz-1',
+    title: 'DBMS Quiz',
+    durationMinutes: 60,
+    subjectCode: 'CS301',
+    subjectName: 'DBMS',
+    instructions: null,
+    academicYear: '2026-27',
+    semester: 5,
+  },
+  assignmentStatus: 'ASSIGNED',
+  room: { building: 'Academic Block A', roomNumber: 'A-101', floor: 1, rows: 4, columns: 6 },
+  seatLabel: 'B4',
+  seatPosition: { row: 1, col: 3 },
+  attendanceStatus: null,
+  detained: null,
+  ...overrides,
+});

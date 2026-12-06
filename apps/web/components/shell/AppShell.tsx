@@ -13,7 +13,7 @@ import { useIdentity } from '@/lib/identity/IdentityProvider';
 import { useLogout } from '@/lib/mutations/useLogout';
 import { useMarkNavSeen } from '@/lib/mutations/useMarkNavSeen';
 import { useNavCounts } from '@/lib/queries/useNavCounts';
-import { isNavGroup, type NavEntry, type NavLeaf } from '@/lib/navigation';
+import { isNavGroup, isNavItemActive, type NavEntry, type NavLeaf } from '@/lib/navigation';
 
 export interface AppShellProps {
   nav: NavEntry[];
@@ -54,9 +54,9 @@ function useClearBadgeWhenOpen(item: NavLeaf, active: boolean, count: number) {
   }, [active, item.seenKey, count, mutate]);
 }
 
-function NavLink({ item, onNavigate }: { item: NavLeaf; onNavigate?: () => void }) {
+function NavLink({ item, onNavigate, siblingHrefs }: { item: NavLeaf; onNavigate?: () => void; siblingHrefs?: (string | undefined)[] }) {
   const pathname = usePathname();
-  const active = !!item.href && pathname?.startsWith(item.href);
+  const active = isNavItemActive(pathname, item.href, siblingHrefs);
   const { data: counts } = useNavCounts();
   const count = item.badgeKey ? (counts?.[item.badgeKey] ?? 0) : 0;
   useClearBadgeWhenOpen(item, active, count);
@@ -107,7 +107,7 @@ function NavGroupItem({ entry, onNavigate }: { entry: { label: string; items: Na
   const pathname = usePathname();
   const { data: counts } = useNavCounts();
   const groupTotal = entry.items.reduce((sum, i) => sum + (i.badgeKey ? (counts?.[i.badgeKey] ?? 0) : 0), 0);
-  const containsActive = entry.items.some((i) => i.href && pathname?.startsWith(i.href));
+  const containsActive = entry.items.some((i) => isNavItemActive(pathname, i.href));
   const [open, setOpen] = useState(containsActive);
   // `containsActive` is recomputed every render from `pathname`, but the
   // `useState` initializer above only seeds `open` once, at mount — a
@@ -143,7 +143,7 @@ function NavGroupItem({ entry, onNavigate }: { entry: { label: string; items: Na
       {open && (
         <div className="ml-2 flex flex-col gap-0.5 border-l border-border pl-2">
           {entry.items.map((item) => (
-            <NavLink key={item.label} item={item} onNavigate={onNavigate} />
+            <NavLink key={item.label} item={item} onNavigate={onNavigate} siblingHrefs={entry.items.map((i) => i.href)} />
           ))}
         </div>
       )}
@@ -180,14 +180,7 @@ function TopBar({
   return (
     <header className="relative z-drawer flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface px-3 sm:px-4">
       <div className="flex items-center gap-2">
-        {showMenuButton && (
-          <IconButton
-            icon={<Menu size={20} />}
-            aria-label="Open navigation menu"
-            onClick={onMenuClick}
-            className="md:hidden"
-          />
-        )}
+        {showMenuButton && <IconButton icon={<Menu size={20} />} aria-label="Open navigation menu" onClick={onMenuClick} className="md:hidden" />}
         {showCollapseButton && (
           <IconButton
             icon={collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
@@ -213,13 +206,8 @@ function TopBar({
             <ChevronDown size={14} aria-hidden="true" />
           </button>
           {menuOpen && (
-            <div
-              role="menu"
-              className="absolute right-0 z-dropdown mt-1 w-48 rounded-md border border-border bg-surface py-1 shadow-elevated"
-            >
-              <div className="border-b border-border px-3 py-2 text-xs text-text-muted">
-                {primaryRole ?? 'Unknown role'}
-              </div>
+            <div role="menu" className="absolute right-0 z-dropdown mt-1 w-48 rounded-md border border-border bg-surface py-1 shadow-elevated">
+              <div className="border-b border-border px-3 py-2 text-xs text-text-muted">{primaryRole ?? 'Unknown role'}</div>
               <button
                 type="button"
                 role="menuitem"
@@ -239,7 +227,7 @@ function TopBar({
 
 function BottomBarLink({ entry }: { entry: NavLeaf }) {
   const pathname = usePathname();
-  const active = !!entry.href && pathname?.startsWith(entry.href);
+  const active = isNavItemActive(pathname, entry.href);
   const { data: counts } = useNavCounts();
   const count = entry.badgeKey ? (counts?.[entry.badgeKey] ?? 0) : 0;
   useClearBadgeWhenOpen(entry, active, count);
@@ -310,21 +298,12 @@ export function AppShell({ nav, hasSidebar, sidebarStorageKey = 'exam_sync_sideb
             className="hidden shrink-0 overflow-y-auto border-r border-border bg-surface py-3 transition-[width] duration-150 ease md:block"
             style={{ width: collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH }}
           >
-            {collapsed ? (
-              <div className="px-2 text-center text-xs text-text-subtle">…</div>
-            ) : (
-              <NavTree nav={nav} />
-            )}
+            {collapsed ? <div className="px-2 text-center text-xs text-text-subtle">…</div> : <NavTree nav={nav} />}
           </aside>
         )}
 
         {hasSidebar && (
-          <Drawer
-            open={mobileOpen}
-            onOpenChange={setMobileOpen}
-            title="Navigation"
-            width={280}
-          >
+          <Drawer open={mobileOpen} onOpenChange={setMobileOpen} title="Navigation" width={280}>
             <NavTree nav={nav} onNavigate={() => setMobileOpen(false)} />
           </Drawer>
         )}
@@ -333,10 +312,7 @@ export function AppShell({ nav, hasSidebar, sidebarStorageKey = 'exam_sync_sideb
       </div>
 
       {!hasSidebar && (
-        <nav
-          aria-label="Primary"
-          className="flex shrink-0 items-center justify-around border-t border-border bg-surface py-1 md:hidden"
-        >
+        <nav aria-label="Primary" className="flex shrink-0 items-center justify-around border-t border-border bg-surface py-1 md:hidden">
           {nav.map((entry) => (isNavGroup(entry) ? null : <BottomBarLink key={entry.label} entry={entry} />))}
         </nav>
       )}

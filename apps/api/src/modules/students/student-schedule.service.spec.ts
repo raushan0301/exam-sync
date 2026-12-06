@@ -24,6 +24,9 @@ function row(overrides: Record<string, unknown> = {}) {
       id: 'quiz-1',
       title: 'DBMS Quiz',
       durationMinutes: 60,
+      instructions: 'Answer all questions.',
+      academicYear: '2026-27',
+      semester: 5,
       subject: { code: 'CS301', name: 'DBMS' },
       sessionAttachments: [{ examSessionId: 'sess-1' }],
     },
@@ -63,7 +66,11 @@ describe('StudentScheduleService (GET /me/exam-schedule)', () => {
   it('gives date/time as plain strings, and the room + seat only from a FINALIZED plan', async () => {
     prisma.quizStudentAssignment.findMany.mockResolvedValue([row()]);
     prisma.seatingAssignment.findMany.mockResolvedValue([
-      { quizId: 'quiz-1', seat: { seatLabel: 'C4' }, seatingPlan: { examSessionId: 'sess-1', room: { building: 'A', roomNumber: '101', floor: 1 } } },
+      {
+        quizId: 'quiz-1',
+        seat: { seatLabel: 'C4', rowIndex: 2, colIndex: 3 },
+        seatingPlan: { examSessionId: 'sess-1', room: { building: 'A', roomNumber: '101', floor: 1, rows: 5, columns: 6 } },
+      },
     ]);
 
     const [entry] = await service.listMine(student);
@@ -78,10 +85,20 @@ describe('StudentScheduleService (GET /me/exam-schedule)', () => {
       startTime: '10:00',
       endTime: '11:30',
       sessionStatus: 'NOTIFIED',
-      quiz: { id: 'quiz-1', title: 'DBMS Quiz', durationMinutes: 60, subjectCode: 'CS301', subjectName: 'DBMS' },
+      quiz: {
+        id: 'quiz-1',
+        title: 'DBMS Quiz',
+        durationMinutes: 60,
+        subjectCode: 'CS301',
+        subjectName: 'DBMS',
+        instructions: 'Answer all questions.',
+        academicYear: '2026-27',
+        semester: 5,
+      },
       assignmentStatus: 'ASSIGNED',
-      room: { building: 'A', roomNumber: '101', floor: 1 },
+      room: { building: 'A', roomNumber: '101', floor: 1, rows: 5, columns: 6 },
       seatLabel: 'C4',
+      seatPosition: { row: 2, col: 3 },
       attendanceStatus: null,
       detained: null,
     });
@@ -92,13 +109,12 @@ describe('StudentScheduleService (GET /me/exam-schedule)', () => {
     const [entry] = await service.listMine(student);
     expect(entry.room).toBeNull();
     expect(entry.seatLabel).toBeNull();
+    expect(entry.seatPosition).toBeNull();
     expect(entry.attendanceStatus).toBe('PRESENT');
   });
 
   it('a detained student sees the reason and no seat', async () => {
-    prisma.quizStudentAssignment.findMany.mockResolvedValue([
-      row({ detainedAt: new Date(), detainReason: 'ATTENDANCE_SHORTAGE', detainNote: null }),
-    ]);
+    prisma.quizStudentAssignment.findMany.mockResolvedValue([row({ detainedAt: new Date(), detainReason: 'ATTENDANCE_SHORTAGE', detainNote: null })]);
     prisma.seatingAssignment.findMany.mockResolvedValue([
       { quizId: 'quiz-1', seat: { seatLabel: 'C4' }, seatingPlan: { examSessionId: 'sess-1', room: { building: 'A', roomNumber: '101', floor: 1 } } },
     ]);

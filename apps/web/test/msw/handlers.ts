@@ -216,6 +216,12 @@ export function setMockMyExamSchedule(items: unknown[]) {
   MY_EXAM_SCHEDULE = items;
 }
 
+/** `GET /me/student-profile` (STUDENT only). Tests that need it set it; null answers 404. */
+export let MY_STUDENT_PROFILE: unknown = null;
+export function setMockStudentProfile(profile: unknown) {
+  MY_STUDENT_PROFILE = profile;
+}
+
 // -- Milestone 11: Reports / Audit Log ----------------------------------
 
 export interface MockReportJob {
@@ -1395,6 +1401,15 @@ export const handlers = [
     if (!user) return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
     if (!user.roles.includes('STUDENT')) return HttpResponse.json({ message: 'Forbidden' }, { status: 403 });
     return HttpResponse.json(MY_EXAM_SCHEDULE);
+  }),
+
+  // GET /me/student-profile — the student's own profile + current subjects (STUDENT only).
+  http.get(`${API_BASE_URL}/me/student-profile`, ({ request }) => {
+    const user = userFromAuthHeader(request);
+    if (!user) return HttpResponse.json({ message: 'Unauthorized' }, { status: 401 });
+    if (!user.roles.includes('STUDENT')) return HttpResponse.json({ message: 'Forbidden' }, { status: 403 });
+    if (!MY_STUDENT_PROFILE) return HttpResponse.json({ message: 'No student record for this account.' }, { status: 404 });
+    return HttpResponse.json(MY_STUDENT_PROFILE);
   }),
 
   // GET /me/notifications — self-scoped to the caller, all roles.

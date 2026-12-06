@@ -10,7 +10,7 @@ import { useNotifications, useUnreadNotificationCount } from '@/lib/queries/useN
 import { useMarkNotificationRead } from '@/lib/mutations/useNotificationMutations';
 import { describeNotification } from '@/lib/notification-text';
 import { notificationLink, type InboxRole } from '@/lib/notification-meta';
-import { notificationTime } from '@/components/notifications/NotificationsInbox';
+import { notificationTime } from '@/lib/notification-time';
 
 const NOTIFICATIONS_HREF_BY_ROLE: Record<string, string> = {
   ADMIN: '/admin/notifications',

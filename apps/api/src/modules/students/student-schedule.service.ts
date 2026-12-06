@@ -1,11 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import {
-  AttendanceStatus,
-  DetainReason,
-  ExamSessionStatus,
-  QuizStudentAssignmentStatus,
-  SeatingPlanStatus,
-} from '@exam-sync/db';
+import { AttendanceStatus, DetainReason, ExamSessionStatus, QuizStudentAssignmentStatus, SeatingPlanStatus } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 
@@ -22,12 +16,27 @@ export interface StudentScheduleEntry {
   /** "HH:MM" */
   endTime: string;
   sessionStatus: ExamSessionStatus;
-  quiz: { id: string; title: string; durationMinutes: number | null; subjectCode: string; subjectName: string };
+  quiz: {
+    id: string;
+    title: string;
+    durationMinutes: number | null;
+    subjectCode: string;
+    subjectName: string;
+    /** The teacher's free-text instructions, if any. */
+    instructions: string | null;
+    academicYear: string;
+    semester: number;
+  };
   /** WAITLISTED students have no seat yet. */
   assignmentStatus: QuizStudentAssignmentStatus;
   /** Only from a FINALIZED seating plan — a draft plan can still change, so it is never shown. */
-  room: { building: string; roomNumber: string; floor: number } | null;
+  room: { building: string; roomNumber: string; floor: number; rows: number; columns: number } | null;
   seatLabel: string | null;
+  /**
+   * 0-based row/column of the student's own seat, for the small room map. Only their own seat — the map never says
+   * who sits anywhere else.
+   */
+  seatPosition: { row: number; col: number } | null;
   /** Set once an invigilator has marked it. */
   attendanceStatus: AttendanceStatus | null;
   detained: { reason: DetainReason | null; note: string | null } | null;
@@ -60,6 +69,9 @@ export class StudentScheduleService {
             id: true,
             title: true,
             durationMinutes: true,
+            instructions: true,
+            academicYear: true,
+            semester: true,
             subject: { select: { code: true, name: true } },
             sessionAttachments: { where: { isActiveAttachment: true }, select: { examSessionId: true } },
           },
@@ -80,8 +92,10 @@ export class StudentScheduleService {
       },
       select: {
         quizId: true,
-        seat: { select: { seatLabel: true } },
-        seatingPlan: { select: { examSessionId: true, room: { select: { building: true, roomNumber: true, floor: true } } } },
+        seat: { select: { seatLabel: true, rowIndex: true, colIndex: true } },
+        seatingPlan: {
+          select: { examSessionId: true, room: { select: { building: true, roomNumber: true, floor: true, rows: true, columns: true } } },
+        },
       },
     });
     const seatFor = new Map(seats.map((s) => [`${s.seatingPlan.examSessionId}|${s.quizId}`, s]));
@@ -101,10 +115,14 @@ export class StudentScheduleService {
           durationMinutes: a.quiz.durationMinutes,
           subjectCode: a.quiz.subject.code,
           subjectName: a.quiz.subject.name,
+          instructions: a.quiz.instructions,
+          academicYear: a.quiz.academicYear,
+          semester: a.quiz.semester,
         },
         assignmentStatus: a.status,
         room: seat ? seat.seatingPlan.room : null,
         seatLabel: seat ? seat.seat.seatLabel : null,
+        seatPosition: seat ? { row: seat.seat.rowIndex, col: seat.seat.colIndex } : null,
         attendanceStatus: a.attendance?.status ?? null,
         detained: a.detainedAt ? { reason: a.detainReason, note: a.detainNote } : null,
       };

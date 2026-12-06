@@ -56,8 +56,8 @@ export default function NewIncidentPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-col gap-4">
-      <div className="flex items-center gap-3">
+    <div className="flex w-full max-w-6xl flex-col gap-5">
+      <div className="flex items-center gap-3 border-b border-border pb-4">
         <span className="flex h-9 w-9 items-center justify-center rounded-md bg-danger-bg text-danger-text" aria-hidden="true">
           <AlertTriangle size={18} />
         </span>

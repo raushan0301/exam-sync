@@ -58,7 +58,9 @@ export function IdentityProvider({ children }: { children: ReactNode }) {
     const roles = query.data?.roles ?? [];
     return {
       user: query.data ?? null,
-      isLoading: hasSession && (query.isLoading || query.isFetching) && !query.data && !query.isError,
+      // Before mount we can't read localStorage yet, so we don't know — report loading rather than "signed out"
+      // (otherwise AuthGuard redirects a signed-in user to /login on a hard refresh).
+      isLoading: !mounted || (hasSession && (query.isLoading || query.isFetching) && !query.data && !query.isError),
       isAuthenticated: !!query.data,
       primaryRole: query.data ? derivePrimaryRole(roles) : null,
       refetch: () => {
@@ -66,7 +68,7 @@ export function IdentityProvider({ children }: { children: ReactNode }) {
       },
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query.data, query.isLoading, query.isFetching, query.isError, hasSession]);
+  }, [query.data, query.isLoading, query.isFetching, query.isError, hasSession, mounted]);
 
   return <IdentityContext.Provider value={value}>{children}</IdentityContext.Provider>;
 }

@@ -322,170 +322,180 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
           </Alert>
         )}
 
-        <FormField<IncidentFormValues>
-          name="exam_session_id"
-          label="Exam Session"
-          description="Only exam sessions/rooms you are assigned to invigilate are listed."
-          required
-        >
-          {(field) => (
-            <Select
-              id={field.id}
-              value={selectedDutyId}
-              onChange={(e) => onDutyChange(e.target.value)}
-              disabled={myFacultyQuery.isLoading || dutiesQuery.isLoading}
-              aria-invalid={field['aria-invalid']}
-              placeholder={dutiesQuery.isLoading ? 'Loading your duties…' : 'Select an exam session'}
-              options={duties.map((d) => ({ value: d.id, label: dutyLabel(d) }))}
-            />
-          )}
-        </FormField>
+        {/* "Where" (session, student & seat map) spans the card; on desktop "what" sits in two columns below it. */}
+        <div className="flex flex-col gap-5">
+          <div className="flex min-w-0 flex-col gap-5">
+            <FormField<IncidentFormValues>
+              name="exam_session_id"
+              label="Exam Session"
+              description="Only exam sessions/rooms you are assigned to invigilate are listed."
+              required
+            >
+              {(field) => (
+                <Select
+                  id={field.id}
+                  value={selectedDutyId}
+                  onChange={(e) => onDutyChange(e.target.value)}
+                  disabled={myFacultyQuery.isLoading || dutiesQuery.isLoading}
+                  aria-invalid={field['aria-invalid']}
+                  placeholder={dutiesQuery.isLoading ? 'Loading your duties…' : 'Select an exam session'}
+                  options={duties.map((d) => ({ value: d.id, label: dutyLabel(d) }))}
+                />
+              )}
+            </FormField>
 
-        {!dutiesQuery.isLoading && duties.length === 0 && !myFacultyQuery.isError && (
-          <Alert color="warning" title="No invigilation duties found">
-            You aren&apos;t currently assigned to invigilate any exam session. Contact an administrator if this seems wrong.
-          </Alert>
-        )}
+            {!dutiesQuery.isLoading && duties.length === 0 && !myFacultyQuery.isError && (
+              <Alert color="warning" title="No invigilation duties found">
+                You aren&apos;t currently assigned to invigilate any exam session. Contact an administrator if this seems wrong.
+              </Alert>
+            )}
 
-        {/* ── Student & seat ── */}
-        {selectedDuty && (
-          <div className="flex flex-col gap-3 rounded-lg border border-border bg-neutral-50 p-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Student &amp; seat</p>
-                {first ? (
-                  <>
-                    <p className="truncate text-base font-semibold text-text" data-testid="incident-student">
-                      {first.student.name}
-                      {selectedAssignments.length > 1 && <span className="font-normal text-text-muted"> +{selectedAssignments.length - 1} more</span>}
-                    </p>
-                    <p className="font-mono text-xs text-text-muted">
-                      {first.student.rollNumber} · {selectedDuty.room.roomNumber} · {first.seat.seatLabel}
-                    </p>
-                  </>
-                ) : (
-                  <p className="text-sm text-text-muted">Optional — tap a seat below to attach one or more students.</p>
+            {/* ── Student & seat ── */}
+            {selectedDuty && (
+              <div className="flex flex-col gap-3 rounded-lg border border-border bg-neutral-50 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Student &amp; seat</p>
+                    {first ? (
+                      <>
+                        <p className="truncate text-base font-semibold text-text" data-testid="incident-student">
+                          {first.student.name}
+                          {selectedAssignments.length > 1 && (
+                            <span className="font-normal text-text-muted"> +{selectedAssignments.length - 1} more</span>
+                          )}
+                        </p>
+                        <p className="font-mono text-xs text-text-muted">
+                          {first.student.rollNumber} · {selectedDuty.room.roomNumber} · {first.seat.seatLabel}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-sm text-text-muted">Optional — tap a seat below to attach one or more students.</p>
+                    )}
+                  </div>
+                  {first && (
+                    <span className="shrink-0 rounded bg-danger-text px-1.5 py-0.5 font-mono text-xs font-semibold text-white">
+                      {first.seat.seatLabel}
+                    </span>
+                  )}
+                </div>
+                <IncidentSeatPicker
+                  key={selectedDuty.id}
+                  duty={selectedDuty}
+                  selectedSeatIds={selectedAssignments.map((a) => a.seatId)}
+                  onPick={onSeatPick}
+                  onClear={onClearSeat}
+                  initialSeatId={initial?.seatId}
+                />
+                {selectedAssignments.length > 1 && (
+                  <ul className="flex flex-wrap gap-2" aria-label="Selected students">
+                    {selectedAssignments.map((a) => (
+                      <li key={a.seatId} className="inline-flex items-center gap-2 rounded border border-border bg-surface px-2.5 py-1 text-xs">
+                        <span className="font-mono text-text-muted">{a.seat.seatLabel}</span>
+                        <span className="font-medium text-text">{a.student.name}</span>
+                        <span className="font-mono text-text-muted">({a.student.rollNumber})</span>
+                        <button
+                          type="button"
+                          onClick={() => onSeatPick(a)}
+                          aria-label={`Remove ${a.student.name}`}
+                          className="ml-0.5 text-text-muted hover:text-danger-text"
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
-              {first && (
-                <span className="shrink-0 rounded bg-danger-text px-1.5 py-0.5 font-mono text-xs font-semibold text-white">
-                  {first.seat.seatLabel}
-                </span>
-              )}
-            </div>
-            <IncidentSeatPicker
-              key={selectedDuty.id}
-              duty={selectedDuty}
-              selectedSeatIds={selectedAssignments.map((a) => a.seatId)}
-              onPick={onSeatPick}
-              onClear={onClearSeat}
-              initialSeatId={initial?.seatId}
-            />
-            {selectedAssignments.length > 1 && (
-              <ul className="flex flex-wrap gap-2" aria-label="Selected students">
-                {selectedAssignments.map((a) => (
-                  <li key={a.seatId} className="inline-flex items-center gap-2 rounded border border-border bg-surface px-2.5 py-1 text-xs">
-                    <span className="font-mono text-text-muted">{a.seat.seatLabel}</span>
-                    <span className="font-medium text-text">{a.student.name}</span>
-                    <span className="font-mono text-text-muted">({a.student.rollNumber})</span>
-                    <button
-                      type="button"
-                      onClick={() => onSeatPick(a)}
-                      aria-label={`Remove ${a.student.name}`}
-                      className="ml-0.5 text-text-muted hover:text-danger-text"
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
             )}
           </div>
-        )}
+          <div className="grid items-start gap-5 lg:grid-cols-2 lg:gap-8">
+            <FormField<IncidentFormValues> name="incident_type" label="Incident Type" required>
+              {(field) => (
+                <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Incident type" aria-invalid={field['aria-invalid']}>
+                  {INCIDENT_TYPE_OPTIONS.map((opt) => {
+                    const Icon = INCIDENT_TYPE_ICONS[opt.value];
+                    const selected = field.value === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => field.onChange(opt.value)}
+                        className={cn(
+                          'flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-md border px-1.5 py-2 text-center text-[11px] font-medium leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
+                          selected
+                            ? 'border-primary-800 bg-primary-50 text-primary-900 ring-1 ring-primary-800'
+                            : 'border-border bg-surface text-text hover:bg-neutral-50',
+                        )}
+                      >
+                        <Icon size={18} aria-hidden="true" />
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </FormField>
 
-        <FormField<IncidentFormValues> name="incident_type" label="Incident Type" required>
-          {(field) => (
-            <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Incident type" aria-invalid={field['aria-invalid']}>
-              {INCIDENT_TYPE_OPTIONS.map((opt) => {
-                const Icon = INCIDENT_TYPE_ICONS[opt.value];
-                const selected = field.value === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => field.onChange(opt.value)}
-                    className={cn(
-                      'flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-md border px-1.5 py-2 text-center text-[11px] font-medium leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
-                      selected
-                        ? 'border-primary-800 bg-primary-50 text-primary-900 ring-1 ring-primary-800'
-                        : 'border-border bg-surface text-text hover:bg-neutral-50',
-                    )}
-                  >
-                    <Icon size={18} aria-hidden="true" />
-                    {opt.label}
-                  </button>
-                );
-              })}
+            <div className="flex min-w-0 flex-col gap-5">
+              <FormField<IncidentFormValues> name="severity" label="Severity" required>
+                {(field) => (
+                  <div className="grid grid-cols-4 rounded-md border border-border bg-neutral-100 p-0.5" role="radiogroup" aria-label="Severity">
+                    {SEVERITY_OPTIONS.map((opt) => {
+                      const selected = field.value === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() => field.onChange(opt.value)}
+                          className={cn(
+                            'h-10 rounded text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
+                            selected
+                              ? opt.value === 'CRITICAL'
+                                ? 'bg-danger-text text-white shadow-sm'
+                                : cn('shadow-sm', opt.classes)
+                              : opt.value === 'CRITICAL'
+                                ? 'text-danger-text hover:bg-surface'
+                                : 'text-text-muted hover:bg-surface',
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </FormField>
+
+              <FormField<IncidentFormValues> name="description" label="Description" required>
+                {(field) => (
+                  <Textarea
+                    {...field}
+                    value={(field.value as string) ?? ''}
+                    onChange={(e) => field.onChange(e.target.value)}
+                    placeholder="What happened — what you saw, what you did (e.g. confiscated and sealed in the envelope)."
+                    rows={4}
+                  />
+                )}
+              </FormField>
+
+              <div className="flex items-center justify-between rounded-md border border-border bg-neutral-50 px-3 py-2 text-sm">
+                <span className="text-text-muted">Time</span>
+                <span className="font-mono text-text" data-testid="incident-time">
+                  {openedAt.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })} · recorded
+                  when you submit
+                </span>
+              </div>
+
+              <Button type="submit" variant="destructive" loading={submitting} className="h-12 w-full text-base">
+                {selectedAssignments.length > 1 ? `${submitLabel} (${selectedAssignments.length} Students)` : submitLabel}
+              </Button>
             </div>
-          )}
-        </FormField>
-
-        <FormField<IncidentFormValues> name="severity" label="Severity" required>
-          {(field) => (
-            <div className="grid grid-cols-4 rounded-md border border-border bg-neutral-100 p-0.5" role="radiogroup" aria-label="Severity">
-              {SEVERITY_OPTIONS.map((opt) => {
-                const selected = field.value === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    onClick={() => field.onChange(opt.value)}
-                    className={cn(
-                      'h-10 rounded text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
-                      selected
-                        ? opt.value === 'CRITICAL'
-                          ? 'bg-danger-text text-white shadow-sm'
-                          : cn('shadow-sm', opt.classes)
-                        : opt.value === 'CRITICAL'
-                          ? 'text-danger-text hover:bg-surface'
-                          : 'text-text-muted hover:bg-surface',
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </FormField>
-
-        <FormField<IncidentFormValues> name="description" label="Description" required>
-          {(field) => (
-            <Textarea
-              {...field}
-              value={(field.value as string) ?? ''}
-              onChange={(e) => field.onChange(e.target.value)}
-              placeholder="What happened — what you saw, what you did (e.g. confiscated and sealed in the envelope)."
-              rows={4}
-            />
-          )}
-        </FormField>
-
-        <div className="flex items-center justify-between rounded-md border border-border bg-neutral-50 px-3 py-2 text-sm">
-          <span className="text-text-muted">Time</span>
-          <span className="font-mono text-text" data-testid="incident-time">
-            {openedAt.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })} · recorded when you
-            submit
-          </span>
+          </div>
         </div>
-
-        <Button type="submit" variant="destructive" loading={submitting} className="h-12 w-full text-base">
-          {selectedAssignments.length > 1 ? `${submitLabel} (${selectedAssignments.length} Students)` : submitLabel}
-        </Button>
       </form>
     </FormProvider>
   );

@@ -34,6 +34,13 @@ export const CATEGORY_EVENTS: Record<Exclude<NotificationCategory, 'OTHER'>, str
   INCIDENTS: ['INCIDENT_STATUS_UPDATED'],
 };
 
+/** The student inbox's own filter chips — students only get exam, seat and permission notices. */
+export const STUDENT_FILTER_EVENTS = {
+  SEATS: ['SEAT_ASSIGNED'],
+  SCHEDULE: ['EXAM_SESSION_RESCHEDULED', 'EXAM_SESSION_CANCELLED'],
+  PERMISSION: ['STUDENT_DETAINED', 'STUDENT_DETAIN_LIFTED'],
+} as const;
+
 export function notificationCategory(eventType: string): NotificationCategory {
   for (const [cat, events] of Object.entries(CATEGORY_EVENTS)) {
     if (events.includes(eventType)) return cat as NotificationCategory;
@@ -89,7 +96,20 @@ export function notificationLink(
   const sessionId = str(p.exam_session_id) ?? str(p.session_id);
   const quizId = str(p.quiz_id);
 
-  if (role === 'STUDENT') return eventType === 'SEAT_ASSIGNED' ? { href: '/student/dashboard', label: 'View seat' } : null;
+  if (role === 'STUDENT') {
+    const exam = sessionId ? `/student/exams/${sessionId}` : '/student/dashboard';
+    switch (eventType) {
+      case 'SEAT_ASSIGNED':
+        return { href: exam, label: 'View seat' };
+      case 'EXAM_SESSION_RESCHEDULED':
+      case 'STUDENT_DETAIN_LIFTED':
+        return { href: exam, label: 'View exam' };
+      case 'STUDENT_DETAINED':
+        return { href: exam, label: 'View details' };
+      default:
+        return null;
+    }
+  }
   if (!base) return null;
 
   switch (notificationCategory(eventType)) {

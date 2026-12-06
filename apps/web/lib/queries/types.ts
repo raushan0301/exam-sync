@@ -1196,11 +1196,34 @@ export interface StudentScheduleEntry {
   /** "HH:MM" */
   endTime: string;
   sessionStatus: ExamSessionStatus;
-  quiz: { id: string; title: string; durationMinutes: number | null; subjectCode: string; subjectName: string };
+  quiz: {
+    id: string;
+    title: string;
+    durationMinutes: number | null;
+    subjectCode: string;
+    subjectName: string;
+    /** The teacher's instructions; older API responses may omit it. */
+    instructions?: string | null;
+    academicYear?: string;
+    semester?: number;
+  };
   assignmentStatus: QuizStudentAssignmentStatus;
-  /** Only once the seating plan is finalized. */
-  room: { building: string; roomNumber: string; floor: number } | null;
+  /** Only once the seating plan is finalized. rows/columns size the room map. */
+  room: { building: string; roomNumber: string; floor: number; rows?: number; columns?: number } | null;
   seatLabel: string | null;
+  /** 0-based row/column of the student's own seat (never anyone else's). */
+  seatPosition?: { row: number; col: number } | null;
   attendanceStatus: AttendanceStatus | null;
   detained: { reason: DetainReason | null; note: string | null } | null;
+}
+
+/** `GET /me/student-profile` — the logged-in student's own profile and current-term subjects. */
+export interface StudentProfile {
+  name: string;
+  rollNumber: string;
+  email: string;
+  program: { code: string; name: string };
+  batch: { year: string; section: string; subsection: string };
+  term: { academicYear: string; semester: number } | null;
+  subjects: { subjectId: string; code: string; name: string; credits: number | null; teachers: string[] }[];
 }
