@@ -39,9 +39,10 @@ export class SubjectsService {
   ) { }
 
   async create(dto: CreateSubjectDto, actor: AuthenticatedUser): Promise<Subject> {
-    await this.departmentsService.findById(dto.department_id);
+    // BR-003: inactive departments/programs take no new subjects.
+    await this.departmentsService.assertActiveOrThrow(dto.department_id);
     if (dto.program_id) {
-      await this.programsService.findById(dto.program_id);
+      await this.programsService.assertActiveOrThrow(dto.program_id);
     }
 
     const subject = await this.prisma.$transaction(async (tx) => {
@@ -111,11 +112,11 @@ export class SubjectsService {
   async update(id: string, dto: UpdateSubjectDto, actor: AuthenticatedUser): Promise<Subject> {
     const existing = await this.findById(id);
 
-    if (dto.department_id) {
-      await this.departmentsService.findById(dto.department_id);
+    if (dto.department_id && dto.department_id !== existing.departmentId) {
+      await this.departmentsService.assertActiveOrThrow(dto.department_id);
     }
-    if (dto.program_id) {
-      await this.programsService.findById(dto.program_id);
+    if (dto.program_id && dto.program_id !== existing.programId) {
+      await this.programsService.assertActiveOrThrow(dto.program_id);
     }
 
     const subject = await this.prisma.$transaction(async (tx) => {

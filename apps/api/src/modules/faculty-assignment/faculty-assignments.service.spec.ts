@@ -36,8 +36,8 @@ describe('FacultyAssignmentsService — the core M:N junction (BR-007/008/009)',
   let prisma: ReturnType<typeof buildPrismaMock>;
   let auditHook: { record: jest.Mock; recordMany: jest.Mock };
   let facultyService: { findById: jest.Mock };
-  let subjectsService: { findById: jest.Mock };
-  let batchesService: { findById: jest.Mock };
+  let subjectsService: { assertActiveOrThrow?: jest.Mock; findById: jest.Mock };
+  let batchesService: { assertActiveOrThrow?: jest.Mock; findById: jest.Mock };
   let importJobsService: { create: jest.Mock };
   let service: FacultyAssignmentsService;
 
@@ -55,7 +55,11 @@ describe('FacultyAssignmentsService — the core M:N junction (BR-007/008/009)',
     auditHook = { record: jest.fn(), recordMany: jest.fn() };
     facultyService = { findById: jest.fn() };
     subjectsService = { findById: jest.fn() };
+    // The active-parent guard reuses findById's mock, so each test's findById setup drives it.
+    subjectsService.assertActiveOrThrow = jest.fn((id: string) => subjectsService.findById(id));
     batchesService = { findById: jest.fn() };
+    // The active-parent guard reuses findById's mock, so each test's findById setup drives it.
+    batchesService.assertActiveOrThrow = jest.fn((id: string) => batchesService.findById(id));
     importJobsService = { create: jest.fn() };
 
     service = new FacultyAssignmentsService(

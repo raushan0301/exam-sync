@@ -46,8 +46,8 @@ function build() {
     quizStudentAssignment: {
       count: jest.fn().mockResolvedValue(40),
       findMany: jest.fn().mockResolvedValue([
-        ...Array.from({ length: 20 }, (_, i) => ({ quizId: 'qa', studentId: `a-${String(i).padStart(2, '0')}` })),
-        ...Array.from({ length: 20 }, (_, i) => ({ quizId: 'qb', studentId: `b-${String(i).padStart(2, '0')}` })),
+        ...Array.from({ length: 20 }, (_, i) => ({ quizId: 'qa', studentId: `a-${String(i).padStart(2, '0')}`, student: { batchId: 'batch-1', rollNumber: `a${String(i).padStart(2, '0')}` } })),
+        ...Array.from({ length: 20 }, (_, i) => ({ quizId: 'qb', studentId: `b-${String(i).padStart(2, '0')}`, student: { batchId: 'batch-1', rollNumber: `b${String(i).padStart(2, '0')}` } })),
       ]),
     },
     examSessionRoomQuiz: { deleteMany: jest.fn(), create: jest.fn(), createMany: jest.fn() },

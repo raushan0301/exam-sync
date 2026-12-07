@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Prisma, EnrollmentStatus } from '@exam-sync/db';
 import { EnrollmentsService } from './enrollments.service';
@@ -35,9 +36,9 @@ describe('EnrollmentsService — BR-004/005/006 (the highest-leverage correctnes
   let prisma: ReturnType<typeof buildPrismaMock>;
   let auditHook: { record: jest.Mock; recordMany: jest.Mock };
   let studentsService: { findById: jest.Mock };
-  let subjectsService: { findById: jest.Mock };
-  let batchesService: { findById: jest.Mock };
-  let facultyAssignmentsService: { isFacultyTeachingBatch: jest.Mock };
+  let subjectsService: { assertActiveOrThrow?: jest.Mock; findById: jest.Mock };
+  let batchesService: { assertActiveOrThrow?: jest.Mock; findById: jest.Mock };
+  let facultyAssignmentsService: { isFacultyTeachingBatch: jest.Mock; activeAssignmentKeysForUser: jest.Mock };
   let importJobsService: { create: jest.Mock };
   let service: EnrollmentsService;
 
@@ -54,8 +55,12 @@ describe('EnrollmentsService — BR-004/005/006 (the highest-leverage correctnes
     auditHook = { record: jest.fn(), recordMany: jest.fn() };
     studentsService = { findById: jest.fn() };
     subjectsService = { findById: jest.fn() };
+    // The active-parent guard reuses findById's mock, so each test's findById setup drives it.
+    subjectsService.assertActiveOrThrow = jest.fn((id: string) => subjectsService.findById(id));
     batchesService = { findById: jest.fn() };
-    facultyAssignmentsService = { isFacultyTeachingBatch: jest.fn() };
+    // The active-parent guard reuses findById's mock, so each test's findById setup drives it.
+    batchesService.assertActiveOrThrow = jest.fn((id: string) => batchesService.findById(id));
+    facultyAssignmentsService = { isFacultyTeachingBatch: jest.fn(), activeAssignmentKeysForUser: jest.fn().mockResolvedValue(new Set()) };
     importJobsService = { create: jest.fn() };
 
     service = new EnrollmentsService(
@@ -125,18 +130,21 @@ describe('EnrollmentsService — BR-004/005/006 (the highest-leverage correctnes
       await expect(service.create(dto, admin)).rejects.toThrow(ConflictException);
     });
 
-    it('allows both ADMIN and FACULTY to create — but this is a role-level concern, tested at e2e, not here', async () => {
-      // (Documented here for traceability: create() itself performs no
-      // role check — that's RolesGuard's job at the controller. This
-      // service-level test just confirms create() has no actor-role
-      // branch that would silently reject a FACULTY caller.)
+    it('lets FACULTY enroll only into a subject + section + term they teach', async () => {
       studentsService.findById.mockResolvedValue({ id: 'student-1' });
       subjectsService.findById.mockResolvedValue({ id: 'subject-DBMS' });
       batchesService.findById.mockResolvedValue({ id: 'batch-A' });
       prisma.studentSubjectEnrollment.findUnique.mockResolvedValue(null);
       prisma.studentSubjectEnrollment.create.mockResolvedValue({ id: 'e1', ...dto });
 
+      facultyAssignmentsService.activeAssignmentKeysForUser.mockResolvedValue(new Set());
+      await expect(service.create(dto, faculty)).rejects.toThrow(ForbiddenException);
+
+      facultyAssignmentsService.activeAssignmentKeysForUser.mockResolvedValue(
+        new Set([`${dto.subject_id}|${dto.batch_id}|${dto.academic_year}|${dto.semester}`]),
+      );
       await expect(service.create(dto, faculty)).resolves.toBeDefined();
+      expect(facultyAssignmentsService.activeAssignmentKeysForUser).toHaveBeenCalledWith('faculty-user-1');
     });
   });
 
@@ -379,6 +387,42 @@ describe('EnrollmentsService — BR-004/005/006 (the highest-leverage correctnes
         expect(results[0]).toEqual({ row: 1, status: 'SUCCESS', id: 'enr-1' });
         expect(results[1]).toEqual({ row: 2, status: 'FAILURE', error: 'Subject not found' });
         expect(results[2]).toEqual({ row: 3, status: 'FAILURE', error: 'Student not found' });
+      });
+
+      it('FACULTY: rows outside the classes they teach fail; the rest go through', async () => {
+        facultyAssignmentsService.activeAssignmentKeysForUser.mockResolvedValue(new Set(['subject-DBMS|batch-A|2026|1']));
+        await service.bulkCreate(
+          [
+            { ...dto, subject_id: 'subject-DBMS', batch_id: 'batch-A', academic_year: '2026', semester: 1 },
+            { ...dto, subject_id: 'subject-DBMS', batch_id: 'batch-A', academic_year: '2026', semester: 2 },
+          ],
+          faculty,
+        );
+        const { results } = jobResult();
+        expect(results[0].status).toBe('SUCCESS');
+        expect(results[1]).toEqual({ row: 2, status: 'FAILURE', error: 'You can only enroll students in a subject and section you teach this term.' });
+      });
+
+      it('fails rows on an inactive subject or batch, naming the reason (BR-003)', async () => {
+        prisma.subject.findMany.mockResolvedValue([
+          { id: 'subject-DBMS', code: 'UCS301', isActive: true },
+          { id: 'subject-OLD', code: 'UCS999', isActive: false },
+        ]);
+        prisma.batch.findMany.mockResolvedValue([{ id: 'batch-A', status: 'ACTIVE' }, { id: 'batch-OLD', status: 'INACTIVE' }]);
+
+        await service.bulkCreate(
+          [
+            { ...dto, subject_id: 'subject-DBMS' },
+            { ...dto, subject_id: 'subject-OLD' },
+            { ...dto, subject_id: 'subject-DBMS', batch_id: 'batch-OLD' },
+          ],
+          admin,
+        );
+
+        const { results } = jobResult();
+        expect(results[0].status).toBe('SUCCESS');
+        expect(results[1]).toEqual({ row: 2, status: 'FAILURE', error: 'Subject "UCS999" is not active.' });
+        expect(results[2]).toEqual({ row: 3, status: 'FAILURE', error: 'Batch is not active.' });
       });
 
       it('an existing enrollment fails that row, and a repeat inside the same request counts as already enrolled', async () => {

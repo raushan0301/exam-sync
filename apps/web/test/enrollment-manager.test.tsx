@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { http, HttpResponse } from 'msw';
+import { server } from './msw/server';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { setTokens } from '@/lib/token-storage';
@@ -12,6 +14,7 @@ import {
   ENROLLMENT_REQUESTS,
   VALID_ACCESS_TOKEN,
   VALID_REFRESH_TOKEN,
+  API_BASE_URL,
 } from './msw/handlers';
 import { EnrollmentManager } from '@/components/enrollment/EnrollmentManager';
 
@@ -110,19 +113,30 @@ describe('EnrollmentManager — multiple subjects at once', () => {
     expect(ENROLLMENTS).toHaveLength(2);
   });
 
-  it('FACULTY (no bulk access): one request per row, and no Bulk Import button', async () => {
+  it('FACULTY: lists only the subjects and sections they teach, enrolls in ONE bulk request, no Bulk Import button', async () => {
     seed();
+    server.use(
+      http.get(`${API_BASE_URL}/faculty/me`, () => HttpResponse.json({ id: 'fac-1', userId: 'u-f', name: 'Dr. F' })),
+      http.get(`${API_BASE_URL}/faculty/:id/assignments`, () =>
+        HttpResponse.json({
+          items: [SUBJECT_A, SUBJECT_B].map((subjectId, i) => ({
+            id: `fa-${i}`, facultyId: 'fac-1', subjectId, batchId: BATCH, academicYear: 'TEST-2026', semester: 1,
+            role: 'PRIMARY_INSTRUCTOR', createdAt: NOW, updatedAt: NOW, endedAt: null,
+          })),
+          next_cursor: null,
+        }),
+      ),
+    );
     renderWithProviders(<EnrollmentManager />);
 
     expect(screen.queryByRole('button', { name: /bulk import/i })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('UCS301 — Data Structures')).toBeInTheDocument();
+    expect(screen.queryByLabelText('UMA401 — Probability')).not.toBeInTheDocument(); // not theirs
     await fillAndSelect(['UCS301 — Data Structures', 'UCS310 — Database Management']);
     await userEvent.click(screen.getByRole('button', { name: /enroll 1 student\(s\) in 2 subject\(s\)/i }));
 
     expect(await screen.findByText(/2 enrollment\(s\) created/i)).toBeInTheDocument();
-    expect(ENROLLMENT_REQUESTS).toEqual([
-      { path: '/enrollments', rows: 1 },
-      { path: '/enrollments', rows: 1 },
-    ]);
+    expect(ENROLLMENT_REQUESTS).toEqual([{ path: '/enrollments/bulk', rows: 2 }]);
   });
 
   it('ADMIN sees the Bulk Import button', async () => {

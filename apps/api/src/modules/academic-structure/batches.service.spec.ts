@@ -28,7 +28,7 @@ const actor: AuthenticatedUser = { id: 'admin-1', email: 'admin@example.com', ro
 describe('BatchesService', () => {
   let prisma: ReturnType<typeof buildPrismaMock>;
   let auditHook: { record: jest.Mock };
-  let programsService: { findById: jest.Mock; findByCode: jest.Mock };
+  let programsService: { assertActiveOrThrow?: jest.Mock; findById: jest.Mock; findByCode: jest.Mock };
   let importJobsService: { create: jest.Mock };
   let service: BatchesService;
 
@@ -36,6 +36,8 @@ describe('BatchesService', () => {
     prisma = buildPrismaMock();
     auditHook = { record: jest.fn() };
     programsService = { findById: jest.fn(), findByCode: jest.fn() };
+    // The active-parent guard reuses findById's mock, so each test's findById setup drives it.
+    programsService.assertActiveOrThrow = jest.fn((id: string) => programsService.findById(id));
     importJobsService = { create: jest.fn().mockResolvedValue({ id: 'job-1' }) };
     service = new BatchesService(
       prisma,

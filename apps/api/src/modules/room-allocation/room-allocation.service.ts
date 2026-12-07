@@ -1,5 +1,5 @@
 import { copySharedRoomInvigilators } from './shared-room-invigilators';
-import { packMixed } from './mixed-room-packing';
+import { interleaveByBatch, packMixed } from './mixed-room-packing';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ExamSession,
@@ -751,6 +751,11 @@ export class RoomAllocationService {
           ),
         });
 
+        // Record exactly which students each room gets, every batch spread evenly over the quiz's rooms (a room cut from
+        // an id-ordered list could get one batch only, and seating can only mix the batches its room was given). Seating
+        // then uses these lists rather than re-deriving a slice; sessions allocated before this keep the old derivation.
+        await this.recordRoomMembers(tx, examSessionId, createdRooms, placementsByRoom);
+
         // A room shared with another exam has one invigilator: whoever already watches it watches this exam too.
         await copySharedRoomInvigilators(tx, examSessionId, [...perRoomTotals.keys()], session);
 
@@ -893,6 +898,40 @@ export class RoomAllocationService {
   }
 
   /** `quiz_student_assignment` rows grouped by quiz (== subject), sorted largest-first for Best-Fit Decreasing. */
+  /** Hands each quiz's batch-interleaved roster out to its rooms, in room order, as `ExamSessionRoomStudent` rows. */
+  private async recordRoomMembers(
+    tx: Prisma.TransactionClient,
+    examSessionId: string,
+    rooms: { id: string; roomId: string }[],
+    placementsByRoom: Map<string, Placement[]>,
+  ): Promise<void> {
+    const sitting = await tx.quizStudentAssignment.findMany({
+      where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
+      select: { quizId: true, studentId: true, student: { select: { batchId: true, rollNumber: true } } },
+    });
+    const queues = new Map<string, { studentId: string }[]>();
+    const byQuiz = new Map<string, { studentId: string; batchId: string; rollNumber: string }[]>();
+    for (const a of sitting) {
+      byQuiz.set(a.quizId, [...(byQuiz.get(a.quizId) ?? []), { studentId: a.studentId, batchId: a.student.batchId, rollNumber: a.student.rollNumber }]);
+    }
+    for (const [quizId, roster] of byQuiz) queues.set(quizId, interleaveByBatch(roster));
+
+    const rows: { examSessionRoomId: string; quizId: string; studentId: string }[] = [];
+    for (const room of rooms) {
+      for (const p of placementsByRoom.get(room.roomId) ?? []) {
+        const queue = queues.get(p.quizId) ?? [];
+        if (queue.length < p.count) {
+          throw new ConflictException('The roster changed while rooms were being allocated. Try again.');
+        }
+        for (const { studentId } of queue.splice(0, p.count)) rows.push({ examSessionRoomId: room.id, quizId: p.quizId, studentId });
+      }
+    }
+    if ([...queues.values()].some((q) => q.length > 0)) {
+      throw new ConflictException('The roster changed while rooms were being allocated. Try again.');
+    }
+    if (rows.length > 0) await tx.examSessionRoomStudent.createMany({ data: rows });
+  }
+
   private async getStudentGroupsByQuiz(examSessionId: string): Promise<StudentGroup[]> {
     const grouped = await this.prisma.quizStudentAssignment.groupBy({
       by: ['quizId'],

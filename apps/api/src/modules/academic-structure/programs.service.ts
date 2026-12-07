@@ -39,7 +39,8 @@ export class ProgramsService {
     // Confirms the department exists (API_CONTRACT.md: "404 bad dept") —
     // a Program belongs to exactly one Department (BR-002), so the FK
     // target must be validated before insert, not left to a raw FK error.
-    await this.departmentsService.findById(dto.department_id);
+    // BR-003: an inactive department takes no new programs.
+    await this.departmentsService.assertActiveOrThrow(dto.department_id);
 
     const program = await this.prisma.$transaction(async (tx) => {
       const created = await tx.program
@@ -111,10 +112,10 @@ export class ProgramsService {
   async update(id: string, dto: UpdateProgramDto, actor: AuthenticatedUser): Promise<Program> {
     const existing = await this.findById(id);
 
-    if (dto.department_id) {
+    if (dto.department_id && dto.department_id !== existing.departmentId) {
       // BR-002: reassignment is allowed only via this explicit,
-      // ADMIN-only, audited action (never implicit/cascading).
-      await this.departmentsService.findById(dto.department_id);
+      // ADMIN-only, audited action (never implicit/cascading). BR-003: never into an inactive department.
+      await this.departmentsService.assertActiveOrThrow(dto.department_id);
     }
 
     const program = await this.prisma.$transaction(async (tx) => {

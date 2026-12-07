@@ -515,7 +515,7 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
       const quiz = await createApprovedQuiz();
       const res = await http().get('/quizzes').query({ status: 'APPROVED', limit: 100 }).set('Authorization', `Bearer ${facultyAToken}`).expect(200);
       const row = res.body.items.find((q: { id: string }) => q.id === quiz.id);
-      expect(row.subject).toEqual({ code: `DBMS-${suffix}`, name: 'DBMS' });
+      expect(row.subject).toMatchObject({ code: `DBMS-${suffix}`, name: 'DBMS' });
       expect(row.batchLabels).toEqual(['2026 A']);
       expect(row).not.toHaveProperty('batches');
     });

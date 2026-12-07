@@ -16,6 +16,7 @@ import { parseExcelBuffer } from '../../common/bulk-import/parse-excel';
 import { generateExcelTemplate } from '../../common/bulk-import/generate-template';
 import { DepartmentsService } from '../academic-structure';
 import { PasswordService } from '../auth';
+import { resetToDefaultPassword } from '../auth/reset-default-password';
 import { FacultyAccessRepository } from './faculty-access.repository';
 import { CreateFacultyDto } from './dto/create-faculty.dto';
 import { UpdateFacultyDto } from './dto/update-faculty.dto';
@@ -52,7 +53,7 @@ export class FacultyService {
   ) { }
 
   async create(dto: CreateFacultyDto, actor: AuthenticatedUser): Promise<Faculty> {
-    await this.departmentsService.findById(dto.department_id);
+    await this.departmentsService.assertActiveOrThrow(dto.department_id); // BR-003
 
     const existingEmployeeCode = await this.prisma.faculty.findUnique({
       where: { employeeCode: dto.employee_code },
@@ -134,6 +135,17 @@ export class FacultyService {
     return this.prisma.faculty.findUnique({ where: { userId } });
   }
 
+  /** `POST /faculty/{id}/reset-password` (ADMIN): back to the first password, forced change, all sessions signed out. */
+  async resetPassword(id: string, actor: AuthenticatedUser): Promise<{ reset: true }> {
+    const faculty = await this.prisma.faculty.findUnique({ where: { id }, select: { id: true, userId: true, employeeCode: true, name: true, status: true, user: { select: { isActive: true } } } });
+    if (!faculty) throw new NotFoundException();
+    return resetToDefaultPassword(
+      { prisma: this.prisma, auditHook: this.auditHook, passwordService: this.passwordService },
+      { userId: faculty.userId, identifier: faculty.employeeCode, name: faculty.name, isActive: faculty.status !== 'INACTIVE' && faculty.user.isActive, entityType: 'Faculty', entityId: faculty.id },
+      actor,
+    );
+  }
+
   /** Resource-level scoped lookup for `GET /faculty/{id}` (mirrors BR-045's pattern for faculty). */
   async findByIdScoped(id: string, actor: AuthenticatedUser): Promise<Faculty> {
     return this.accessRepository.findScoped(id, actor);
@@ -183,8 +195,8 @@ export class FacultyService {
   async update(id: string, dto: UpdateFacultyDto, actor: AuthenticatedUser): Promise<Faculty> {
     const existing = await this.findById(id);
 
-    if (dto.department_id) {
-      await this.departmentsService.findById(dto.department_id);
+    if (dto.department_id && dto.department_id !== existing.departmentId) {
+      await this.departmentsService.assertActiveOrThrow(dto.department_id); // BR-003
     }
 
     const faculty = await this.prisma

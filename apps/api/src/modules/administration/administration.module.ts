@@ -1,14 +1,13 @@
 import { Module } from '@nestjs/common';
+import { AdminDashboardController } from './admin-dashboard.controller';
+import { AdminDashboardService } from './admin-dashboard.service';
 
 /**
- * AdministrationModule — Phase 0 skeleton only (ARCHITECTURE.md §AW).
- *
- * No controllers, services, or repositories exist yet for this domain;
- * this file exists so the module boundary and import path
- * ("apps/api/src/modules/administration") are established from Phase 0 onward,
- * per IMPLEMENTATION_PLAN.md Phase 0's "empty modular structure" objective.
- * Real functionality lands in the phase that owns this module
- * (see IMPLEMENTATION_PLAN.md).
+ * AdministrationModule — exam-cell-wide views that belong to no single domain module. Today: the admin dashboard
+ * summary (counts computed in the database instead of in the browser).
  */
-@Module({})
+@Module({
+  controllers: [AdminDashboardController],
+  providers: [AdminDashboardService],
+})
 export class AdministrationModule {}

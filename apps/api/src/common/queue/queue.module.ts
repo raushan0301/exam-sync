@@ -15,6 +15,7 @@ import {
   STANDARD_QUEUE_NAME,
 } from './queue.constants';
 import { NotificationRelayService } from './notification-relay.service';
+import { NotificationDeliveryService } from './notification-delivery.service';
 import { QueueShutdownService } from './queue-shutdown.service';
 
 /**
@@ -62,6 +63,7 @@ import { QueueShutdownService } from './queue-shutdown.service';
       useFactory: (connection: ReturnType<typeof createRedisConnection>) =>
         new Queue(REPORTS_QUEUE_NAME, { connection }),
     },
+    NotificationDeliveryService,
     NotificationRelayService,
     QueueShutdownService,
   ],

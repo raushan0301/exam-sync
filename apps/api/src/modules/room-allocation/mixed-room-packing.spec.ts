@@ -1,4 +1,4 @@
-import { packMixed } from './mixed-room-packing';
+import { interleaveByBatch, packMixed } from './mixed-room-packing';
 
 const rooms = [
   { roomId: 'R2', capacity: 15 },
@@ -67,5 +67,31 @@ describe('packMixed — every room gets a mix of every subject', () => {
     expect(new Set(all.map((p) => p.roomId))).toEqual(new Set(['R1', 'R2']));
     expect(totalIn(all, 'R1') + totalIn(all, 'R2')).toBe(18);
     expect(totalIn(all, 'R2')).toBeLessThanOrEqual(15);
+  });
+});
+
+describe('interleaveByBatch', () => {
+  const roster = (batchId: string, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ studentId: `${batchId}-${String(i).padStart(3, '0')}`, batchId, rollNumber: `${batchId}${String(i).padStart(3, '0')}` }));
+
+  it('gives every consecutive slice (= one room) its share of each batch', () => {
+    const ordered = interleaveByBatch([...roster('A', 60), ...roster('B', 30), ...roster('C', 30)]);
+    expect(ordered).toHaveLength(120);
+    // Three rooms of 40, cut the way seating cuts a quiz's roster.
+    for (let r = 0; r < 3; r++) {
+      const room = ordered.slice(r * 40, r * 40 + 40);
+      const count = (b: string) => room.filter((s) => s.batchId === b).length;
+      expect(count('A')).toBe(20);
+      expect(count('B')).toBe(10);
+      expect(count('C')).toBe(10);
+    }
+  });
+
+  it('is deterministic and keeps everyone exactly once', () => {
+    const input = [...roster('B', 7), ...roster('A', 5)];
+    const a = interleaveByBatch(input);
+    const b = interleaveByBatch([...input].reverse());
+    expect(a.map((s) => s.studentId)).toEqual(b.map((s) => s.studentId));
+    expect(new Set(a.map((s) => s.studentId)).size).toBe(12);
   });
 });

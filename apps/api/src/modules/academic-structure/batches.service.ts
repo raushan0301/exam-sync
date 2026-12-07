@@ -37,7 +37,8 @@ export class BatchesService {
 
   async create(dto: CreateBatchDto, actor: AuthenticatedUser): Promise<Batch> {
     // Confirms the program exists — Batch belongs to exactly one Program.
-    const program = await this.programsService.findById(dto.program_id);
+    // BR-003: an inactive program takes no new batches.
+    const program = await this.programsService.assertActiveOrThrow(dto.program_id);
 
     const batch = await this.prisma.$transaction(async (tx) => {
       const created = await tx.batch

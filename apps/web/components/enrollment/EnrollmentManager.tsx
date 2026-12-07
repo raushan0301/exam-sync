@@ -1,32 +1,26 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { Card, Input, Checkbox, Button, Alert, LoadingState, EmptyState } from '@/components/ui';
 import { useSubjects } from '@/lib/queries/useSubjects';
 import { useBatches } from '@/lib/queries/useBatches';
 import { useStudentsForBatches } from '@/lib/queries/useStudents';
-import { useCreateEnrollment, useBulkEnroll, useBulkImportEnrollments, downloadEnrollmentTemplate } from '@/lib/mutations/useEnrollmentMutations';
+import { useMyFaculty } from '@/lib/queries/useFaculty';
+import { useFacultyAssignments } from '@/lib/queries/useFacultyAssignments';
+import { useBulkEnroll, useBulkImportEnrollments, downloadEnrollmentTemplate } from '@/lib/mutations/useEnrollmentMutations';
 import { fetchImportJob } from '@/lib/mutations/useStudentMutations';
 import { BulkImportModal } from '@/components/bulk-import/BulkImportModal';
 import { mapError } from '@/lib/error-mapping';
 
 /**
- * Enrollment tool (ADMIN and FACULTY — `POST /enrollments` allows both):
- * pick a subject + academic year/semester, pick one or more sections, then
- * multi-select students from those sections to enroll in one go. There is
- * no bulk-enroll endpoint available to FACULTY (`POST /enrollments/bulk`
- * is ADMIN-only) and no "list enrollments for a subject" endpoint at all
- * (only `GET /students/{id}/enrollments`), so this is a write-only tool —
- * one `POST /enrollments` per selected student, fired in parallel, with a
- * success/failure summary — same shape as RosterPanel's multi-add.
+ * Enrollment tool (ADMIN and FACULTY): pick subjects + academic year/semester, pick one or more sections, then
+ * multi-select students from those sections and enroll them through `POST /enrollments/bulk` (1,000 rows a request,
+ * the API's cap). A FACULTY caller only sees — and the API only accepts — the subjects and sections they teach;
+ * rows for a term they don't teach come back as per-row failures.
  */
 export interface EnrollmentManagerProps {
-  /**
-   * ADMIN mode: shows the Excel bulk-import button and enrolls through the single-request
-   * `POST /enrollments/bulk` (both ADMIN-gated). Without it (FACULTY) enrollment is one
-   * `POST /enrollments` per row.
-   */
+  /** ADMIN mode: shows the Excel bulk-import button and lists every subject and section. Without it (FACULTY) only their own classes are listed. */
   allowBulkImport?: boolean;
 }
 
@@ -45,10 +39,21 @@ export function EnrollmentManager({ allowBulkImport = false }: EnrollmentManager
   const subjectsQuery = useSubjects({ isActive: true, all: true });
   const batchesQuery = useBatches({ status: 'ACTIVE', all: true });
   const studentsQuery = useStudentsForBatches(Array.from(batchIds));
-  const createMutation = useCreateEnrollment();
   const bulkEnrollMutation = useBulkEnroll();
 
-  const allSubjects = subjectsQuery.data?.items ?? [];
+  // FACULTY: only the classes they hold an active teaching assignment for (the API enforces the exact term too).
+  const facultyMode = !allowBulkImport;
+  const me = useMyFaculty();
+  const myAssignments = useFacultyAssignments(facultyMode ? me.data?.id : undefined, { all: true });
+  const teaches = useMemo(() => {
+    if (!facultyMode) return null;
+    const active = (myAssignments.data?.items ?? []).filter((a) => !a.endedAt);
+    return { subjects: new Set(active.map((a) => a.subjectId)), batches: new Set(active.map((a) => a.batchId)) };
+  }, [facultyMode, myAssignments.data]);
+  const scopeLoading = facultyMode && (me.isLoading || myAssignments.isLoading);
+
+  const allSubjects = (subjectsQuery.data?.items ?? []).filter((s) => !teaches || teaches.subjects.has(s.id));
+  const allBatches = (batchesQuery.data?.items ?? []).filter((b) => !teaches || teaches.batches.has(b.id));
   const visibleSubjects = allSubjects.filter((s) =>
     `${s.code} ${s.name}`.toLowerCase().includes(subjectSearch.trim().toLowerCase()),
   );
@@ -108,24 +113,19 @@ export function EnrollmentManager({ allowBulkImport = false }: EnrollmentManager
 
     const errors: string[] = [];
     let success = 0;
+    // The API takes at most 1,000 rows a request.
+    const CHUNK = 1000;
+    let sent = 0;
     try {
-      if (allowBulkImport) {
-        const job = await bulkEnrollMutation.mutateAsync(rows);
-        success = job.successCount;
+      for (let i = 0; i < rows.length; i += CHUNK) {
+        const chunk = rows.slice(i, i + CHUNK);
+        const job = await bulkEnrollMutation.mutateAsync(chunk);
+        sent += chunk.length;
+        success += job.successCount;
         for (const r of job.results) if (r.status === 'FAILURE') errors.push(r.error ?? 'Unknown error');
-      } else {
-        // FACULTY can't call /enrollments/bulk — one request per row, a few at a time.
-        const CONCURRENCY = 5;
-        for (let i = 0; i < rows.length; i += CONCURRENCY) {
-          const settled = await Promise.allSettled(rows.slice(i, i + CONCURRENCY).map((r) => createMutation.mutateAsync(r)));
-          for (const r of settled) {
-            if (r.status === 'fulfilled') success++;
-            else errors.push(mapError(r.reason).description);
-          }
-        }
       }
     } catch (err) {
-      errors.push(...Array(rows.length - success).fill(mapError(err).description));
+      errors.push(...Array(rows.length - sent).fill(mapError(err).description));
     }
 
     const counts = new Map<string, number>();
@@ -144,7 +144,10 @@ export function EnrollmentManager({ allowBulkImport = false }: EnrollmentManager
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold text-text">Enrollments</h1>
-          <p className="text-sm text-text-muted">Enroll students in one or more subjects for a given academic year/semester.</p>
+          <p className="text-sm text-text-muted">
+            Enroll students in one or more subjects for a given academic year/semester.
+            {facultyMode && ' Only the subjects and sections you teach are listed.'}
+          </p>
         </div>
         {allowBulkImport && (
           <Button variant="secondary" leadingIcon={<Upload size={16} aria-hidden="true" />} onClick={() => setBulkImportOpen(true)}>
@@ -185,7 +188,7 @@ export function EnrollmentManager({ allowBulkImport = false }: EnrollmentManager
                 </span>
               )}
             </div>
-            {subjectsQuery.isLoading ? (
+            {subjectsQuery.isLoading || scopeLoading ? (
               <LoadingState label="Loading subjects…" />
             ) : (
               <>
@@ -235,13 +238,13 @@ export function EnrollmentManager({ allowBulkImport = false }: EnrollmentManager
             <span className="text-sm font-medium text-text">
               Section(s) / Batch(es) <span className="text-danger-text">*</span>
             </span>
-            {batchesQuery.isLoading ? (
+            {batchesQuery.isLoading || scopeLoading ? (
               <LoadingState label="Loading sections…" />
-            ) : (batchesQuery.data?.items.length ?? 0) === 0 ? (
-              <EmptyState title="No sections found" />
+            ) : allBatches.length === 0 ? (
+              <EmptyState title={facultyMode ? 'You have no teaching assignments yet' : 'No sections found'} />
             ) : (
               <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded border border-border p-2">
-                {batchesQuery.data!.items.map((b) => (
+                {allBatches.map((b) => (
                   <Checkbox
                     key={b.id}
                     label={`${b.year} · ${b.section}-${b.subsection}`}

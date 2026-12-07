@@ -91,12 +91,15 @@ describe('Admin dashboard', () => {
     signInAsAdmin();
     let calls = 0;
     server.use(
-      http.get(`${API_BASE_URL}/quizzes`, () => {
+      http.get(`${API_BASE_URL}/dashboard/admin-summary`, () => {
         calls += 1;
         if (calls === 1) {
           return HttpResponse.json({ message: 'boom' }, { status: 500 });
         }
-        return HttpResponse.json({ items: [], next_cursor: null });
+        return HttpResponse.json({
+          approvals: { waiting: 0, oldestAt: null }, suspensions: { pending: 0, newestAt: null }, roomRequests: { pending: 0 },
+          incidents: { open: 0, bySeverity: { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 } }, week: {}, attention: [],
+        });
       }),
     );
 
@@ -110,37 +113,40 @@ describe('Admin dashboard', () => {
     await waitFor(() => expect(within(card).getByTestId('kpi-approvals-value')).toHaveTextContent('0'));
   });
 
-  it('counts EVERY open incident and pending quiz, not just the first server page (page cap is 200)', async () => {
+  it('counts EVERY open incident and pending quiz from the server summary, not a capped page of rows', async () => {
     signInAsAdmin();
-    const paged = <T extends { id: string }>(all: T[]) =>
-      ({ request }: { request: Request }) => {
-        const url = new URL(request.url);
-        const cursor = url.searchParams.get('cursor');
-        const start = cursor ? all.findIndex((x) => x.id === cursor) + 1 : 0;
-        const page = all.slice(start, start + 200);
-        return HttpResponse.json({
-          items: page,
-          next_cursor: start + 200 < all.length ? page[page.length - 1].id : null,
-        });
-      };
-    const incidents = Array.from({ length: 450 }, (_, i) => ({
-      id: `inc-${i}`, incidentType: 'MISCONDUCT', severity: i < 300 ? 'HIGH' : 'LOW', status: 'OPEN',
-      examSessionId: 'es1', description: 'x', createdAt: '2026-01-01T00:00:00.000Z',
-    }));
-    const quizzes = Array.from({ length: 230 }, (_, i) => ({
-      id: `quiz-${i}`, title: `Q${i}`, status: 'SUBMITTED', subjectId: 's1', createdByFacultyId: 'f1',
-      academicYear: '2025-2026', semester: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-    }));
+    let listCalls = 0;
     server.use(
-      http.get(`${API_BASE_URL}/incidents`, paged(incidents)),
-      http.get(`${API_BASE_URL}/quizzes`, paged(quizzes)),
+      http.get(`${API_BASE_URL}/incidents`, () => {
+        listCalls += 1;
+        return HttpResponse.json({ items: [], next_cursor: null });
+      }),
+      http.get(`${API_BASE_URL}/quizzes`, () => {
+        listCalls += 1;
+        return HttpResponse.json({ items: [], next_cursor: null });
+      }),
+    );
+    setMockIncidents(
+      Array.from({ length: 450 }, (_, i) => ({
+        id: `inc-${i}`, incidentType: 'MISCONDUCT', severity: i < 300 ? ('HIGH' as const) : ('LOW' as const), status: 'OPEN' as const,
+        examSessionId: 'es1', description: 'x', createdAt: '2026-01-01T00:00:00.000Z',
+      })),
+    );
+    setMockQuizzes(
+      Array.from({ length: 230 }, (_, i) => ({
+        id: `quiz-${i}`, title: `Q${i}`, status: 'SUBMITTED' as const, subjectId: 's1', createdByFacultyId: 'f1',
+        academicYear: '2025-2026', semester: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      })) as never,
     );
 
     renderWithProviders(<AdminDashboardPage />);
 
-    // Before this fix these showed 200 and 50: whatever fit in the first page.
     await waitFor(() => expect(screen.getByTestId('kpi-incidents-value')).toHaveTextContent('450'));
     await waitFor(() => expect(screen.getByTestId('kpi-approvals-value')).toHaveTextContent('230'));
+    // The counts come from one summary call: the dashboard no longer downloads every row to count them.
+    expect(listCalls).toBe(0);
+    setMockIncidents([]);
+    setMockQuizzes([]);
   });
 
   it('shows how many suspension requests are waiting, linking to the review queue', async () => {

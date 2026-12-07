@@ -84,3 +84,22 @@ function apportion(amount: number, weights: number[]): number[] {
   }
   return parts;
 }
+
+/**
+ * Orders one quiz's roster so that ANY run of consecutive students holds every batch in proportion to its size: student
+ * i of a batch of n sits at position (i + ½) / n, and the list is sorted by that. Rooms take consecutive runs of this
+ * list, so each room gets its share of every batch instead of whichever batches the old id order happened to bunch
+ * together — seating can only mix the batches a room was given. Deterministic: batches by id, students by roll number
+ * then id.
+ */
+export function interleaveByBatch<T extends { studentId: string; batchId: string; rollNumber?: string }>(roster: T[]): T[] {
+  const byBatch = new Map<string, T[]>();
+  for (const s of roster) byBatch.set(s.batchId, [...(byBatch.get(s.batchId) ?? []), s]);
+  const keyed: { s: T; key: number; batchId: string }[] = [];
+  for (const [batchId, list] of byBatch) {
+    list.sort((a, b) => (a.rollNumber ?? '').localeCompare(b.rollNumber ?? '') || a.studentId.localeCompare(b.studentId));
+    list.forEach((s, i) => keyed.push({ s, key: (i + 0.5) / list.length, batchId }));
+  }
+  keyed.sort((a, b) => a.key - b.key || a.batchId.localeCompare(b.batchId));
+  return keyed.map((k) => k.s);
+}

@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { CalendarClock, Hourglass, Pencil, Plus, Search, Upload } from 'lucide-react';
 import { Alert, Button, ConfirmationDialog, ErrorState, FormField, Input, Modal, Select, Skeleton } from '@/components/ui';
 import { cn } from '@/components/ui/utils';
+import { ResetPasswordAction } from '@/components/admin/ResetPasswordAction';
 import {
   AdminPageHeader,
   Avatar,
@@ -232,6 +233,9 @@ function StudentPanel({
       }
       footer={
         <div className="flex justify-end gap-2">
+          {student.status === 'ACTIVE' && (
+            <ResetPasswordAction path={`/students/${student.id}/reset-password`} name={student.name} firstPasswordRule="roll number, underscore, full name in lowercase without spaces" />
+          )}
           <Button variant={student.status === 'ACTIVE' ? 'tertiary' : 'secondary'} onClick={() => onToggleStatus(student)}>
             {student.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
           </Button>

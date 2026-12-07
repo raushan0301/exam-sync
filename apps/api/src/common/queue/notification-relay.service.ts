@@ -3,6 +3,7 @@ import { Interval } from '@nestjs/schedule';
 import { Queue } from 'bullmq';
 import { NotificationStatus } from '@exam-sync/db';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationDeliveryService } from './notification-delivery.service';
 import {
   NOTIFICATIONS_CRITICAL_QUEUE,
   NOTIFICATIONS_STANDARD_QUEUE,
@@ -43,10 +44,35 @@ export class NotificationRelayService {
     private readonly prisma: PrismaService,
     @Inject(NOTIFICATIONS_CRITICAL_QUEUE) private readonly criticalQueue: Queue,
     @Inject(NOTIFICATIONS_STANDARD_QUEUE) private readonly standardQueue: Queue,
+    private readonly delivery: NotificationDeliveryService,
   ) {}
 
+  /** True only when a separate `workers/notification-worker` consumes the queues (`NOTIFICATION_WORKER=external`). */
+  static usesExternalWorker(): boolean {
+    return process.env.NOTIFICATION_WORKER === 'external';
+  }
+
+  private busy = false;
+
+  /**
+   * Each tick (and each cron call on serverless): deliver due rows in this process — the default, since no worker is
+   * deployed — or, with an external worker, hand them to its queues.
+   */
   @Interval(POLL_INTERVAL_MS)
   async pollAndDispatch(): Promise<void> {
+    if (NotificationRelayService.usesExternalWorker()) return this.enqueueDue();
+    if (this.busy) return; // a big backlog can outlast one tick
+    this.busy = true;
+    try {
+      await this.delivery.deliverDue();
+    } catch (err) {
+      this.logger.error(`Notification delivery failed: ${(err as Error).message}`);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async enqueueDue(): Promise<void> {
     const now = new Date();
     let due: { id: string; eventType: string }[];
     try {

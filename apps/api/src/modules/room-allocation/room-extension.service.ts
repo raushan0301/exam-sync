@@ -19,7 +19,7 @@ import { cursorFindManyArgs, PaginatedResult, resolveLimit, toPaginatedResult } 
 import { FacultyService } from '../faculty';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { RoomSuggestionService, SuggestedRoom } from './room-suggestion.service';
-import { packMixed } from './mixed-room-packing';
+import { interleaveByBatch, packMixed } from './mixed-room-packing';
 import { copySharedRoomInvigilators } from './shared-room-invigilators';
 import { describeLocation, nearestToExistingPlan, PoolRoom } from './room-suggestion-planner';
 import { ApproveRoomRequestDto, CreateRoomRequestDto, RejectRoomRequestByAdminDto } from './dto/room-extension.dto';
@@ -388,14 +388,15 @@ export class RoomExtensionService {
       const finalizedIds = new Set(analysis.finalizedStudents.map((s) => `${s.quizId}:${s.studentId}`));
       const assigned = await tx.quizStudentAssignment.findMany({
         where: { examSessionId: request.examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
-        select: { quizId: true, studentId: true },
-        orderBy: { studentId: 'asc' },
+        select: { quizId: true, studentId: true, student: { select: { batchId: true, rollNumber: true } } },
       });
-      const remainingByQuiz = new Map<string, string[]>();
+      const rosterByQuiz = new Map<string, { studentId: string; batchId: string; rollNumber: string }[]>();
       for (const a of assigned) {
         if (finalizedIds.has(`${a.quizId}:${a.studentId}`)) continue;
-        remainingByQuiz.set(a.quizId, [...(remainingByQuiz.get(a.quizId) ?? []), a.studentId]);
+        rosterByQuiz.set(a.quizId, [...(rosterByQuiz.get(a.quizId) ?? []), { studentId: a.studentId, batchId: a.student.batchId, rollNumber: a.student.rollNumber }]);
       }
+      // Batch-interleaved, so every room of the re-split gets its share of each batch (see interleaveByBatch).
+      const remainingByQuiz = new Map([...rosterByQuiz].map(([quizId, list]) => [quizId, interleaveByBatch(list).map((s) => s.studentId)]));
       const groups = [...remainingByQuiz.entries()].map(([quizId, list]) => ({ quizId, count: list.length }));
       const totalRemaining = groups.reduce((sum, g) => sum + g.count, 0);
 
@@ -429,7 +430,7 @@ export class RoomExtensionService {
       await tx.examSessionRoomStudent.deleteMany({ where: { examSessionRoomId: { in: nonFinalRoomRowIds } } });
 
       const orderedRoomIds = targetRoomIds; // existing rooms in creation order, then the new ones
-      const queues = new Map(remainingByQuiz); // quiz -> students still to hand out, in id order
+      const queues = new Map(remainingByQuiz); // quiz -> students still to hand out, batch-interleaved
       const totalsByRoom = new Map<string, number>();
       const rowIdByRoom = new Map(analysis.sessionRooms.map((r) => [r.roomId, r.id]));
 

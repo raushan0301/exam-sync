@@ -49,8 +49,9 @@ export class FacultyAssignmentsService {
     // BR-007: only Admin can create these (enforced at the controller via
     // RolesGuard); here we validate the three FK targets actually exist.
     await this.facultyService.findById(dto.faculty_id);
-    await this.subjectsService.findById(dto.subject_id);
-    await this.batchesService.findById(dto.batch_id);
+    // BR-003: no new teaching assignments on an inactive subject or batch.
+    await this.subjectsService.assertActiveOrThrow(dto.subject_id);
+    await this.batchesService.assertActiveOrThrow(dto.batch_id);
 
     const existing = await this.prisma.facultySubjectBatchAssignment.findUnique({
       where: {
@@ -198,6 +199,18 @@ export class FacultyAssignmentsService {
    * user id) currently has an ACTIVE (endedAt IS NULL) assignment for
    * `batchId`, for any subject.
    */
+  /**
+   * Every (subject, batch, academic year, semester) a faculty user currently teaches, as `subject|batch|year|semester`
+   * keys — the scope a FACULTY caller may enroll students into (same BR-010 reading as `hasActiveAssignment`).
+   */
+  async activeAssignmentKeysForUser(facultyUserId: string): Promise<Set<string>> {
+    const rows = await this.prisma.facultySubjectBatchAssignment.findMany({
+      where: { endedAt: null, faculty: { userId: facultyUserId } },
+      select: { subjectId: true, batchId: true, academicYear: true, semester: true },
+    });
+    return new Set(rows.map((r) => `${r.subjectId}|${r.batchId}|${r.academicYear}|${r.semester}`));
+  }
+
   async isFacultyTeachingBatch(facultyUserId: string, batchId: string): Promise<boolean> {
     const count = await this.prisma.facultySubjectBatchAssignment.count({
       where: {
@@ -384,9 +397,11 @@ export class FacultyAssignmentsService {
   async bulkCreate(rows: CreateFacultyAssignmentDto[], actor: AuthenticatedUser): Promise<ImportJob> {
     const [faculty, subjects, batches] = await Promise.all([
       this.prisma.faculty.findMany({ where: { id: { in: uniq2(rows.map((r) => r.faculty_id)) } }, select: { id: true, employeeCode: true } }),
-      this.prisma.subject.findMany({ where: { id: { in: uniq2(rows.map((r) => r.subject_id)) } }, select: { id: true, code: true } }),
-      this.prisma.batch.findMany({ where: { id: { in: uniq2(rows.map((r) => r.batch_id)) } }, select: { id: true, year: true, section: true, subsection: true } }),
+      this.prisma.subject.findMany({ where: { id: { in: uniq2(rows.map((r) => r.subject_id)) } }, select: { id: true, code: true, isActive: true } }),
+      this.prisma.batch.findMany({ where: { id: { in: uniq2(rows.map((r) => r.batch_id)) } }, select: { id: true, year: true, section: true, subsection: true, status: true } }),
     ]);
+    const inactiveSubjects = new Set(subjects.filter((x) => x.isActive === false).map((x) => x.id));
+    const inactiveBatches = new Set(batches.filter((b) => b.status === 'INACTIVE').map((b) => b.id));
     const facultyLabel = new Map(faculty.map((f) => [f.id, f.employeeCode]));
     const subjectLabel = new Map(subjects.map((x) => [x.id, x.code]));
     const batchLabel = new Map(batches.map((b) => [b.id, `${b.year} ${b.section}/${b.subsection}`]));
@@ -398,6 +413,8 @@ export class FacultyAssignmentsService {
           if (!facultyLabel.has(dto.faculty_id)) throw new NotFoundException('Faculty member not found');
           if (!subjectLabel.has(dto.subject_id)) throw new NotFoundException('Subject not found');
           if (!batchLabel.has(dto.batch_id)) throw new NotFoundException('Batch not found');
+          if (inactiveSubjects.has(dto.subject_id)) throw new ConflictException(`Subject "${subjectLabel.get(dto.subject_id)}" is not active.`);
+          if (inactiveBatches.has(dto.batch_id)) throw new ConflictException(`Batch ${batchLabel.get(dto.batch_id)} is not active.`);
           return {
             dto,
             label: `${facultyLabel.get(dto.faculty_id)} → ${subjectLabel.get(dto.subject_id)} · ${batchLabel.get(dto.batch_id)} · ${dto.academic_year} sem ${dto.semester}`,

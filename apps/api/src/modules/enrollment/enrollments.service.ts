@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, StudentSubjectEnrollment, EnrollmentStatus, ImportJob } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
@@ -40,6 +40,9 @@ export type EnrollmentRow = StudentSubjectEnrollment & {
   subjectName: string;
 };
 
+const NOT_YOUR_CLASS = 'You can only enroll students in a subject and section you teach this term.';
+const scopeKey = (d: CreateEnrollmentDto) => `${d.subject_id}|${d.batch_id}|${d.academic_year}|${d.semester}`;
+
 @Injectable()
 export class EnrollmentsService {
   constructor(
@@ -57,12 +60,15 @@ export class EnrollmentsService {
     actor: AuthenticatedUser,
   ): Promise<StudentSubjectEnrollment> {
     await this.studentsService.findById(dto.student_id);
-    await this.subjectsService.findById(dto.subject_id);
+    const scope = await this.facultyScope(actor);
+    if (scope && !scope.has(scopeKey(dto))) throw new ForbiddenException(NOT_YOUR_CLASS);
+    // BR-003: no new enrollments on an inactive subject or batch.
+    await this.subjectsService.assertActiveOrThrow(dto.subject_id);
     // `batch_id` is intentionally NOT validated against the student's
     // *current* batch — see StudentSubjectEnrollment's schema comment
     // (EC-017: independent, point-in-time snapshot). Only that the batch
     // itself exists is checked here.
-    await this.batchesService.findById(dto.batch_id);
+    await this.batchesService.assertActiveOrThrow(dto.batch_id);
 
     const existing = await this.prisma.studentSubjectEnrollment.findUnique({
       where: {
@@ -301,7 +307,16 @@ export class EnrollmentsService {
   }
 
   /**
-   * `POST /enrollments/bulk` (ADMIN only). Mirrors students.service.ts's
+   * What a caller may enroll into: null = anything (ADMIN); for FACULTY only the subject + section + term they hold an
+   * active teaching assignment for — otherwise any faculty member could enroll any student in any subject.
+   */
+  private async facultyScope(actor: AuthenticatedUser): Promise<Set<string> | null> {
+    if (actor.roles.includes(ROLE.ADMIN)) return null;
+    return this.facultyAssignmentsService.activeAssignmentKeysForUser(actor.id);
+  }
+
+  /**
+   * `POST /enrollments/bulk` (ADMIN, or FACULTY within the classes they teach). Mirrors students.service.ts's
    * bulkImport structure exactly (Phase 3 precedent): synchronous
    * processing, one bad row never blocks the rest (EC-044), reported via
    * the same generic ImportJob/ImportJobsService.
@@ -311,11 +326,14 @@ export class EnrollmentsService {
     actor: AuthenticatedUser,
   ) {
     const uniq = (vals: string[]) => [...new Set(vals)];
+    const scope = await this.facultyScope(actor);
     const [students, subjects, batches] = await Promise.all([
       this.prisma.student.findMany({ where: { id: { in: uniq(rows.map((r) => r.student_id)) } }, select: { id: true } }),
-      this.prisma.subject.findMany({ where: { id: { in: uniq(rows.map((r) => r.subject_id)) } }, select: { id: true } }),
-      this.prisma.batch.findMany({ where: { id: { in: uniq(rows.map((r) => r.batch_id)) } }, select: { id: true } }),
+      this.prisma.subject.findMany({ where: { id: { in: uniq(rows.map((r) => r.subject_id)) } }, select: { id: true, code: true, isActive: true } }),
+      this.prisma.batch.findMany({ where: { id: { in: uniq(rows.map((r) => r.batch_id)) } }, select: { id: true, status: true } }),
     ]);
+    const inactiveSubject = new Map(subjects.filter((x) => x.isActive === false).map((x) => [x.id, x.code]));
+    const inactiveBatches = new Set(batches.filter((b) => b.status === 'INACTIVE').map((b) => b.id));
     const studentIds = new Set(students.map((x) => x.id));
     const subjectIds = new Set(subjects.map((x) => x.id));
     const batchIds = new Set(batches.map((x) => x.id));
@@ -327,6 +345,9 @@ export class EnrollmentsService {
           if (!studentIds.has(dto.student_id)) throw new NotFoundException('Student not found');
           if (!subjectIds.has(dto.subject_id)) throw new NotFoundException('Subject not found');
           if (!batchIds.has(dto.batch_id)) throw new NotFoundException('Batch not found');
+          if (inactiveSubject.has(dto.subject_id)) throw new ConflictException(`Subject "${inactiveSubject.get(dto.subject_id)}" is not active.`);
+          if (inactiveBatches.has(dto.batch_id)) throw new ConflictException('Batch is not active.');
+          if (scope && !scope.has(scopeKey(dto))) throw new ForbiddenException(NOT_YOUR_CLASS);
           return dto;
         },
       })),

@@ -6,11 +6,20 @@ const SERVER_MAX_PAGE_SIZE = 200;
 /** Safety stop so a bug or runaway dataset can't loop forever: 100 pages = 20,000 rows. */
 const MAX_PAGES = 100;
 
+/** Thrown when a "load everything" list is longer than the safety stop: showing part of it as if it were all would mislead. */
+export class ListTooLargeError extends Error {
+  constructor(readonly path: string) {
+    super(`This list has more than ${(SERVER_MAX_PAGE_SIZE * MAX_PAGES).toLocaleString('en-IN')} rows — too many to load at once. Narrow it with a filter.`);
+    this.name = 'ListTooLargeError';
+  }
+}
+
 /**
  * Follows `next_cursor` until the list is exhausted and returns everything as
  * one page (`next_cursor: null`), so pick-lists show EVERY row instead of
- * silently stopping at the server's 200-row page cap. If the safety stop is
- * ever hit, `next_cursor` is left set so the truncation is detectable.
+ * silently stopping at the server's 200-row page cap. Past the safety stop it
+ * throws `ListTooLargeError`: no caller checks a leftover cursor, so a partial
+ * list would pass for the whole one (counts, "already enrolled" checks).
  */
 export async function fetchAllPages<T>(
   path: string,
@@ -26,7 +35,7 @@ export async function fetchAllPages<T>(
     if (!result.next_cursor) return { items, next_cursor: null };
     cursor = result.next_cursor;
   }
-  return { items, next_cursor: cursor ?? null };
+  throw new ListTooLargeError(path);
 }
 
 /**

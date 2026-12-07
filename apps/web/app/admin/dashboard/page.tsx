@@ -6,13 +6,9 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { cn } from '@/components/ui/utils';
 import { Box, CodeChip, StatusChip, hhmm, td, th, timeAgo } from '@/components/admin/AdminBits';
-import { useQuizzes } from '@/lib/queries/useQuizzes';
-import { useIncidents } from '@/lib/queries/useIncidents';
-import { useSuspensionRequests } from '@/lib/queries/useSuspensionRequests';
-import { useRoomRequests } from '@/lib/queries/useRoomRequests';
+import { useAdminDashboardSummary } from '@/lib/queries/useAdminDashboardSummary';
 import { useExamSessionBoard } from '@/lib/queries/useExamSessionBoard';
 import { useExamSessionLive } from '@/lib/queries/useExamSessionLive';
-import { useExamSessions } from '@/lib/queries/useExamSessions';
 import { useRoomsAvailability } from '@/lib/queries/useRoomsAvailability';
 import { mapError } from '@/lib/error-mapping';
 import { examToday } from '@/lib/student-exams';
@@ -262,16 +258,9 @@ function NeedsAttention({ items, loading, now }: { items: AttentionItem[]; loadi
   );
 }
 
-function ThisWeek({ now }: { now: number }) {
-  const sessions = useExamSessions({ all: true });
+function ThisWeek({ now, counts, loading }: { now: number; counts: Record<string, number>; loading: boolean }) {
   const days = weekDays(now);
   const today = examToday(now);
-  const counts = new Map<string, number>();
-  for (const s of sessions.data?.items ?? []) {
-    if (s.status === 'CANCELLED') continue;
-    const d = s.sessionDate.slice(0, 10);
-    counts.set(d, (counts.get(d) ?? 0) + 1);
-  }
   const range = `${new Date(`${days[0]}T00:00:00Z`).getUTCDate().toString().padStart(2, '0')}–${new Date(`${days[6]}T00:00:00Z`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' })}`;
   return (
     <Box className="p-5" testId="this-week">
@@ -279,13 +268,13 @@ function ThisWeek({ now }: { now: number }) {
         <h2 className="text-base font-semibold text-text">This week</h2>
         <span className="font-mono text-xs text-text-muted">{range}</span>
       </div>
-      {sessions.isLoading ? (
+      {loading ? (
         <Skeleton className="mt-6 h-14 w-full" />
       ) : (
         <ol className="mt-6 grid grid-cols-7 gap-1.5">
           {days.map((d) => {
             const isToday = d === today;
-            const n = counts.get(d) ?? 0;
+            const n = counts[d] ?? 0;
             return (
               <li
                 key={d}
@@ -382,70 +371,66 @@ function RoomsToday({ now }: { now: number }) {
  */
 export default function AdminDashboardPage() {
   const now = useNow(60_000);
-  const quizzes = useQuizzes({ status: 'SUBMITTED', all: true });
-  const incidents = useIncidents({ status: 'OPEN', all: true });
-  const suspensions = useSuspensionRequests({ status: 'PENDING', all: true });
-  const roomRequests = useRoomRequests({ status: 'PENDING', all: true });
-
-  const waitingQuizzes = quizzes.data?.items ?? [];
-  const oldest = waitingQuizzes.reduce<string | null>((min, q) => (!min || q.updatedAt < min ? q.updatedAt : min), null);
-  const openIncidents = incidents.data?.items ?? [];
-  const severityCounts = openIncidents.reduce<Record<string, number>>((acc, i) => ({ ...acc, [i.severity]: (acc[i.severity] ?? 0) + 1 }), {});
+  const week = weekDays(now);
+  const summary = useAdminDashboardSummary(week[0], week[6]);
+  const sum = summary.data;
+  const loading = summary.isLoading;
+  const kpi = { loading, failed: summary.isError, onRetry: () => summary.refetch() };
+  const severityCounts = sum?.incidents.bySeverity ?? {};
   const critical = severityCounts.CRITICAL ?? 0;
-  const pendingRooms = roomRequests.data?.items ?? [];
-  const pendingSuspensions = suspensions.data?.items ?? [];
-  const newestSuspension = pendingSuspensions.reduce<string | null>((max, r) => (!max || r.createdAt > max ? r.createdAt : max), null);
-
-  const attention: AttentionItem[] = [
-    ...openIncidents
-      .filter((i) => i.severity === 'CRITICAL' || i.severity === 'HIGH')
-      .map((i) => ({
-        key: `i${i.id}`,
-        at: i.createdAt,
-        icon: AlertTriangle,
-        tone: 'danger' as const,
-        title: `${i.severity === 'CRITICAL' ? 'Critical' : 'High'} incident${i.roomNumber ? ` in ${i.roomNumber}` : ''}`,
-        sub: i.examSessionName,
-        action: 'Triage',
-        primary: true,
-        href: `/admin/incidents?open=${i.id}`,
-      })),
-    ...pendingRooms.map((r) => ({
-      key: `r${r.id}`,
-      at: r.createdAt,
-      icon: DoorOpen,
-      tone: 'info' as const,
-      title: `Extra room requested for ${r.examSessionName}`,
-      sub: r.facultyName,
-      action: 'Review',
-      primary: false,
-      href: `/admin/room-requests?open=${r.id}`,
-    })),
-    ...pendingSuspensions.map((r) => ({
-      key: `s${r.id}`,
-      at: r.createdAt,
-      icon: CircleDot,
-      tone: 'warning' as const,
-      title: `Suspension requested for ${r.examSessionName}`,
-      sub: r.facultyName,
-      action: 'Review',
-      primary: false,
-      href: `/admin/suspension-requests?open=${r.id}`,
-    })),
-    ...waitingQuizzes.map((q) => ({
-      key: `q${q.id}`,
-      at: q.updatedAt,
-      icon: ClipboardCheck,
-      tone: 'warning' as const,
-      title: `Quiz submitted${q.facultyName ? ` by ${q.facultyName}` : ''}`,
-      sub: `${q.subject?.code ? `${q.subject.code} · ` : ''}${q.title}`,
-      action: 'Review',
-      primary: true,
-      href: `/admin/quizzes/approval-queue?open=${q.id}`,
-    })),
-  ]
-    .sort((a, b) => b.at.localeCompare(a.at))
-    .slice(0, 5);
+  const openIncidents = sum?.incidents.open ?? 0;
+  const attention: AttentionItem[] = (sum?.attention ?? []).map((a) => {
+    switch (a.kind) {
+      case 'incident':
+        return {
+          key: `i${a.id}`,
+          at: a.at,
+          icon: AlertTriangle,
+          tone: 'danger' as const,
+          title: `${a.severity === 'CRITICAL' ? 'Critical' : 'High'} incident${a.roomNumber ? ` in ${a.roomNumber}` : ''}`,
+          sub: a.examSessionName ?? '',
+          action: 'Triage',
+          primary: true,
+          href: `/admin/incidents?open=${a.id}`,
+        };
+      case 'roomRequest':
+        return {
+          key: `r${a.id}`,
+          at: a.at,
+          icon: DoorOpen,
+          tone: 'info' as const,
+          title: `Extra room requested for ${a.examSessionName}`,
+          sub: a.facultyName ?? '',
+          action: 'Review',
+          primary: false,
+          href: `/admin/room-requests?open=${a.id}`,
+        };
+      case 'suspension':
+        return {
+          key: `s${a.id}`,
+          at: a.at,
+          icon: CircleDot,
+          tone: 'warning' as const,
+          title: `Suspension requested for ${a.examSessionName}`,
+          sub: a.facultyName ?? '',
+          action: 'Review',
+          primary: false,
+          href: `/admin/suspension-requests?open=${a.id}`,
+        };
+      default:
+        return {
+          key: `q${a.id}`,
+          at: a.at,
+          icon: ClipboardCheck,
+          tone: 'warning' as const,
+          title: `Quiz submitted${a.facultyName ? ` by ${a.facultyName}` : ''}`,
+          sub: `${a.subjectCode ? `${a.subjectCode} · ` : ''}${a.title ?? ''}`,
+          action: 'Review',
+          primary: true,
+          href: `/admin/quizzes/approval-queue?open=${a.id}`,
+        };
+    }
+  });
 
   return (
     <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-5">
@@ -465,59 +450,47 @@ export default function AdminDashboardPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
           testId="kpi-approvals"
-          value={waitingQuizzes.length}
+          value={sum?.approvals.waiting ?? 0}
           label="Quizzes waiting for approval"
-          sub={oldest ? `Oldest ${timeAgo(oldest, now).replace(' ago', '')}` : 'Nothing waiting'}
+          sub={sum?.approvals.oldestAt ? `Oldest ${timeAgo(sum.approvals.oldestAt, now).replace(' ago', '')}` : 'Nothing waiting'}
           href="/admin/quizzes/approval-queue"
-          loading={quizzes.isLoading}
-          failed={quizzes.isError}
-          onRetry={() => quizzes.refetch()}
+          {...kpi}
         />
         <Kpi
           testId="kpi-room-requests"
-          value={pendingRooms.length}
+          value={sum?.roomRequests.pending ?? 0}
           label="Room requests"
-          sub={pendingRooms.length ? 'Extra capacity needed' : 'Nothing waiting'}
+          sub={sum?.roomRequests.pending ? 'Extra capacity needed' : 'Nothing waiting'}
           href="/admin/room-requests"
-          loading={roomRequests.isLoading}
-          failed={roomRequests.isError}
-          onRetry={() => roomRequests.refetch()}
+          {...kpi}
         />
         <Kpi
           testId="kpi-suspensions"
-          value={pendingSuspensions.length}
+          value={sum?.suspensions.pending ?? 0}
           label="Suspension requests"
-          sub={newestSuspension ? `Newest ${timeAgo(newestSuspension, now)}` : 'Nothing waiting'}
+          sub={sum?.suspensions.newestAt ? `Newest ${timeAgo(sum.suspensions.newestAt, now)}` : 'Nothing waiting'}
           href="/admin/suspension-requests"
-          loading={suspensions.isLoading}
-          failed={suspensions.isError}
-          onRetry={() => suspensions.refetch()}
+          {...kpi}
         />
         <Kpi
           testId="kpi-incidents"
-          value={openIncidents.length}
+          value={openIncidents}
           label="Open incidents"
-          sub={critical ? `${critical} critical` : openIncidents.length ? 'None critical' : 'All quiet'}
+          sub={critical ? `${critical} critical` : openIncidents ? 'None critical' : 'All quiet'}
           subTone={critical ? 'danger' : undefined}
           href="/admin/incidents"
-          loading={incidents.isLoading}
-          failed={incidents.isError}
-          onRetry={() => incidents.refetch()}
+          {...kpi}
         />
       </div>
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <TodaysExams />
-        <NeedsAttention
-          items={attention}
-          loading={quizzes.isLoading || incidents.isLoading || roomRequests.isLoading || suspensions.isLoading}
-          now={now}
-        />
+        <NeedsAttention items={attention} loading={loading} now={now} />
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        <ThisWeek now={now} />
-        <SeverityBars counts={severityCounts} loading={incidents.isLoading} />
+        <ThisWeek now={now} counts={sum?.week ?? {}} loading={loading} />
+        <SeverityBars counts={severityCounts} loading={loading} />
         <RoomsToday now={now} />
       </div>
     </div>

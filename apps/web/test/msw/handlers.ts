@@ -1468,6 +1468,43 @@ export const handlers = [
   // GET /room-shares — the faculty's share requests (tests override with server.use).
   http.get(`${API_BASE_URL}/room-shares`, () => HttpResponse.json([])),
 
+  // GET /dashboard/admin-summary — the admin dashboard's counts, computed from the same mock lists the pages use.
+  http.get(`${API_BASE_URL}/dashboard/admin-summary`, ({ request }) => {
+    const url = new URL(request.url);
+    const from = url.searchParams.get('week_from') ?? '';
+    const to = url.searchParams.get('week_to') ?? '';
+    const submitted = QUIZZES.filter((q) => q.status === 'SUBMITTED');
+    const openIncidents = INCIDENTS.filter((i) => i.status === 'OPEN');
+    const suspensions = SUSPENSION_REQUESTS.filter((s) => s.status === 'PENDING');
+    const roomRequests = ROOM_REQUESTS.filter((r) => r.status === 'PENDING');
+    const bySeverity = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+    openIncidents.forEach((i) => (bySeverity[i.severity] += 1));
+    const week: Record<string, number> = {};
+    EXAM_SESSIONS.filter((s) => s.sessionDate >= from && s.sessionDate <= to && s.status !== 'CANCELLED').forEach((s) => {
+      week[s.sessionDate] = (week[s.sessionDate] ?? 0) + 1;
+    });
+    const attention = [
+      ...openIncidents
+        .filter((i) => i.severity === 'CRITICAL' || i.severity === 'HIGH')
+        .map((i) => ({ kind: 'incident', id: i.id, at: i.createdAt, severity: i.severity, roomNumber: i.roomNumber ?? null, examSessionName: i.examSessionName ?? null })),
+      ...roomRequests.map((r) => ({ kind: 'roomRequest', id: r.id, at: r.createdAt, examSessionName: r.examSessionName, facultyName: r.facultyName })),
+      ...suspensions.map((s) => ({ kind: 'suspension', id: s.id, at: s.createdAt, examSessionName: s.examSessionName, facultyName: s.facultyName })),
+      ...submitted.map((q) => ({ kind: 'quiz', id: q.id, at: q.updatedAt, title: q.title })),
+    ]
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, 5);
+    const oldest = submitted.map((q) => q.updatedAt).sort()[0] ?? null;
+    const newest = suspensions.map((s) => s.createdAt).sort().reverse()[0] ?? null;
+    return HttpResponse.json({
+      approvals: { waiting: submitted.length, oldestAt: oldest },
+      suspensions: { pending: suspensions.length, newestAt: newest },
+      roomRequests: { pending: roomRequests.length },
+      incidents: { open: openIncidents.length, bySeverity },
+      week,
+      attention,
+    });
+  }),
+
   // GET /me/nav-counts — sidebar badge numbers; POST /me/nav-seen clears a "new" badge.
   http.get(`${API_BASE_URL}/me/nav-counts`, ({ request }) => {
     const user = userFromAuthHeader(request);

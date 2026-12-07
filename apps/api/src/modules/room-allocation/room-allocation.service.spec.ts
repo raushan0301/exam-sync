@@ -25,6 +25,8 @@ function buildPrismaMock() {
     room: { findMany: jest.fn().mockResolvedValue([]) },
     user: { findMany: jest.fn().mockResolvedValue([]) },
     faculty: { findMany: jest.fn().mockResolvedValue([]) },
+    quizStudentAssignment: { findMany: jest.fn().mockResolvedValue([]) },
+    examSessionRoomStudent: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
   // The service writes rooms and their per-quiz rows in batches; route each batched row through the per-row mocks so
   // tests can keep inspecting individual rows (and overriding `create` per test).
@@ -128,6 +130,16 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
   function mockGroups(groups: { quizId: string; count: number }[]) {
     prisma.quizStudentAssignment.groupBy.mockResolvedValue(
       groups.map((g) => ({ quizId: g.quizId, _count: { studentId: g.count } })),
+    );
+    // The roster the allocation hands out to rooms: students alternate between two batches.
+    prisma.__tx.quizStudentAssignment.findMany.mockResolvedValue(
+      groups.flatMap((g) =>
+        Array.from({ length: g.count }, (_, i) => ({
+          quizId: g.quizId,
+          studentId: `${g.quizId}-s${String(i).padStart(4, '0')}`,
+          student: { batchId: i < g.count / 2 ? 'batch-A' : 'batch-B', rollNumber: String(i).padStart(4, '0') },
+        })),
+      ),
     );
   }
 
@@ -322,6 +334,25 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       expect(calls).toHaveLength(2);
       expect(calls.reduce((sum: number, c: any) => sum + c.studentCount, 0)).toBe(70);
       expect(calls.every((c: any) => c.quizId === 'quiz-1')).toBe(true);
+    });
+
+    it('records each room\'s exact students, every batch spread over both rooms (not batch A in one, batch B in the other)', async () => {
+      examSessionsService.findById.mockResolvedValue(draftLikeSession);
+      mockGroups([{ quizId: 'quiz-1', count: 80 }]); // 40 in batch A, then 40 in batch B
+      mockLockedRooms(['room-a', 'room-b']);
+      mockSeatCounts({ 'room-a': 40, 'room-b': 40 });
+      prisma.__tx.examSession.update.mockResolvedValue({ ...draftLikeSession, status: ExamSessionStatus.SEATING_GENERATION, version: 2 });
+
+      await service.allocate('s1', { room_ids: ['room-a', 'room-b'] }, admin);
+
+      const rows: { examSessionRoomId: string; studentId: string }[] = prisma.__tx.examSessionRoomStudent.createMany.mock.calls[0][0].data;
+      expect(new Set(rows.map((r) => r.studentId)).size).toBe(80); // everyone, once
+      const batchOf = (id: string) => (Number(id.split('-s')[1]) < 40 ? 'A' : 'B');
+      for (const room of ['esr-room-a', 'esr-room-b']) {
+        const mine = rows.filter((r) => r.examSessionRoomId === room);
+        expect(mine).toHaveLength(40);
+        expect(mine.filter((r) => batchOf(r.studentId) === 'A')).toHaveLength(20);
+      }
     });
   });
 

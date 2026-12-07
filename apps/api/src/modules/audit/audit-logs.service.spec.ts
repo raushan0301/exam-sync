@@ -91,4 +91,16 @@ describe('AuditLogsService', () => {
     const args = prisma.auditLog.findMany.mock.calls[0][0];
     expect(args.orderBy).toEqual({ createdAt: 'desc' });
   });
+
+  it('names a roster row by roll number and quiz, not by its id', async () => {
+    const prisma = buildPrismaMock([{ id: 'log-1', createdAt: new Date(), entityType: 'QuizStudentAssignment', entityId: 'qsa-1', actor: { email: 'a@dev.local' } }]);
+    prisma.quizStudentAssignment = {
+      findMany: jest.fn().mockResolvedValue([{ id: 'qsa-1', student: { rollNumber: '102403981' }, quiz: { title: 'DBMS Mid-term' } }]),
+    };
+    const service = new AuditLogsService(prisma);
+
+    const result = await service.list({});
+
+    expect(result.items[0]).toEqual(expect.objectContaining({ entityLabel: '102403981 · DBMS Mid-term' }));
+  });
 });

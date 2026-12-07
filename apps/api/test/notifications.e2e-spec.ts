@@ -14,6 +14,10 @@ import { createRedisConnection } from '../src/common/queue/redis-connection';
 import { NotificationsOutboxService } from '../src/common/notifications-outbox/notifications-outbox.service';
 import { NotificationEventType, NotificationRecipientType, NotificationStatus } from '@exam-sync/db';
 
+// This suite proves the queue pipeline (relay -> BullMQ -> worker). By default the API delivers in-process instead, so
+// switch to the external-worker mode it tests; it also keeps the relay's timer from draining rows mid-test.
+process.env.NOTIFICATION_WORKER = 'external';
+
 /**
  * Phase 15 — Notifications. Covers:
  *  - `GET /me/notifications` / `PATCH /me/notifications/{id}/read`

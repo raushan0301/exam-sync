@@ -61,7 +61,8 @@ export class EnrollmentsController {
     });
   }
 
-  @Roles(ROLE.ADMIN)
+  /** FACULTY too, but only into the subject + section + term they teach — checked per row in the service. */
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
   @Post('enrollments/bulk')
   @HttpCode(HttpStatus.ACCEPTED)
   async bulkCreate(@Body() dto: BulkEnrollmentDto, @CurrentUser() actor: AuthenticatedUser) {

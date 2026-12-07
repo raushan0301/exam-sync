@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMinSize, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ValidateNested } from 'class-validator';
 import { CreateEnrollmentDto } from './create-enrollment.dto';
 
 /**
@@ -14,5 +14,6 @@ export class BulkEnrollmentDto {
   @ValidateNested({ each: true })
   @Type(() => CreateEnrollmentDto)
   @ArrayMinSize(1)
+  @ArrayMaxSize(1000) // same cap as POST /faculty-assignments/bulk: one request stays inside a serverless time limit
   enrollments!: CreateEnrollmentDto[];
 }

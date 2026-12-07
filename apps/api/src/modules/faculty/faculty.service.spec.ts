@@ -23,7 +23,7 @@ const actor: AuthenticatedUser = { id: 'admin-1', email: 'admin@example.com', ro
 describe('FacultyService (mirrors StudentsService)', () => {
   let prisma: ReturnType<typeof buildPrismaMock>;
   let auditHook: { record: jest.Mock };
-  let departmentsService: { findById: jest.Mock; findByCode: jest.Mock };
+  let departmentsService: { assertActiveOrThrow?: jest.Mock; findById: jest.Mock; findByCode: jest.Mock };
   let passwordService: { hash: jest.Mock };
   let accessRepository: any;
   let importJobsService: { create: jest.Mock };
@@ -33,6 +33,8 @@ describe('FacultyService (mirrors StudentsService)', () => {
     prisma = buildPrismaMock();
     auditHook = { record: jest.fn() };
     departmentsService = { findById: jest.fn(), findByCode: jest.fn() };
+    // The active-parent guard reuses findById's mock, so each test's findById setup drives it.
+    departmentsService.assertActiveOrThrow = jest.fn((id: string) => departmentsService.findById(id));
     passwordService = { hash: jest.fn().mockResolvedValue('hashed-temp-password') };
     accessRepository = {};
     importJobsService = { create: jest.fn().mockResolvedValue({ id: 'job-1' }) };

@@ -52,7 +52,7 @@ describe('fetchAllPages / fetchList — pick-lists must not stop at the server p
     expect(statuses).toEqual(['ACTIVE', 'ACTIVE']);
   });
 
-  it('stops at the safety cap instead of looping forever, and flags the truncation', async () => {
+  it('stops at the safety cap instead of looping forever, and fails rather than pass off part of the list as all of it', async () => {
     let calls = 0;
     server.use(
       http.get(`${API_BASE_URL}/subjects`, () => {
@@ -61,11 +61,8 @@ describe('fetchAllPages / fetchList — pick-lists must not stop at the server p
       }),
     );
 
-    const result = await fetchAllPages<Row>('/subjects');
-
+    await expect(fetchAllPages<Row>('/subjects')).rejects.toThrow(/more than 20,000 rows/);
     expect(calls).toBe(100);
-    expect(result.items).toHaveLength(100);
-    expect(result.next_cursor).toBe('c100'); // still set -> truncation is detectable
   });
 
   it('fetchList without `all` makes ONE request and never sends the client-only `all` flag', async () => {

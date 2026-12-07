@@ -16,6 +16,7 @@ import { parseExcelBuffer } from '../../common/bulk-import/parse-excel';
 import { generateExcelTemplate } from '../../common/bulk-import/generate-template';
 import { ProgramsService, BatchesService } from '../academic-structure';
 import { PasswordService } from '../auth';
+import { resetToDefaultPassword } from '../auth/reset-default-password';
 import { StudentsAccessRepository } from './students-access.repository';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { UpdateStudentDto } from './dto/update-student.dto';
@@ -44,8 +45,9 @@ export class StudentsService {
   ) { }
 
   async create(dto: CreateStudentDto, actor: AuthenticatedUser): Promise<Student> {
-    await this.programsService.findById(dto.program_id);
-    const batch = await this.batchesService.findById(dto.batch_id);
+    // BR-003: no new students in an inactive program or batch.
+    await this.programsService.assertActiveOrThrow(dto.program_id);
+    const batch = await this.batchesService.assertActiveOrThrow(dto.batch_id);
 
     // Defensive consistency check: program_id and batch_id are independent
     // FKs on Student (ARCHITECTURE.md §AC's literal schema has both), but a
@@ -134,6 +136,17 @@ export class StudentsService {
     return student;
   }
 
+  /** `POST /students/{id}/reset-password` (ADMIN): back to the first password, forced change, all sessions signed out. */
+  async resetPassword(id: string, actor: AuthenticatedUser): Promise<{ reset: true }> {
+    const student = await this.prisma.student.findUnique({ where: { id }, select: { id: true, userId: true, rollNumber: true, name: true, status: true, user: { select: { isActive: true } } } });
+    if (!student) throw new NotFoundException();
+    return resetToDefaultPassword(
+      { prisma: this.prisma, auditHook: this.auditHook, passwordService: this.passwordService },
+      { userId: student.userId, identifier: student.rollNumber, name: student.name, isActive: student.status !== 'INACTIVE' && student.user.isActive, entityType: 'Student', entityId: student.id },
+      actor,
+    );
+  }
+
   /** Resource-level scoped lookup for `GET /students/{id}` (BR-045, EC-038). */
   async findByIdScoped(id: string, actor: AuthenticatedUser): Promise<Student> {
     return this.accessRepository.findScoped(id, actor);
@@ -180,11 +193,14 @@ export class StudentsService {
     const existing = await this.findById(id);
 
     const targetProgramId = dto.program_id ?? existing.programId;
-    if (dto.program_id) {
-      await this.programsService.findById(dto.program_id);
+    if (dto.program_id && dto.program_id !== existing.programId) {
+      await this.programsService.assertActiveOrThrow(dto.program_id);
     }
     if (dto.batch_id) {
-      const batch = await this.batchesService.findById(dto.batch_id);
+      const batch =
+        dto.batch_id !== existing.batchId
+          ? await this.batchesService.assertActiveOrThrow(dto.batch_id)
+          : await this.batchesService.findById(dto.batch_id);
       if (batch.programId !== targetProgramId) {
         const actualProgram = await this.programsService.findById(batch.programId);
         throw new ConflictException(

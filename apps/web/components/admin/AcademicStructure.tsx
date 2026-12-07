@@ -430,10 +430,10 @@ function initialForm(tab: AcademicTab, row: Department | Program | Batch | Subje
 }
 
 const NOTE: Record<AcademicTab, string> = {
-  departments: 'Deactivating marks the department inactive. Nothing is deleted: its programs, subjects, students and exam history stay as they are.',
-  programs: 'Deactivating marks the program inactive. Its batches, students and exam history stay as they are.',
-  batches: 'Deactivating marks the batch inactive. Its students and their exam history stay as they are.',
-  subjects: 'Inactive subjects are not offered on the Enrollments page. Current enrollments, quizzes and results are kept.',
+  departments: 'An inactive department takes no new programs, subjects or faculty. Nothing is deleted: its programs, students and exam history stay as they are.',
+  programs: 'An inactive program takes no new batches, subjects or students. Nothing is deleted: its batches, students and exam history stay as they are.',
+  batches: 'An inactive batch takes no new students, enrollments or teaching assignments. Nothing is deleted: its students and exam history stay as they are.',
+  subjects: 'An inactive subject takes no new enrollments or teaching assignments. Nothing is deleted: current enrollments, quizzes and results are kept.',
 };
 
 function EditPanel({

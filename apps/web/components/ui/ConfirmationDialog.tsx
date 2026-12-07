@@ -43,6 +43,7 @@ export function ConfirmationDialog({
       title={title}
       description={description}
       preventDismiss={destructive}
+      compact
       footer={
         <>
           <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={loading}>
@@ -54,7 +55,11 @@ export function ConfirmationDialog({
         </>
       }
     >
-      {error ? <Alert color="danger" title="Couldn't do that">{error}</Alert> : <></>}
+      {error ? (
+        <Alert color="danger" title="Couldn't do that">
+          {error}
+        </Alert>
+      ) : null}
     </Modal>
   );
 }

@@ -28,7 +28,7 @@ const actor: AuthenticatedUser = { id: 'admin-1', email: 'admin@example.com', ro
 describe('ProgramsService', () => {
   let prisma: ReturnType<typeof buildPrismaMock>;
   let auditHook: { record: jest.Mock };
-  let departmentsService: { findById: jest.Mock; findByCode: jest.Mock };
+  let departmentsService: { assertActiveOrThrow?: jest.Mock; findById: jest.Mock; findByCode: jest.Mock };
   let importJobsService: { create: jest.Mock };
   let service: ProgramsService;
 
@@ -36,6 +36,8 @@ describe('ProgramsService', () => {
     prisma = buildPrismaMock();
     auditHook = { record: jest.fn() };
     departmentsService = { findById: jest.fn(), findByCode: jest.fn() };
+    // The active-parent guard reuses findById's mock, so each test's findById setup drives it.
+    departmentsService.assertActiveOrThrow = jest.fn((id: string) => departmentsService.findById(id));
     importJobsService = { create: jest.fn().mockResolvedValue({ id: 'job-1' }) };
     service = new ProgramsService(
       prisma,
@@ -66,6 +68,13 @@ describe('ProgramsService', () => {
         service.create({ department_id: 'missing-dept', name: 'B.Tech CSE', code: 'BTCSE' }, actor),
       ).rejects.toThrow(NotFoundException);
       expect(prisma.program.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a new program under an inactive department (BR-003)', async () => {
+      departmentsService.assertActiveOrThrow!.mockRejectedValue(new ConflictException('Department "CS" is not active'));
+
+      await expect(service.create({ department_id: 'd1', name: 'B.Tech CSE', code: 'BTCSE' }, actor)).rejects.toThrow(ConflictException);
+      expect(prisma.__tx.program.create).not.toHaveBeenCalled();
     });
 
     it('creates a program and records an audit event when the department is valid', async () => {

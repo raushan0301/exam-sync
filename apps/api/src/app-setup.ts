@@ -1,6 +1,15 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { queryCountEnabled, queryCountMiddleware } from './common/diagnostics/query-count';
+
+/**
+ * JSON bodies up to 1 MB. Express's 100 KB default refuses a full bulk request before validation sees it: the bulk
+ * endpoints take up to 1,000 rows (~170 KB for enrollments). The row caps on each DTO stay the real limit.
+ */
+export function configureBodyLimits(app: INestApplication): void {
+  (app as NestExpressApplication).useBodyParser('json', { limit: '1mb' });
+}
 
 /** Middleware, CORS and validation shared by the long-running server (`main.ts`) and the serverless entry (`serverless.ts`). */
 export function configureApp(app: INestApplication): void {
@@ -20,6 +29,7 @@ export function configureApp(app: INestApplication): void {
   // Everything else (X-Content-Type-Options: nosniff, X-Frame-Options,
   // Strict-Transport-Security, X-DNS-Prefetch-Control, etc.) stays at
   // helmet's sensible defaults.
+  configureBodyLimits(app);
   if (queryCountEnabled) app.use(queryCountMiddleware);
   app.use(
     helmet({

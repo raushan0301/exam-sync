@@ -101,6 +101,13 @@ export class StudentsController {
   }
 
   @Roles(ROLE.ADMIN)
+  @Post(':id/reset-password')
+  @HttpCode(HttpStatus.OK)
+  resetPassword(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.studentsService.resetPassword(id, actor);
+  }
+
+  @Roles(ROLE.ADMIN)
   @Patch(':id')
   update(
     @Param('id') id: string,

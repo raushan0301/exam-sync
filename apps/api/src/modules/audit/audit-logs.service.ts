@@ -118,6 +118,74 @@ export class AuditLogsService {
         })
       ).map((x) => ({ id: x.id, label: `${x.student.rollNumber} · ${x.subject.code} · ${x.academicYear} Sem ${x.semester}` })),
     );
+    const ids = (ids: string[]) => ({ where: { id: { in: ids } } });
+    add('QuizStudentAssignment', async (x) =>
+      (await p.quizStudentAssignment.findMany({ ...ids(x), select: { id: true, student: { select: { rollNumber: true } }, quiz: { select: { title: true } } } })).map((r) => ({
+        id: r.id,
+        label: `${r.student.rollNumber} · ${r.quiz.title}`,
+      })),
+    );
+    add('Attendance', async (x) =>
+      (
+        await p.attendance.findMany({
+          ...ids(x),
+          select: { id: true, quizStudentAssignment: { select: { student: { select: { rollNumber: true } }, quiz: { select: { title: true } } } } },
+        })
+      ).map((r) => ({ id: r.id, label: `${r.quizStudentAssignment.student.rollNumber} · ${r.quizStudentAssignment.quiz.title}` })),
+    );
+    add('FacultySubjectBatchAssignment', async (x) =>
+      (
+        await p.facultySubjectBatchAssignment.findMany({
+          ...ids(x),
+          select: { id: true, academicYear: true, semester: true, faculty: { select: { name: true } }, subject: { select: { code: true } }, batch: { select: { subsection: true } } },
+        })
+      ).map((r) => ({ id: r.id, label: `${r.faculty.name} · ${r.subject.code} · ${r.batch.subsection} · ${r.academicYear} Sem ${r.semester}` })),
+    );
+    add('SeatingPlan', async (x) =>
+      (await p.seatingPlan.findMany({ ...ids(x), select: { id: true, room: { select: { roomNumber: true } }, examSession: { select: { name: true } } } })).map((r) => ({
+        id: r.id,
+        label: `${r.examSession.name} · Room ${r.room.roomNumber}`,
+      })),
+    );
+    add('ExamInvigilator', async (x) =>
+      (
+        await p.examInvigilator.findMany({ ...ids(x), select: { id: true, faculty: { select: { name: true } }, room: { select: { roomNumber: true } }, examSession: { select: { name: true } } } })
+      ).map((r) => ({ id: r.id, label: `${r.faculty.name} · ${r.examSession.name} · Room ${r.room.roomNumber}` })),
+    );
+    add('Incident', async (x) =>
+      (await p.incident.findMany({ ...ids(x), select: { id: true, incidentType: true, examSession: { select: { name: true } } } })).map((r) => ({
+        id: r.id,
+        label: `${r.incidentType.replace(/_/g, ' ').toLowerCase()} · ${r.examSession.name}`,
+      })),
+    );
+    add('ExamSessionSuspensionRequest', async (x) =>
+      (await p.examSessionSuspensionRequest.findMany({ ...ids(x), select: { id: true, examSession: { select: { name: true } }, requestedByFaculty: { select: { name: true } } } })).map(
+        (r) => ({ id: r.id, label: `${r.examSession.name} · ${r.requestedByFaculty.name}` }),
+      ),
+    );
+    add('ExamSessionRoomRequest', async (x) =>
+      (await p.examSessionRoomRequest.findMany({ ...ids(x), select: { id: true, examSession: { select: { name: true } }, requestedByFaculty: { select: { name: true } } } })).map(
+        (r) => ({ id: r.id, label: `${r.examSession.name} · ${r.requestedByFaculty.name}` }),
+      ),
+    );
+    add('RoomShareRequest', async (x) =>
+      (await p.roomShareRequest.findMany({ ...ids(x), select: { id: true, room: { select: { roomNumber: true } }, requesterQuiz: { select: { title: true } } } })).map((r) => ({
+        id: r.id,
+        label: `Room ${r.room.roomNumber} · ${r.requesterQuiz.title}`,
+      })),
+    );
+    add('RoomSeat', async (x) =>
+      (await p.roomSeat.findMany({ ...ids(x), select: { id: true, seatLabel: true, room: { select: { roomNumber: true } } } })).map((r) => ({
+        id: r.id,
+        label: `Room ${r.room.roomNumber} · seat ${r.seatLabel}`,
+      })),
+    );
+    add('RoomAvailability', async (x) =>
+      (await p.roomAvailability.findMany({ ...ids(x), select: { id: true, reason: true, room: { select: { roomNumber: true } } } })).map((r) => ({
+        id: r.id,
+        label: `Room ${r.room.roomNumber} · ${r.reason}`,
+      })),
+    );
     await Promise.all(jobs);
     return out;
   }

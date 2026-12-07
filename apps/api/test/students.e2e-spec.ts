@@ -338,7 +338,7 @@ describe('Students (e2e) — Phase 3', () => {
       expect(await prisma.student.findUnique({ where: { rollNumber: `BULK3-${suffix}` } })).toBeNull();
     });
 
-    it('a non-ADMIN cannot poll an import job', async () => {
+    it('a faculty member cannot poll an admin\'s import job (404 — it is not theirs)', async () => {
       const file = await buildXlsxBuffer(HEADERS, [['X', `x3-${suffix}@test.local`, progCode, '2026', 'A', 'A', `X3-${suffix}`]]);
       const res = await request(app.getHttpServer())
         .post('/students/bulk-import')
@@ -349,7 +349,7 @@ describe('Students (e2e) — Phase 3', () => {
       await request(app.getHttpServer())
         .get(`/import-jobs/${res.body.job_id}`)
         .set('Authorization', `Bearer ${facultyToken}`)
-        .expect(403);
+        .expect(404);
     });
   });
 });

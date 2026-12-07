@@ -5,6 +5,7 @@ import * as argon2 from 'argon2';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/common/prisma/prisma.service';
 import { EnrollmentsService } from '../src/modules/enrollment';
+import { configureBodyLimits } from '../src/app-setup';
 
 describe('Faculty-Subject-Batch Assignment + Enrollment (e2e) — Phase 5', () => {
   let app: INestApplication;
@@ -48,6 +49,7 @@ describe('Faculty-Subject-Batch Assignment + Enrollment (e2e) — Phase 5', () =
     }).compile();
 
     app = moduleFixture.createNestApplication();
+    configureBodyLimits(app);
     app.useGlobalPipes(
       new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
     );
@@ -483,12 +485,39 @@ describe('Faculty-Subject-Batch Assignment + Enrollment (e2e) — Phase 5', () =
   });
 
   describe('POST /enrollments/bulk — EC-044 partial failure', () => {
-    it('rejects a non-ADMIN', async () => {
+    it('rejects a STUDENT', async () => {
       await request(app.getHttpServer())
         .post('/enrollments/bulk')
-        .set('Authorization', `Bearer ${facultyAToken}`)
-        .send({ enrollments: [] })
+        .set('Authorization', `Bearer ${studentInBatchANotEnrolledToken}`)
+        .send({ enrollments: [{ student_id: studentInBatchANotEnrolledId, subject_id: dbmsSubjectId, batch_id: batchAId, academic_year: '2026', semester: 1 }] })
         .expect(403);
+    });
+
+    it('lets FACULTY bulk-enroll only into a subject + section + term they teach (the other rows fail, naming why)', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/enrollments/bulk')
+        .set('Authorization', `Bearer ${facultyAToken}`)
+        .send({
+          enrollments: [
+            // Faculty B teaches DBMS to batch C, not faculty A.
+            { student_id: studentInBatchANotEnrolledId, subject_id: dbmsSubjectId, batch_id: batchCId, academic_year: '2026', semester: 1 },
+          ],
+        })
+        .expect(202);
+      const job = await request(app.getHttpServer()).get(`/import-jobs/${res.body.job_id}`).set('Authorization', `Bearer ${facultyAToken}`).expect(200);
+      expect(job.body.successCount ?? job.body.success_count).toBe(0);
+      expect(JSON.stringify(job.body.results)).toContain('You can only enroll students in a subject and section you teach this term.');
+      // Another faculty member cannot read it (404, not 403).
+      await request(app.getHttpServer()).get(`/import-jobs/${res.body.job_id}`).set('Authorization', `Bearer ${facultyBToken}`).expect(404);
+    });
+
+    it('caps one request at 1,000 rows', async () => {
+      const row = { student_id: studentInBatchANotEnrolledId, subject_id: dbmsSubjectId, batch_id: batchAId, academic_year: '2026', semester: 1 };
+      await request(app.getHttpServer())
+        .post('/enrollments/bulk')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ enrollments: Array.from({ length: 1001 }, () => row) })
+        .expect(400);
     });
 
     it('processes valid rows and reports invalid rows individually', async () => {
