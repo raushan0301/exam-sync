@@ -289,11 +289,12 @@ export class EnrollmentsService {
     batchIds: string[],
     academicYear: string,
     semester: number,
+    client: PrismaService | Prisma.TransactionClient = this.prisma,
   ): Promise<string[]> {
     if (batchIds.length === 0) {
       return [];
     }
-    const rows = await this.prisma.studentSubjectEnrollment.findMany({
+    const rows = await client.studentSubjectEnrollment.findMany({
       where: {
         subjectId,
         academicYear,

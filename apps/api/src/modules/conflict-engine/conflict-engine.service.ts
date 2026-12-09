@@ -82,7 +82,7 @@ export class ConflictEngineService {
   ): Promise<ConflictCheckResult> {
     const hard: ConflictDetail[] = [];
 
-    const perQuiz = await this.collectEligibleStudentsPerQuiz(input.quizIds);
+    const perQuiz = await this.collectEligibleStudentsPerQuiz(input.quizIds, client);
     const eligibleStudentIds = new Set(perQuiz.flatMap((q) => [...q.studentIds]));
 
     // BR-019 inside ONE session: a student eligible for two of its quizzes would have to sit both at the same time
@@ -304,16 +304,19 @@ export class ConflictEngineService {
   /** Union of each quiz's eligible roster (BR-005), derived from enrollment — not from any existing assignment rows. */
   private async collectEligibleStudentsPerQuiz(
     quizIds: string[],
+    client: PrismaOrTx,
   ): Promise<{ quizId: string; title: string; studentIds: Set<string> }[]> {
     const result: { quizId: string; title: string; studentIds: Set<string> }[] = [];
     for (const quizId of quizIds) {
-      const quiz = await this.quizzesService.findById(quizId);
-      const batchIds = await this.quizzesService.getBatchIds(quizId);
+      // Same client as the caller: inside a transaction the pool may have no other connection to give.
+      const quiz = await this.quizzesService.findById(quizId, client);
+      const batchIds = await this.quizzesService.getBatchIds(quizId, client);
       const eligible = await this.enrollmentsService.findEligibleStudentIds(
         quiz.subjectId,
         batchIds,
         quiz.academicYear,
         quiz.semester,
+        client,
       );
       result.push({ quizId, title: quiz.title, studentIds: new Set(eligible) });
     }

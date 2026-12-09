@@ -218,8 +218,9 @@ export class QuizzesService {
   }
 
   /** Unscoped lookup — used internally and by ADMIN-facing paths. */
-  async findById(id: string): Promise<Quiz> {
-    const quiz = await this.prisma.quiz.findUnique({ where: { id } });
+  /** `client`: pass the caller's transaction when called inside one (a pool of one connection would otherwise wait forever on it). */
+  async findById(id: string, client: PrismaService | Prisma.TransactionClient = this.prisma): Promise<Quiz> {
+    const quiz = await client.quiz.findUnique({ where: { id } });
     if (!quiz) {
       throw new NotFoundException();
     }
@@ -286,8 +287,8 @@ export class QuizzesService {
     return { ...quiz, examSession, roomHolds, roomShares };
   }
 
-  async getBatchIds(quizId: string): Promise<string[]> {
-    const rows = await this.prisma.quizBatch.findMany({ where: { quizId }, select: { batchId: true } });
+  async getBatchIds(quizId: string, client: PrismaService | Prisma.TransactionClient = this.prisma): Promise<string[]> {
+    const rows = await client.quizBatch.findMany({ where: { quizId }, select: { batchId: true } });
     return rows.map((r) => r.batchId);
   }
 
