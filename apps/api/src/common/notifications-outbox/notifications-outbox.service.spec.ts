@@ -1,5 +1,6 @@
 import { NotificationChannel, NotificationEventType, NotificationRecipientType } from '@exam-sync/db';
 import { NotificationsOutboxService } from './notifications-outbox.service';
+import { takeDeliveryRequest } from '../queue/delivery-kick';
 
 function buildPrismaMock() {
   return {
@@ -10,6 +11,25 @@ function buildPrismaMock() {
 }
 
 describe('NotificationsOutboxService', () => {
+  it('asks for a delivery pass after queueing (serverless has no timer to pick rows up)', async () => {
+    const prisma = buildPrismaMock();
+    const service = new NotificationsOutboxService(prisma);
+    takeDeliveryRequest();
+
+    await service.queueMany(prisma, []);
+    expect(takeDeliveryRequest()).toBe(false); // nothing queued, nothing to deliver
+
+    await service.queue(prisma, {
+      recipientType: NotificationRecipientType.FACULTY,
+      recipientId: 'user-1',
+      eventType: NotificationEventType.QUIZ_APPROVED,
+      entityId: 'quiz-1',
+      entityVersion: 1,
+      payload: {},
+    });
+    expect(takeDeliveryRequest()).toBe(true);
+  });
+
   it('fans out to one row per required channel (IN_APP + EMAIL)', async () => {
     const prisma = buildPrismaMock();
     const service = new NotificationsOutboxService(prisma);

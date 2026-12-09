@@ -126,6 +126,9 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
                 <span aria-hidden="true">{style.letter}</span>
               </span>
               <span className="truncate text-text">{a.student.rollNumber}</span>
+              <span className="truncate font-sans text-[10px] text-text-muted" data-testid="seat-student-name">
+                {a.student.name}
+              </span>
             </button>
           );
         }}

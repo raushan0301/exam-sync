@@ -53,7 +53,7 @@ export interface AttendanceSeatGridProps {
 
 /**
  * The room as seen from the front: one tile per seat with its code, a status icon (✓ present, ✕ absent, ··· not yet
- * marked) and the roll number. Tapping an occupied tile switches Present ↔ Absent. A search dims the other tiles.
+ * marked), the roll number and the student's name. Tapping an occupied tile switches Present ↔ Absent. A search dims the other tiles.
  */
 export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenByOthers, search, onSeatClick }: AttendanceSeatGridProps) {
   const tile = 'flex h-full w-full flex-col justify-between rounded-md border px-1.5 py-1 text-left font-mono text-[11px] leading-tight';
@@ -114,6 +114,9 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
               <Icon size={13} aria-hidden="true" />
             </span>
             <span className="truncate">{a.student.rollNumber}</span>
+            <span className="truncate font-sans text-[10px] opacity-80" data-testid="seat-student-name">
+              {a.student.name}
+            </span>
           </button>
         );
       }}

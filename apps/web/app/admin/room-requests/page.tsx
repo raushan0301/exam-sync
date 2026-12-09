@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, Circle, Info, XCircle } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Circle, Info, XCircle } from 'lucide-react';
 import { Alert, Button, ErrorState, Modal, SearchableSelect, Skeleton, SkeletonText, Textarea } from '@/components/ui';
 import { cn } from '@/components/ui/utils';
 import { useCursorPager } from '@/components/data-table/useCursorPager';
@@ -25,6 +25,7 @@ import {
   useOpenParam,
 } from '@/components/admin/AdminBits';
 import { useRoomRequest, useRoomRequests } from '@/lib/queries/useRoomRequests';
+import { useExamSessionBoard } from '@/lib/queries/useExamSessionBoard';
 import { useApproveRoomRequest, useRejectExtraRoomRequest } from '@/lib/mutations/useExtraRoomMutations';
 import { mapError } from '@/lib/error-mapping';
 import { useNow } from '@/lib/useNow';
@@ -349,7 +350,79 @@ function ReviewPanel({ requestId, onClose }: { requestId: string; onClose: () =>
 }
 
 /**
- * Screen 34 — faculty requests for more rooms during seating. Status tabs (server-side), a table of requests, and the
+ * Sessions whose FIRST room request is waiting on an admin (the session is in ROOM_ALLOCATION). Those are approved on
+ * the session page, so each row links there; they are listed here so every room request is in one place.
+ */
+function useFirstRoomRequests() {
+  const board = useExamSessionBoard({ tab: 'needs_action', status: 'ROOM_ALLOCATION', limit: 100 });
+  return { ...board, rows: (board.data?.items ?? []).filter((r) => r.roomsRequested) };
+}
+
+function FirstRoomRequests({ rows }: { rows: ReturnType<typeof useFirstRoomRequests>['rows'] }) {
+  if (rows.length === 0) return null;
+  return (
+    <Box className="overflow-hidden" testId="first-room-requests">
+      <div className="border-b border-border px-5 py-3">
+        <h2 className="text-sm font-semibold text-text">New sessions waiting for rooms</h2>
+        <p className="text-xs text-text-muted">First room request for the session — open it to check availability and approve or send back.</p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px]">
+          <thead className="border-b border-border bg-neutral-50">
+            <tr>
+              <th className={th}>Exam session</th>
+              <th className={th}>Faculty</th>
+              <th className={th}>Subjects</th>
+              <th className={th}>Students</th>
+              <th className={th}>Status</th>
+              <th className={th}>
+                <span className="sr-only">Open</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.map((r) => (
+              <tr key={r.id} className="hover:bg-neutral-50" data-testid="first-room-request-row">
+                <td className={td}>
+                  <Link href={`/admin/exam-sessions/${r.id}#rooms`} className="font-semibold text-text hover:underline">
+                    {r.name}
+                  </Link>
+                  <span className="block font-mono text-xs text-text-muted">
+                    {shortDate(r.sessionDate)} · {hhmm(r.startTime)} – {hhmm(r.endTime)}
+                  </span>
+                </td>
+                <td className={cn(td, 'whitespace-nowrap')}>{r.ownerName ?? '—'}</td>
+                <td className={td}>
+                  <span className="flex flex-wrap gap-1">
+                    {r.subjects.map((sub) => (
+                      <MonoTag key={sub.id}>{sub.code}</MonoTag>
+                    ))}
+                  </span>
+                </td>
+                <td className={cn(td, 'font-mono')}>{r.studentCount}</td>
+                <td className={td}>
+                  <StatusChip status="PENDING" label="Awaiting rooms" />
+                </td>
+                <td className={cn(td, 'text-right')}>
+                  <Link
+                    href={`/admin/exam-sessions/${r.id}#rooms`}
+                    className="inline-flex items-center gap-1 whitespace-nowrap text-sm font-medium text-primary-700 hover:underline"
+                  >
+                    Review <ArrowRight size={14} aria-hidden="true" />
+                  </Link>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Box>
+  );
+}
+
+/**
+ * Screen 34 — every room request: a new session's first request (approved on the session page) and requests for more
+ * rooms during seating. Status tabs (server-side), a table of requests, and the
  * selected one in a side panel where the admin ticks the rooms to add (or swaps in others) and approves or declines.
  */
 export default function AdminRoomRequestsPage() {
@@ -358,21 +431,28 @@ export default function AdminRoomRequestsPage() {
   const [selectedId, setSelectedId] = useOpenParam();
   const pager = useCursorPager();
   const pendingCount = useRoomRequests({ status: 'PENDING', all: true });
+  const firstRequests = useFirstRoomRequests();
+  const showFirst = tab === 'PENDING' || tab === '';
+  const pendingTotal = pendingCount.data && firstRequests.data ? pendingCount.data.items.length + firstRequests.rows.length : undefined;
   const { data, isLoading, isError, refetch, isFetching } = useRoomRequests({ status: tab || undefined, cursor: pager.cursor, limit: 25 });
   const items = data?.items ?? [];
 
   const list = (
     <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-7">
-      <AdminPageHeader title="Room requests" subtitle="Faculty requests for extra rooms when students don't fit during seating" />
+      <AdminPageHeader title="Room requests" subtitle="Faculty requests for a new session's rooms, and for extra rooms when students don't fit during seating" />
       <UnderlineTabs
         label="Request status"
-        tabs={TABS.map((t) => ({ ...t, count: t.value === 'PENDING' ? pendingCount.data?.items.length : undefined, tone: 'warning' as const }))}
+        tabs={TABS.map((t) => ({ ...t, count: t.value === 'PENDING' ? pendingTotal : undefined, tone: 'warning' as const }))}
         value={tab}
         onChange={(v) => {
           setTab(v);
           pager.reset();
         }}
       />
+      {showFirst && <FirstRoomRequests rows={firstRequests.rows} />}
+      {showFirst && firstRequests.rows.length > 0 && (
+        <h2 className="-mb-2 text-sm font-semibold text-text">Extra rooms during seating</h2>
+      )}
       <Box className="overflow-hidden">
         {isError ? (
           <div className="p-5">
@@ -385,7 +465,11 @@ export default function AdminRoomRequestsPage() {
           </div>
         ) : items.length === 0 ? (
           <p className="px-5 py-12 text-center text-sm text-text-muted">
-            {tab === 'PENDING' ? 'No requests waiting for review. New requests from faculty appear here.' : 'No room requests here.'}
+            {tab === 'PENDING'
+              ? firstRequests.rows.length > 0
+                ? 'No extra-room requests waiting.'
+                : 'No requests waiting for review. New requests from faculty appear here.'
+              : 'No room requests here.'}
           </p>
         ) : (
           <div className="overflow-x-auto">

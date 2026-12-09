@@ -150,3 +150,53 @@ describe('Seating plan print', () => {
     expect(screen.getByRole('button', { name: 'Print' })).toBeDisabled();
   });
 });
+
+describe('SeatingPrintSheet — attendance record', () => {
+  const session = { name: 'Mid-sem', sessionDate: '2026-03-01', startTime: '1970-01-01T09:00:00.000Z', endTime: '1970-01-01T11:00:00.000Z' };
+  const room = { building: 'B', roomNumber: '107' };
+
+  it('prints each student as Present / Absent, the counts, names in the grid and the incidents', () => {
+    const status: Record<string, 'PRESENT' | 'ABSENT'> = { 'seat-1': 'PRESENT', 'seat-3': 'ABSENT' };
+    render(
+      <SeatingPrintSheet
+        session={session}
+        room={room}
+        seats={seats}
+        assignments={[assignment('seat-1', 'R1', 'Asha'), assignment('seat-3', 'R2', 'Bina')]}
+        attendance={{
+          statusOf: (id) => status[id],
+          incidents: [
+            {
+              id: 'inc-1',
+              incidentType: 'MOBILE_PHONE',
+              severity: 'HIGH',
+              status: 'OPEN',
+              studentId: 'stu-R1',
+              seatId: 'seat-1',
+              description: 'Phone found in pocket',
+              createdAt: NOW,
+              studentLabel: 'Asha (R1)',
+              seatLabel: 'A1',
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByRole('heading', { name: 'Attendance — Room B-107' })).toBeInTheDocument();
+    expect(screen.getByTestId('print-attendance-counts')).toHaveTextContent('Present 1 · Absent 1 · Incidents 1');
+    expect(screen.getAllByTestId('print-attendance-status').map((c) => c.textContent)).toEqual(['Present', 'Absent']);
+    // The incident is listed and marked against Asha's row.
+    const incidents = screen.getByTestId('print-incidents');
+    expect(incidents).toHaveTextContent('Mobile phone');
+    expect(incidents).toHaveTextContent('Phone found in pocket');
+    const ashaRow = screen.getAllByText('Asha').find((el) => el.tagName === 'TD')!.closest('tr')!;
+    expect(ashaRow).toHaveTextContent('Mobile phone');
+  });
+
+  it('stays a plain seating plan without attendance', () => {
+    render(<SeatingPrintSheet session={session} room={room} seats={seats} assignments={[assignment('seat-1', 'R1', 'Asha')]} />);
+    expect(screen.getByRole('heading', { name: 'Seating Plan — Room B-107' })).toBeInTheDocument();
+    expect(screen.queryByTestId('print-incidents')).not.toBeInTheDocument();
+    expect(screen.queryByText('Attendance')).not.toBeInTheDocument();
+  });
+});

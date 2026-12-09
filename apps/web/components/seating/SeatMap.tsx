@@ -248,7 +248,12 @@ export function SeatMap({
               style={color ? { backgroundColor: color, borderColor: color } : undefined}
             >
               {showNames && assignment ? (
-                <span className="line-clamp-2 break-words">{assignment.student.name}</span>
+                <span className="flex min-w-0 flex-col items-center gap-0.5">
+                  <span className="line-clamp-2 break-words">{assignment.student.name}</span>
+                  <span className="font-mono text-[9px] font-normal opacity-90" data-testid="seat-roll-number">
+                    {assignment.student.rollNumber}
+                  </span>
+                </span>
               ) : (
                 <span className={showNames ? 'font-mono text-text-subtle/70' : undefined}>{seat.seatLabel}</span>
               )}

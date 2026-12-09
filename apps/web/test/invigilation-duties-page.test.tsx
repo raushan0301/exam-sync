@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
@@ -68,6 +68,13 @@ const FACULTY_ROW = { id: 'fac-1', userId: FACULTY_USER.id, name: 'Dr. Test', de
 const duty = (id: string, examSessionId: string) => ({ id, examSessionId, roomId: 'room-1', facultyId: 'fac-1', role: 'LEAD_INVIGILATOR' as const, assignedAt: NOW, createdAt: NOW });
 
 describe('FacultyInvigilationDutiesPage', () => {
+  // Only Date is faked (timers stay real for the data fetching): "now" is 15 Feb 2026, 12:00 UTC.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-02-15T12:00:00.000Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it('shows the soonest duty large, later ones under Upcoming, and finished ones in History with their status', async () => {
     signInAsFaculty();
     setMockFaculty([FACULTY_ROW]);
@@ -97,18 +104,48 @@ describe('FacultyInvigilationDutiesPage', () => {
     expect(within(history[0]).queryByRole('link')).not.toBeInTheDocument();
   });
 
-  it('a running exam offers Mark attendance for that room', async () => {
+  it('a running exam is listed under Ongoing with Mark attendance, not as the next duty', async () => {
     signInAsFaculty();
     setMockFaculty([FACULTY_ROW]);
     setMockRooms([makeRoom()]);
-    setMockExamSessions([makeSession({ id: 'session-active', name: 'Active Session', status: 'IN_PROGRESS' })]);
+    setMockExamSessions([makeSession({ id: 'session-active', name: 'Active Session', status: 'IN_PROGRESS', sessionDate: '2026-02-15' })]);
     setMockInvigilators([duty('inv-1', 'session-active')]);
 
     renderWithProviders(<FacultyInvigilationDutiesPage />);
 
-    const next = await screen.findByTestId('next-duty');
-    expect(within(next).getByRole('link', { name: /Mark attendance/ })).toHaveAttribute('href', '/faculty/exam-sessions/session-active/attendance#room-room-1');
+    const ongoing = await screen.findByRole('region', { name: 'Ongoing' });
+    const row = within(ongoing).getByTestId('duty-group');
+    expect(row).toHaveTextContent('Active Session');
+    within(row).getByRole('button', { name: /Mark attendance/ }).click();
+    expect(pushMock).toHaveBeenCalledWith('/faculty/exam-sessions/session-active/attendance#room-room-1');
+    expect(screen.queryByTestId('next-duty')).not.toBeInTheDocument();
+    expect(screen.getByTestId('no-next-duty')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'History' })).not.toBeInTheDocument();
+  });
+
+  it('puts past duties that were never closed under Ongoing and the next future one in the big card', async () => {
+    signInAsFaculty();
+    setMockFaculty([FACULTY_ROW]);
+    setMockRooms([makeRoom({ roomNumber: 'LT-101' })]);
+    setMockExamSessions([
+      makeSession({ id: 'session-stale', name: 'Stale Exam', status: 'IN_PROGRESS', sessionDate: '2026-02-04' }),
+      makeSession({ id: 'session-unfinalized', name: 'Unfinalized Exam', status: 'READY_FOR_FINALIZATION', sessionDate: '2026-02-05' }),
+      makeSession({ id: 'session-future', name: 'Future Exam', status: 'FINALIZED', sessionDate: '2026-02-20' }),
+    ]);
+    setMockInvigilators([duty('inv-1', 'session-stale'), duty('inv-2', 'session-unfinalized'), duty('inv-3', 'session-future')]);
+
+    renderWithProviders(<FacultyInvigilationDutiesPage />);
+
+    const next = await screen.findByTestId('next-duty');
+    expect(next).toHaveTextContent('Future Exam');
+    expect(screen.getByTestId('next-duty-countdown')).toHaveTextContent('In 4 days');
+
+    const ongoing = screen.getByRole('region', { name: 'Ongoing' });
+    const rows = within(ongoing).getAllByTestId('duty-group');
+    // Most recent first, each flagged as ended but not closed.
+    expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('Unfinalized Exam'), expect.stringContaining('Stale Exam')]);
+    expect(within(ongoing).getAllByTestId('duty-phase').map((b) => b.textContent)).toEqual(['Ended · not closed', 'Ended · not closed']);
+    expect(screen.queryByRole('region', { name: 'Upcoming' })).not.toBeInTheDocument();
   });
 
   it('shows two exam sessions sharing the same room at overlapping times as ONE duty with one attendance button for the running exam', async () => {
@@ -116,20 +153,23 @@ describe('FacultyInvigilationDutiesPage', () => {
     setMockFaculty([FACULTY_ROW]);
     setMockRooms([makeRoom()]);
     setMockExamSessions([
-      makeSession({ id: 'session-a', name: 'DBMS Session', status: 'FINALIZED', startTime: '09:00:00', endTime: '11:00:00' }),
-      makeSession({ id: 'session-b', name: 'OS Session', status: 'IN_PROGRESS', startTime: '10:00:00', endTime: '12:00:00' }),
+      makeSession({ id: 'session-a', name: 'DBMS Session', status: 'FINALIZED', sessionDate: '2026-02-15', startTime: '09:00:00', endTime: '11:00:00' }),
+      makeSession({ id: 'session-b', name: 'OS Session', status: 'IN_PROGRESS', sessionDate: '2026-02-15', startTime: '10:00:00', endTime: '12:00:00' }),
     ]);
     setMockInvigilators([duty('inv-a', 'session-a'), duty('inv-b', 'session-b')]);
 
     renderWithProviders(<FacultyInvigilationDutiesPage />);
 
-    const next = await screen.findByTestId('next-duty');
-    expect(next).toHaveTextContent('DBMS Session + OS Session');
-    expect(next).toHaveTextContent('Shared room · 2 exams');
-    const links = within(next).getAllByRole('link', { name: /Mark attendance/ });
-    expect(links).toHaveLength(1);
-    expect(links[0]).toHaveTextContent('Mark attendance · 2 exams');
-    expect(links[0]).toHaveAttribute('href', '/faculty/exam-sessions/session-b/attendance#room-room-1');
+    const ongoing = await screen.findByRole('region', { name: 'Ongoing' });
+    const rows = within(ongoing).getAllByTestId('duty-group');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('DBMS Session + OS Session');
+    expect(rows[0]).toHaveTextContent('Shared room · 2 exams');
+    const buttons = within(rows[0]).getAllByRole('button', { name: /Mark attendance/ });
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toHaveTextContent('Mark attendance · 2 exams');
+    buttons[0].click();
+    expect(pushMock).toHaveBeenCalledWith('/faculty/exam-sessions/session-b/attendance#room-room-1');
   });
 
   it('shows the empty state with no duties', async () => {

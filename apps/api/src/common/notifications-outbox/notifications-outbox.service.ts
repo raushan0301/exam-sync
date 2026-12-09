@@ -6,6 +6,7 @@ import {
   Prisma,
 } from '@exam-sync/db';
 import { PrismaService } from '../prisma/prisma.service';
+import { requestDelivery } from '../queue/delivery-kick';
 
 /**
  * The channels every notification fans out to. FR-041 requires "in-app +
@@ -104,6 +105,7 @@ export class NotificationsOutboxService {
       ),
       skipDuplicates: true,
     });
+    requestDelivery();
   }
 }
 

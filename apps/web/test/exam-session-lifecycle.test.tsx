@@ -307,7 +307,7 @@ describe('Exam Session detail', () => {
     signInAsAdmin();
     currentSessionId = 'session-1';
     setMockExamSessions([makeSession({ id: 'session-1', quizIds: [] })]);
-    setMockQuizzes([makeQuiz({ id: 'quiz-2', title: 'Attachable Quiz' })]);
+    setMockQuizzes([makeQuiz({ id: 'quiz-2', title: 'Attachable Quiz', preferredDate: '2099-01-10' })]);
     setMockExamSessionRooms([]);
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
@@ -316,7 +316,7 @@ describe('Exam Session detail', () => {
     expect(screen.getByText('No quizzes attached yet.')).toBeInTheDocument();
 
     const select = screen.getByLabelText(/attach a quiz/i);
-    await waitFor(() => expect(within(select).getByText('Attachable Quiz')).toBeInTheDocument());
+    await waitFor(() => expect(within(select).getByText(/^Attachable Quiz · /)).toBeInTheDocument());
     await userEvent.selectOptions(select, 'quiz-2');
     await userEvent.click(screen.getByRole('button', { name: /^attach$/i }));
 

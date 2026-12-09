@@ -9,6 +9,16 @@ import {
 } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
+import { wallClockDate } from '../../common/exam-clock';
+import {
+  ACTIVE_SESSION,
+  FIRST_ROOM_REQUEST_PENDING,
+  facultySessionIds,
+  needsActionWhere,
+} from '../exam-session/exam-session-needs-action';
+
+/** Today at 00:00 UTC on the exam clock — the same "today" the Exam Sessions board uses. */
+const examToday = () => new Date(`${wallClockDate(new Date())}T00:00:00.000Z`);
 
 /** Sidebar keys whose badge means "new since you last opened the page". */
 export const SEEN_KEYS = ['assignments', 'invigilation-duties', 'incidents'] as const;
@@ -48,21 +58,25 @@ export class NavCountsService {
     counts.notifications = unread;
 
     if (actor.roles.includes(ROLE.ADMIN)) {
-      const [approvals, suspensions, roomRequests, incidents] = await Promise.all([
+      const [approvals, suspensions, extraRoomRequests, firstRoomRequests, sessionsWaiting, incidents] = await Promise.all([
         this.prisma.quiz.count({ where: { status: QuizStatus.SUBMITTED } }),
         this.prisma.examSessionSuspensionRequest.count({ where: { status: SuspensionRequestStatus.PENDING } }),
         this.prisma.examSessionRoomRequest.count({ where: { status: RoomRequestStatus.PENDING } }),
+        // A session's first room request (approved from the session page) is listed on Room requests too.
+        this.prisma.examSession.count({ where: { AND: [ACTIVE_SESSION, FIRST_ROOM_REQUEST_PENDING] } }),
+        this.prisma.examSession.count({ where: needsActionWhere(true, examToday()) }),
         this.prisma.incident.count({ where: { status: IncidentStatus.OPEN } }),
       ]);
       counts['quizzes.approval'] = approvals;
       counts['suspension-requests'] = suspensions;
-      counts['room-requests'] = roomRequests;
+      counts['room-requests'] = extraRoomRequests + firstRoomRequests;
+      counts['exam-sessions'] = sessionsWaiting;
       counts.incidents = incidents;
     }
 
     if (needsFaculty) {
       if (faculty && seen) {
-        const [rejected, assignments, duties, incidents, roomShares] = await Promise.all([
+        const [rejected, assignments, duties, incidents, roomShares, sessionsNeedingAction] = await Promise.all([
           this.prisma.quiz.count({ where: { createdByFacultyId: faculty.id, status: { in: [QuizStatus.REJECTED, QuizStatus.SUSPENDED] } } }),
           this.prisma.facultySubjectBatchAssignment.count({
             where: { facultyId: faculty.id, endedAt: null, createdAt: { gt: seen.assignments } },
@@ -79,12 +93,19 @@ export class NavCountsService {
           }),
           // Another faculty asks to share a room your quiz uses — waiting for your answer.
           this.prisma.roomShareRequest.count({ where: { ownerFacultyId: faculty.id, status: 'PENDING' } }),
+          // Your sessions whose next step is yours — the Exam Sessions board's "Needs action" tab.
+          facultySessionIds(this.prisma, actor.id, faculty.id).then((ids) =>
+            ids.length === 0
+              ? 0
+              : this.prisma.examSession.count({ where: { AND: [{ id: { in: ids } }, needsActionWhere(false, examToday())] } }),
+          ),
         ]);
         counts['my-quizzes'] = rejected;
         counts.assignments = assignments;
         counts['invigilation-duties'] = duties;
         counts.incidents = incidents;
         counts['room-shares'] = roomShares;
+        counts['exam-sessions'] = sessionsNeedingAction;
       }
     }
     return counts;

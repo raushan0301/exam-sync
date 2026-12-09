@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui';
 import { formatTime } from '@/lib/format-time';
-import type { SeatingAssignment } from '@/lib/queries/types';
+import type { AttendanceStatus, Incident, SeatingAssignment } from '@/lib/queries/types';
 
 export interface PrintSeatingPlanProps {
   session: { name: string; sessionDate: string; startTime: string; endTime: string };
@@ -18,7 +18,27 @@ export interface PrintSeatingPlanProps {
   statusLabel?: string;
   size?: 'sm' | 'md';
   disabled?: boolean;
+  /**
+   * Turns the sheet into an attendance record: each seat and list row shows Present / Absent, and the room's
+   * incidents are listed (and marked against their students). Omit for a plain seating plan.
+   */
+  attendance?: PrintAttendance;
 }
+
+export interface PrintAttendance {
+  statusOf: (seatId: string) => AttendanceStatus | undefined;
+  incidents: Pick<Incident, 'id' | 'incidentType' | 'severity' | 'status' | 'studentId' | 'seatId' | 'description' | 'createdAt' | 'studentLabel' | 'seatLabel'>[];
+}
+
+const STATUS_TEXT: Record<AttendanceStatus, string> = {
+  PRESENT: 'Present',
+  ABSENT: 'Absent',
+  LATE: 'Late',
+  EXCUSED: 'Excused',
+  MEDICAL: 'Medical',
+  OTHER: 'Other',
+};
+const humanize = (v: string) => v.charAt(0) + v.slice(1).toLowerCase().replace(/_/g, ' ');
 
 /**
  * "Print" button for one room's seating plan. Renders a print-only sheet
@@ -27,11 +47,11 @@ export interface PrintSeatingPlanProps {
  * which also offers "Save as PDF". Everything else on the page is hidden
  * while printing (see `.seating-print-root` in styles/globals.css).
  */
-export function PrintSeatingPlan({ session, room, seats, assignments, takenByOthers, statusLabel, size = 'sm', disabled }: PrintSeatingPlanProps) {
+export function PrintSeatingPlan({ session, room, seats, assignments, takenByOthers, statusLabel, size = 'sm', disabled, attendance }: PrintSeatingPlanProps) {
   return (
     <PrintSeatingPlans
       session={session}
-      sheets={[{ room, seats, assignments, takenByOthers, statusLabel }]}
+      sheets={[{ room, seats, assignments, takenByOthers, statusLabel, attendance }]}
       label="Print"
       size={size}
       disabled={disabled}
@@ -45,6 +65,7 @@ export interface PrintSheet {
   assignments: SeatingAssignment[];
   takenByOthers?: { seatId: string; quizTitle: string }[];
   statusLabel?: string;
+  attendance?: PrintAttendance;
 }
 
 /**
@@ -105,6 +126,7 @@ export function PrintSeatingPlans({
                   assignments={sh.assignments}
                   takenByOthers={sh.takenByOthers}
                   statusLabel={sh.statusLabel}
+                  attendance={sh.attendance}
                 />
               </div>
             ))}
@@ -123,6 +145,7 @@ export function SeatingPrintSheet({
   assignments,
   takenByOthers,
   statusLabel,
+  attendance,
 }: Omit<PrintSeatingPlanProps, 'size' | 'disabled'>) {
   const bySeat = useMemo(() => new Map(assignments.map((a) => [a.seatId, a])), [assignments]);
   const takenBySeat = useMemo(() => new Map((takenByOthers ?? []).map((t) => [t.seatId, t.quizTitle])), [takenByOthers]);
@@ -152,6 +175,21 @@ export function SeatingPrintSheet({
     [assignments],
   );
   const showQuizColumn = quizzes.length > 1;
+  const statusText = (seatId: string) => {
+    const st = attendance?.statusOf(seatId);
+    return st ? STATUS_TEXT[st] : 'Not marked';
+  };
+  const counts = attendance
+    ? {
+        present: assignments.filter((a) => attendance.statusOf(a.seatId) === 'PRESENT').length,
+        absent: assignments.filter((a) => attendance.statusOf(a.seatId) === 'ABSENT').length,
+        unmarked: assignments.filter((a) => !attendance.statusOf(a.seatId)).length,
+      }
+    : null;
+  const others = counts ? assignments.length - counts.present - counts.absent - counts.unmarked : 0;
+  // Incidents per student (or per seat, for one filed against a seat without a named student).
+  const incidentsFor = (a: SeatingAssignment) =>
+    (attendance?.incidents ?? []).filter((i) => (i.studentId ? i.studentId === a.studentId : i.seatId === a.seatId));
 
   const head: React.CSSProperties = { fontSize: 10, fontWeight: 600, padding: '2px 4px', textAlign: 'center', color: '#374151' };
   const cell: React.CSSProperties = { border: '1px solid #000', padding: '2px 4px', fontSize: 10, textAlign: 'center', minWidth: 52 };
@@ -159,7 +197,7 @@ export function SeatingPrintSheet({
   return (
     <div style={{ color: '#000', background: '#fff', fontFamily: 'system-ui, sans-serif' }}>
       <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>
-        Seating Plan — Room {room.building}-{room.roomNumber}
+        {attendance ? 'Attendance' : 'Seating Plan'} — Room {room.building}-{room.roomNumber}
       </h1>
       <p style={{ fontSize: 12, margin: '4px 0' }}>
         {session.name} · {session.sessionDate.slice(0, 10)} · {formatTime(session.startTime)}–{formatTime(session.endTime)}
@@ -169,6 +207,13 @@ export function SeatingPrintSheet({
       <p style={{ fontSize: 12, margin: '4px 0' }}>
         {quizzes.map((q) => `${q.title} (${q.count} students)`).join(' · ')} · Total {assignments.length}
       </p>
+      {counts && (
+        <p style={{ fontSize: 12, margin: '4px 0', fontWeight: 600 }} data-testid="print-attendance-counts">
+          Present {counts.present} · Absent {counts.absent}
+          {others > 0 ? ` · Other ${others}` : ''}
+          {counts.unmarked > 0 ? ` · Not marked ${counts.unmarked}` : ''} · Incidents {attendance!.incidents.length}
+        </p>
+      )}
       {otherTitles.length > 0 && (
         <p style={{ fontSize: 12, margin: '4px 0' }}>Room shared with: {otherTitles.join(', ')} — their seats are marked &ldquo;Other exam&rdquo;.</p>
       )}
@@ -202,9 +247,22 @@ export function SeatingPrintSheet({
                 const a = bySeat.get(seat.id);
                 const other = takenBySeat.get(seat.id);
                 return (
-                  <td key={c} style={{ ...cell, background: other ? '#e5e7eb' : undefined }}>
-                    <div style={{ fontWeight: 600 }}>{seat.seatLabel}</div>
+                  <td key={c} style={{ ...cell, background: other ? '#e5e7eb' : a && attendance?.statusOf(seat.id) === 'ABSENT' ? '#fee2e2' : undefined }}>
+                    <div style={{ fontWeight: 600, display: 'flex', justifyContent: 'space-between', gap: 4 }}>
+                      <span>{seat.seatLabel}</span>
+                      {a && attendance && (
+                        <span>
+                          {attendance.statusOf(seat.id) === 'PRESENT' ? 'P' : attendance.statusOf(seat.id) === 'ABSENT' ? 'A' : attendance.statusOf(seat.id) ? statusText(seat.id).charAt(0) : '–'}
+                          {incidentsFor(a).length > 0 ? ' !' : ''}
+                        </span>
+                      )}
+                    </div>
                     <div>{a ? a.student.rollNumber : other ? 'Other exam' : '—'}</div>
+                    {a && (
+                      <div style={{ fontSize: 8, maxWidth: 72, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', margin: '0 auto' }}>
+                        {a.student.name}
+                      </div>
+                    )}
                   </td>
                 );
               })}
@@ -217,7 +275,7 @@ export function SeatingPrintSheet({
       <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 11 }}>
         <thead>
           <tr>
-            {['#', 'Roll No.', 'Name', ...(showQuizColumn ? ['Quiz'] : []), 'Seat', 'Signature'].map((h) => (
+            {['#', 'Roll No.', 'Name', ...(showQuizColumn ? ['Quiz'] : []), 'Seat', ...(attendance ? ['Attendance', 'Incident'] : []), 'Signature'].map((h) => (
               <th key={h} style={{ border: '1px solid #000', padding: '3px 6px', textAlign: 'left' }}>
                 {h}
               </th>
@@ -232,11 +290,61 @@ export function SeatingPrintSheet({
               <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{a.student.name}</td>
               {showQuizColumn && <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{a.quiz.title}</td>}
               <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{labelBySeat.get(a.seatId) ?? a.seat?.seatLabel ?? ''}</td>
+              {attendance && (
+                <>
+                  <td
+                    style={{ border: '1px solid #000', padding: '3px 6px', fontWeight: attendance.statusOf(a.seatId) === 'ABSENT' ? 700 : undefined }}
+                    data-testid="print-attendance-status"
+                  >
+                    {statusText(a.seatId)}
+                  </td>
+                  <td style={{ border: '1px solid #000', padding: '3px 6px' }}>
+                    {incidentsFor(a)
+                      .map((i) => humanize(String(i.incidentType)))
+                      .join(', ')}
+                  </td>
+                </>
+              )}
               <td style={{ border: '1px solid #000', padding: '3px 6px', width: 120 }} />
             </tr>
           ))}
         </tbody>
       </table>
+      {attendance && (
+        <div style={{ marginTop: 16, breakInside: 'avoid' }} data-testid="print-incidents">
+          <h2 style={{ fontSize: 13, fontWeight: 700, margin: '0 0 6px' }}>Incidents ({attendance.incidents.length})</h2>
+          {attendance.incidents.length === 0 ? (
+            <p style={{ fontSize: 11, margin: 0 }}>No incidents reported in this room.</p>
+          ) : (
+            <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 11 }}>
+              <thead>
+                <tr>
+                  {['Time', 'Student', 'Seat', 'Type', 'Severity', 'Status', 'Details'].map((h) => (
+                    <th key={h} style={{ border: '1px solid #000', padding: '3px 6px', textAlign: 'left' }}>
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {attendance.incidents.map((i) => (
+                  <tr key={i.id} style={{ breakInside: 'avoid' }}>
+                    <td style={{ border: '1px solid #000', padding: '3px 6px', whiteSpace: 'nowrap' }}>
+                      {new Date(i.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </td>
+                    <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{i.studentLabel ?? '—'}</td>
+                    <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{i.seatLabel ?? '—'}</td>
+                    <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{humanize(String(i.incidentType))}</td>
+                    <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{humanize(i.severity)}</td>
+                    <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{humanize(i.status)}</td>
+                    <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{i.description}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
       <p style={{ fontSize: 11, marginTop: 24 }}>Invigilator signature: ______________________</p>
     </div>
   );

@@ -13,7 +13,7 @@ export interface SeatGridProps<S extends GridSeat> {
   seats: S[];
   /** Draws one seat. Return `null` to leave the cell blank (e.g. an inactive seat). */
   renderSeat: (seat: S) => ReactNode;
-  /** `sm` (32px) for review screens, `lg` (44px) touch targets, `name` (wide 88×44px) for cells showing a student's name. */
+  /** `sm` (32px) for review screens, `lg` (44px) touch targets, `name` (104×58px) for cells showing a student's name and roll number, `tile` (104×62px) for seat code + roll number + name. */
   size?: 'sm' | 'lg' | 'name' | 'tile';
   /** Shows the "front of the room" bar above the seats. Default true. */
   showFront?: boolean;
@@ -21,7 +21,7 @@ export interface SeatGridProps<S extends GridSeat> {
   frontLabel?: string;
 }
 
-const CELL_PX = { sm: { w: 32, h: 32 }, lg: { w: 44, h: 44 }, name: { w: 88, h: 44 }, tile: { w: 80, h: 48 } } as const;
+const CELL_PX = { sm: { w: 32, h: 32 }, lg: { w: 44, h: 44 }, name: { w: 104, h: 58 }, tile: { w: 104, h: 62 } } as const;
 
 /** Row letter as used in seat labels ("A" for "A12"), if the label starts with letters. */
 function rowLetter(label: string | undefined): string | null {

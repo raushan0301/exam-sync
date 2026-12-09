@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Button, Select, Alert } from '@/components/ui';
 import { useQuizzes } from '@/lib/queries/useQuizzes';
+import { attachableQuizzes } from '@/lib/attachable-quizzes';
 import { mapError } from '@/lib/error-mapping';
 import type { ConflictDetail, ExamSessionDetail } from '@/lib/queries/types';
 import { ApiError } from '@/lib/api-client';
@@ -33,9 +34,20 @@ export function QuizAttachPanel({ session, readOnly = false }: QuizAttachPanelPr
     attachError instanceof ApiError && attachError.status === 409 ? ((attachError.details as ConflictDetail[] | undefined) ?? []) : [];
 
   const attachedIds = new Set(session.quizzes.map((q) => q.id));
-  const attachableOptions = (approvedQuizzesQuery.data?.items ?? [])
-    .filter((q) => !attachedIds.has(q.id))
-    .map((q) => ({ value: q.id, label: q.title }));
+  // Only quizzes that can still be scheduled: approved, not in another session (scheduled or done), date not passed.
+  const attachableOptions = attachableQuizzes(approvedQuizzesQuery.data?.items ?? [], attachedIds).map((q) => ({
+    value: q.id,
+    label: [
+      q.title,
+      q.subject?.code,
+      q.preferredDate
+        ? new Date(`${q.preferredDate.slice(0, 10)}T00:00:00Z`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' })
+        : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  }));
+  const noneLeft = !approvedQuizzesQuery.isLoading && attachableOptions.length === 0;
 
   async function onAttach() {
     if (!selectedQuizId) return;
@@ -95,13 +107,18 @@ export function QuizAttachPanel({ session, readOnly = false }: QuizAttachPanelPr
               value={selectedQuizId}
               onChange={(e) => setSelectedQuizId(e.target.value)}
               options={attachableOptions}
-              placeholder={approvedQuizzesQuery.isLoading ? 'Loading approved quizzes…' : 'Select an approved quiz'}
+              placeholder={
+                approvedQuizzesQuery.isLoading ? 'Loading approved quizzes…' : noneLeft ? 'No approved quizzes waiting to be scheduled' : 'Select an approved quiz'
+              }
             />
           </div>
-          <Button onClick={onAttach} disabled={!selectedQuizId} loading={updateQuizzesMutation.isPending}>
+          <Button onClick={onAttach} disabled={!selectedQuizId || noneLeft} loading={updateQuizzesMutation.isPending}>
             Attach
           </Button>
         </div>
+      )}
+      {editable && (
+        <p className="-mt-1 text-xs text-text-muted">Only approved quizzes not already in another session, with a date that has not passed.</p>
       )}
     </div>
   );

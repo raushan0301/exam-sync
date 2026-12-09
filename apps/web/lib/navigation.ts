@@ -68,7 +68,7 @@ export const ADMIN_NAV: NavEntry[] = [
     ],
   },
   // Admin no longer creates sessions — this is the read-only list of every scheduled session.
-  { label: 'Exam sessions', href: '/admin/exam-sessions' },
+  { label: 'Exam sessions', href: '/admin/exam-sessions', badgeKey: 'exam-sessions' },
   {
     label: 'Requests',
     items: [
@@ -88,7 +88,7 @@ export const FACULTY_NAV: NavEntry[] = [
   { label: 'My Quizzes', href: '/faculty/quizzes', badgeKey: 'my-quizzes' },
   { label: 'My Assignments', href: '/faculty/assignments', badgeKey: 'assignments', seenKey: 'assignments' },
   { label: 'Room Share Requests', href: '/faculty/room-shares', badgeKey: 'room-shares' },
-  { label: 'Exam Sessions', href: '/faculty/exam-sessions' },
+  { label: 'Exam Sessions', href: '/faculty/exam-sessions', badgeKey: 'exam-sessions' },
   { label: 'My Invigilation Duties', href: '/faculty/invigilation-duties', badgeKey: 'invigilation-duties', seenKey: 'invigilation-duties' },
   {
     label: 'Incidents',

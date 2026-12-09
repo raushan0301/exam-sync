@@ -12,6 +12,7 @@ import { apiFetch } from '@/lib/api-client';
 import { fetchList } from '@/lib/queries/fetch-list';
 import { queryKeys } from '@/lib/queries/queryKeys';
 import { useRoomSeats } from '@/lib/queries/useRoomSeats';
+import { useIncidents } from '@/lib/queries/useIncidents';
 import { mapError } from '@/lib/error-mapping';
 import type { Attendance, AttendanceOverviewRow, AttendanceStatus, ExamSessionRoom, SeatingAssignment, SeatingPlan } from '@/lib/queries/types';
 
@@ -169,6 +170,13 @@ export function RoomAttendanceCard({
   }, [exams, planQueries, attendanceQueries, markAllPresentMutation, shared]);
 
   const statusOf = (seatId: string) => optimisticStatusBySeatId.get(seatId) ?? attendanceBySeatId.get(seatId)?.status;
+
+  // This room's incidents for the printed attendance record (a faculty member sees the ones they reported).
+  const incidentsQuery = useIncidents({ examSessionId: exams[0].id, all: true });
+  const roomIncidents = useMemo(() => {
+    const seatIds = new Set((seatsQuery.data ?? []).map((s) => s.id));
+    return (incidentsQuery.data?.items ?? []).filter((i) => i.roomId === room.id || (!!i.seatId && seatIds.has(i.seatId)));
+  }, [incidentsQuery.data, seatsQuery.data, room.id]);
   const countsFor = (list: SeatingAssignment[]) => {
     const present = list.filter((a) => statusOf(a.seatId) === 'PRESENT').length;
     const absent = list.filter((a) => statusOf(a.seatId) === 'ABSENT').length;
@@ -304,6 +312,7 @@ export function RoomAttendanceCard({
                 assignments={mainPlan.assignments}
                 takenByOthers={mainPlan.takenByOthers}
                 statusLabel={mainPlan.status === 'FINALIZED' ? 'Finalized' : 'Draft — not finalized yet'}
+                attendance={{ statusOf, incidents: roomIncidents }}
                 disabled={seatsQuery.isLoading}
               />
             )}

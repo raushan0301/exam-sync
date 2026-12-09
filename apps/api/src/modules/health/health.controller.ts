@@ -117,7 +117,9 @@ export class HealthController {
       }),
     ]);
 
-    const memory = typeof redisInfo.value === 'string' ? /used_memory_human:(\S+)/.exec(redisInfo.value)?.[1] ?? null : null;
+    // From the raw byte count: some hosts (Upstash) report `used_memory_human` oddly, e.g. "783.000B".
+    const memoryBytes = typeof redisInfo.value === 'string' ? Number(/used_memory:(\d+)/.exec(redisInfo.value)?.[1] ?? NaN) : NaN;
+    const memory = Number.isFinite(memoryBytes) ? formatBytes(memoryBytes) : null;
     const outboxCount = (s: string) => outbox.find((g) => g.status === s)?._count._all ?? 0;
     const reportCount = (s: string) => reportGroups.find((g) => g.status === s)?._count._all ?? 0;
     const durations = reportDurations.map((r) => r.completedAt!.getTime() - r.createdAt.getTime());
@@ -176,4 +178,16 @@ export class HealthController {
       return { status: 'error', error: (err as Error).message };
     }
   }
+}
+
+/** 783 → "783 B", 1_532_000 → "1.5 MB". */
+export function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
 }

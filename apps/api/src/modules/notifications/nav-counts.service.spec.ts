@@ -12,6 +12,8 @@ function buildPrismaMock() {
     facultySubjectBatchAssignment: { count: jest.fn().mockResolvedValue(0) },
     examInvigilator: { count: jest.fn().mockResolvedValue(0) },
     roomShareRequest: { count: jest.fn().mockResolvedValue(0) },
+    examSession: { count: jest.fn().mockResolvedValue(0) },
+    $queryRaw: jest.fn().mockResolvedValue([]),
     userNavSeen: {
       findMany: jest.fn().mockResolvedValue([]),
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
@@ -42,6 +44,8 @@ describe('NavCountsService', () => {
     prisma.examSessionSuspensionRequest.count.mockResolvedValue(2);
     prisma.examSessionRoomRequest.count.mockResolvedValue(1);
     prisma.incident.count.mockResolvedValue(5);
+    // 1st: sessions whose first room request waits; 2nd: sessions waiting on an admin for anything.
+    prisma.examSession.count.mockResolvedValueOnce(2).mockResolvedValueOnce(3);
 
     const counts = await service.countsFor(user(['ADMIN']));
 
@@ -49,7 +53,9 @@ describe('NavCountsService', () => {
       notifications: 3,
       'quizzes.approval': 4,
       'suspension-requests': 2,
-      'room-requests': 1,
+      // Extra-room requests plus new sessions' first room requests — both are listed on Room requests.
+      'room-requests': 3,
+      'exam-sessions': 3,
       incidents: 5,
     });
     expect(prisma.quiz.count).toHaveBeenCalledWith({ where: { status: 'SUBMITTED' } });
@@ -78,6 +84,27 @@ describe('NavCountsService', () => {
     });
     expect(prisma.quiz.count).toHaveBeenCalledWith({ where: { createdByFacultyId: 'f1', status: { in: ['REJECTED', 'SUSPENDED'] } } });
     expect(prisma.userNavSeen.createMany).not.toHaveBeenCalled();
+  });
+
+  it("counts the faculty's own sessions whose next step is theirs", async () => {
+    prisma.faculty.findUnique.mockResolvedValue({ id: 'f1' });
+    prisma.$queryRaw.mockResolvedValue([{ id: 's1' }, { id: 's2' }]);
+    prisma.examSession.count.mockResolvedValue(1);
+
+    const counts = await service.countsFor(user(['FACULTY']));
+
+    expect(counts['exam-sessions']).toBe(1);
+    const where = prisma.examSession.count.mock.calls[0][0].where;
+    expect(where.AND[0]).toEqual({ id: { in: ['s1', 's2'] } });
+  });
+
+  it('skips the session count for a faculty with no sessions', async () => {
+    prisma.faculty.findUnique.mockResolvedValue({ id: 'f1' });
+
+    const counts = await service.countsFor(user(['FACULTY']));
+
+    expect(counts['exam-sessions']).toBe(0);
+    expect(prisma.examSession.count).not.toHaveBeenCalled();
   });
 
   it('baselines never-seen keys to now so existing history is not "new"', async () => {

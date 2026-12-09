@@ -5,6 +5,7 @@ import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
 import { cursorFindManyArgs, resolveLimit, toPaginatedResult } from '../../common/pagination/paginate';
 import { wallClockDate } from '../../common/exam-clock';
 import { ExamSessionsService } from './exam-sessions.service';
+import { ACTIVE_SESSION, needsActionWhere, WAITING_ON_ADMIN } from './exam-session-needs-action';
 
 export const BOARD_TABS = ['upcoming', 'today', 'needs_action', 'completed', 'cancelled'] as const;
 export type BoardTab = (typeof BOARD_TABS)[number];
@@ -63,14 +64,7 @@ export interface BoardResult {
   next_cursor: string | null;
 }
 
-const ACTIVE: Prisma.ExamSessionWhereInput = { status: { notIn: ['COMPLETED', 'CANCELLED'] } };
-const WAITING_ON_ADMIN: Prisma.ExamSessionWhereInput = {
-  OR: [
-    { status: 'ROOM_ALLOCATION', requestedRoomIds: { isEmpty: false } },
-    { roomRequests: { some: { status: 'PENDING' } } },
-    { suspensionRequests: { some: { status: 'PENDING' } } },
-  ],
-};
+const ACTIVE = ACTIVE_SESSION;
 
 const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
@@ -112,15 +106,7 @@ export class ExamSessionBoardService {
     const monthStart = dayStart(`${todayIso.slice(0, 7)}-01`);
     const nextMonthStart = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 1));
 
-    const needsAction: Prisma.ExamSessionWhereInput = isAdmin
-      ? { AND: [ACTIVE, WAITING_ON_ADMIN] }
-      : {
-          AND: [
-            ACTIVE,
-            { NOT: WAITING_ON_ADMIN },
-            { NOT: { status: { in: ['READY_FOR_FINALIZATION', 'FINALIZED', 'NOTIFIED'] }, sessionDate: { gt: today } } },
-          ],
-        };
+    const needsAction = needsActionWhere(isAdmin, today);
 
     const tabWhere: Record<BoardTab, Prisma.ExamSessionWhereInput> = {
       upcoming: ACTIVE,

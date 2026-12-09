@@ -48,6 +48,26 @@ function countdown(d: InvigilatorDuty, now: number): string | null {
 /** The duty in a group to act on: the running exam if there is one, else the first. */
 const lead = (g: DutyGroup) => g.duties.find((d) => d.examSession.status === 'IN_PROGRESS') ?? g.duties[0];
 
+/**
+ * Which section a not-yet-closed duty belongs in. "ongoing": the exam is running, or its start time has passed but the
+ * session was never closed (still listed so it can be finished). "upcoming": it has not started yet.
+ */
+function dutyPhase(g: DutyGroup, now: number): 'ongoing' | 'upcoming' {
+  const d = lead(g);
+  if (d.examSession.status === 'IN_PROGRESS') return 'ongoing';
+  const start = examInstant(d.examSession.sessionDate, d.examSession.startTime);
+  return start && start.getTime() <= now ? 'ongoing' : 'upcoming';
+}
+
+/** "In progress" while inside the exam window, "Ended · not closed" once its end time has passed. */
+function ongoingLabel(g: DutyGroup, now: number): { text: string; tone: string } {
+  const d = lead(g);
+  const end = examInstant(d.examSession.sessionDate, d.examSession.endTime);
+  return end && end.getTime() < now
+    ? { text: 'Ended · not closed', tone: 'bg-warning-bg text-warning-text' }
+    : { text: 'In progress', tone: 'bg-success-bg text-success-text' };
+}
+
 function action(g: DutyGroup): { label: string; href: string; tone: 'primary' | 'secondary' } {
   const d = lead(g);
   const shared = g.duties.length > 1 ? ` · ${g.duties.length} exams` : '';
@@ -131,9 +151,43 @@ function NextDuty({ group, now }: { group: DutyGroup; now: number }) {
   );
 }
 
+/** One duty in the Ongoing / Upcoming lists: date, exam, time and room, role, and its action button. */
+function DutyRow({ group, badge, onOpen }: { group: DutyGroup; badge?: { text: string; tone: string }; onOpen: (href: string) => void }) {
+  const d = lead(group);
+  const act = action(group);
+  const running = d.examSession.status === 'IN_PROGRESS';
+  return (
+    <li className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface p-4 shadow-sm" data-testid="duty-group">
+      <span className={cn('rounded-md px-2.5 py-1 font-mono text-sm font-semibold', running ? 'bg-primary-900 text-white' : 'bg-neutral-100 text-text')}>
+        {shortDay(d.examSession.sessionDate)}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-text">{title(group)}</span>
+          {group.duties.length > 1 && <span className="rounded bg-info-bg px-2 py-0.5 text-xs font-medium text-info-text">Shared room · {group.duties.length} exams</span>}
+          <StatusBadge status={d.examSession.status} />
+          {badge && (
+            <span className={cn('rounded px-2 py-0.5 text-xs font-semibold', badge.tone)} data-testid="duty-phase">
+              {badge.text}
+            </span>
+          )}
+        </p>
+        <p className="font-mono text-xs text-text-muted">
+          {range(d)} · Room {d.room.roomNumber}
+        </p>
+      </div>
+      <span className="rounded bg-neutral-100 px-2 py-0.5 text-xs font-medium text-text-muted">{ROLE[d.role]}</span>
+      <Button size="sm" variant={act.tone === 'primary' ? 'primary' : 'secondary'} onClick={() => onOpen(act.href)}>
+        {act.label}
+      </Button>
+    </li>
+  );
+}
+
 /**
- * FACULTY "My Invigilation Duties": the next duty large (room to walk to, time, subjects, students, co-invigilator and
- * the one button that matters right now), the other upcoming duties, and finished ones with their attendance. A room
+ * FACULTY "My Invigilation Duties": the next duty that has not started yet, large (room to walk to, time, subjects,
+ * students, co-invigilator and its button); then the ongoing ones (running, or past their time but not closed), the
+ * other upcoming duties, and finished ones with their attendance. A room
  * shared by two exams at overlapping times is one duty (groupDutiesByRoom) with one attendance page.
  */
 export default function FacultyInvigilationDutiesPage() {
@@ -150,7 +204,9 @@ export default function FacultyInvigilationDutiesPage() {
   const active = items.filter((d) => !isHistorical(d)).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   const history = items.filter(isHistorical).sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
   const groups = groupDutiesByRoom(active);
-  const [next, ...upcoming] = groups;
+  // Next = the earliest duty that has not started; running or past-but-unclosed duties go in the "Ongoing" list.
+  const ongoing = groups.filter((g) => dutyPhase(g, now) === 'ongoing').reverse(); // most recent first
+  const [next, ...upcoming] = groups.filter((g) => dutyPhase(g, now) === 'upcoming');
 
   return (
     <div className="flex flex-col gap-6">
@@ -181,7 +237,23 @@ export default function FacultyInvigilationDutiesPage() {
           {next ? (
             <NextDuty group={next} now={now} />
           ) : (
-            <p className="rounded-xl border border-dashed border-border bg-surface px-4 py-3 text-sm text-text-muted">No upcoming duties.</p>
+            <p className="rounded-xl border border-dashed border-border bg-surface px-4 py-3 text-sm text-text-muted" data-testid="no-next-duty">
+              No upcoming duties.
+            </p>
+          )}
+
+          {ongoing.length > 0 && (
+            <section aria-label="Ongoing" className="flex flex-col gap-3">
+              <div className="flex items-baseline justify-between">
+                <h2 className="text-lg font-semibold text-text">Ongoing</h2>
+                <span className="text-xs text-text-muted">Started and not closed yet</span>
+              </div>
+              <ul className="flex flex-col gap-3">
+                {ongoing.map((g) => (
+                  <DutyRow key={g.key} group={g} badge={ongoingLabel(g, now)} onOpen={(href) => router.push(href)} />
+                ))}
+              </ul>
+            </section>
           )}
 
           {upcoming.length > 0 && (
@@ -193,32 +265,9 @@ export default function FacultyInvigilationDutiesPage() {
                 </span>
               </div>
               <ul className="flex flex-col gap-3">
-                {upcoming.map((g) => {
-                  const d = lead(g);
-                  const act = action(g);
-                  const running = d.examSession.status === 'IN_PROGRESS';
-                  return (
-                    <li key={g.key} className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface p-4 shadow-sm" data-testid="duty-group">
-                      <span className={cn('rounded-md px-2.5 py-1 font-mono text-sm font-semibold', running ? 'bg-primary-900 text-white' : 'bg-neutral-100 text-text')}>
-                        {shortDay(d.examSession.sessionDate)}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-text">{title(g)}</span>
-                          {g.duties.length > 1 && <span className="rounded bg-info-bg px-2 py-0.5 text-xs font-medium text-info-text">Shared room · {g.duties.length} exams</span>}
-                          <StatusBadge status={d.examSession.status} />
-                        </p>
-                        <p className="font-mono text-xs text-text-muted">
-                          {range(d)} · Room {d.room.roomNumber}
-                        </p>
-                      </div>
-                      <span className="rounded bg-neutral-100 px-2 py-0.5 text-xs font-medium text-text-muted">{ROLE[d.role]}</span>
-                      <Button size="sm" variant={act.tone === 'primary' ? 'primary' : 'secondary'} onClick={() => router.push(act.href)}>
-                        {act.label}
-                      </Button>
-                    </li>
-                  );
-                })}
+                {upcoming.map((g) => (
+                  <DutyRow key={g.key} group={g} onOpen={(href) => router.push(href)} />
+                ))}
               </ul>
             </section>
           )}
