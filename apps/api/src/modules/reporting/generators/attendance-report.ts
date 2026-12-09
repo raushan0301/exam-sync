@@ -26,7 +26,7 @@ export interface DetainedReportInputRow {
  */
 export function buildAttendanceReportTable(rows: AttendanceReportInputRow[], detained: DetainedReportInputRow[] = []): ReportTable {
   return {
-    headers: ['Roll Number', 'Student Name', 'Quiz', 'Seat', 'Status', 'Method', 'Marked At', 'Locked', 'Note'],
+    headers: ['Roll Number', 'Student Name', 'Quiz', 'Seat', 'Status', 'Marked At', 'Locked', 'Note'],
     rows: [
       ...rows.map((r) => [
         r.quizStudentAssignment.student.rollNumber,
@@ -34,7 +34,6 @@ export function buildAttendanceReportTable(rows: AttendanceReportInputRow[], det
         r.quizStudentAssignment.quiz.title,
         r.seat?.seatLabel ?? '',
         r.status,
-        r.method,
         r.markedAt.toISOString(),
         r.locked ? 'Yes' : 'No',
         '',
@@ -45,7 +44,6 @@ export function buildAttendanceReportTable(rows: AttendanceReportInputRow[], det
         d.quiz.title,
         '',
         'DETAINED',
-        '',
         d.detainedAt ? d.detainedAt.toISOString() : '',
         '',
         `Not permitted to sit: ${d.reasonText}`,

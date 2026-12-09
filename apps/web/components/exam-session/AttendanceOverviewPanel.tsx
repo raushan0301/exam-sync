@@ -60,7 +60,6 @@ export function AttendanceOverviewPanel({ session }: AttendanceOverviewPanelProp
     { key: 'quiz', header: 'Quiz', render: (a) => a.quizStudentAssignment.quiz.title },
     { key: 'seat', header: 'Seat', render: (a) => a.seat.seatLabel },
     { key: 'status', header: 'Status', render: (a) => <StatusBadge status={a.status} /> },
-    { key: 'method', header: 'Method', render: (a) => a.method },
     { key: 'markedAt', header: 'Marked At', render: (a) => new Date(a.markedAt).toLocaleString() },
     { key: 'locked', header: 'Locked', render: (a) => (a.locked ? <Badge color="neutral">Locked</Badge> : '—') },
   ];

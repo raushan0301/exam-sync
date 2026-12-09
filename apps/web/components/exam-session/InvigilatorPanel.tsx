@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Eye, Mail, Search as SearchIcon, UserPlus, Users, Wand2 } from 'lucide-react';
-import { Alert, Badge, Button, ConfirmationDialog, EmptyState, ErrorState, Input, Modal, Select, SkeletonText, cn, useToast } from '@/components/ui';
+import { Alert, Badge, Button, ConfirmationDialog, EmptyState, ErrorState, Input, Modal, SearchableSelect, Select, SkeletonText, cn, useToast } from '@/components/ui';
 import { floorLabel } from '@/components/rooms/RoomPicker';
 import { apiFetch } from '@/lib/api-client';
 import { queryKeys } from '@/lib/queries/queryKeys';
@@ -453,15 +453,23 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
                     {existingInRoom.length > 0 && <span className="text-xs text-text-muted">Current: {existingInRoom.map(nameOf).join(', ')}</span>}
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <Select
-                      aria-label={`Faculty for Room ${room.roomNumber}`}
+                    <SearchableSelect
+                      ariaLabel={`Faculty for Room ${room.roomNumber}`}
                       value={row.facultyId}
-                      onChange={(e) => setBulkRows((prev) => ({ ...prev, [room.id]: { ...row, facultyId: e.target.value } }))}
+                      onChange={(v) => setBulkRows((prev) => ({ ...prev, [room.id]: { ...row, facultyId: v } }))}
+                      placeholder={options.length === 0 ? 'No faculty left' : 'Skip / choose later…'}
+                      searchPlaceholder="Search name, employee code or department…"
+                      emptyMessage="No matching faculty."
                       options={[
-                        { value: '', label: options.length === 0 ? 'No faculty left' : 'Skip / choose later…' },
+                        { value: '', label: 'Skip / choose later…' },
                         ...options.map((c) => {
                           const reason = unavailableReason(c, room.id);
-                          return { value: c.id, label: `${c.name} (${c.employeeCode})${reason ? ` — ${reason}` : ''}`, disabled: !!reason };
+                          return {
+                            value: c.id,
+                            label: `${c.name} (${c.employeeCode})${c.department?.code ? ` · ${c.department.code}` : ''}`,
+                            hint: reason ?? undefined,
+                            disabled: !!reason,
+                          };
                         }),
                       ]}
                     />

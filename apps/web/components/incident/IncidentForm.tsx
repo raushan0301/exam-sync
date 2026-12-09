@@ -27,6 +27,7 @@ import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { useSeatingPlan } from '@/lib/queries/useSeatingPlan';
 import { apiFetch } from '@/lib/api-client';
 import { mapError } from '@/lib/error-mapping';
+import { examToday } from '@/lib/attachable-quizzes';
 import type { IncidentSeverity, IncidentType, InvigilatorDuty, SeatingAssignment } from '@/lib/queries/types';
 
 const INCIDENT_TYPE_OPTIONS: { value: IncidentType; label: string }[] = [
@@ -120,6 +121,19 @@ export interface IncidentFormProps {
   rootError?: string;
   /** Prefill from where the form was opened (exam-day monitor, attendance room, a seat). */
   initial?: { sessionId?: string; roomId?: string; seatId?: string };
+}
+
+/**
+ * Duties an incident can be reported for: today's exams (India exam clock) that are still open — not finished or
+ * cancelled. Past exams that were never closed and future ones are left out.
+ */
+export function reportableDuties<D extends Pick<InvigilatorDuty, 'examSession'>>(duties: D[], today = examToday()): D[] {
+  return duties.filter(
+    (d) =>
+      d.examSession.sessionDate.slice(0, 10) === today &&
+      d.examSession.status !== 'COMPLETED' &&
+      d.examSession.status !== 'CANCELLED',
+  );
 }
 
 function dutyLabel(duty: InvigilatorDuty): string {
@@ -261,10 +275,9 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
   const [selectedAssignments, setSelectedAssignments] = useState<SeatingAssignment[]>([]);
   const [openedAt] = useState(() => new Date());
 
-  // Only sessions still active/in-process are reportable — a COMPLETED
-  // session has attendance already locked (BR-035) and a CANCELLED one
-  // never happened, so neither is a valid target for a new incident.
-  const duties = (dutiesQuery.data?.items ?? []).filter((d) => d.examSession.status !== 'COMPLETED' && d.examSession.status !== 'CANCELLED');
+  // Only today's open exams are reportable — a COMPLETED session has attendance locked (BR-035), a CANCELLED one
+  // never happened, and an old or upcoming exam is not one you are invigilating now.
+  const duties = reportableDuties(dutiesQuery.data?.items ?? []);
   const selectedDuty = duties.find((d) => d.id === selectedDutyId);
 
   function syncFormSelection(next: SeatingAssignment[]) {
@@ -328,7 +341,7 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
             <FormField<IncidentFormValues>
               name="exam_session_id"
               label="Exam Session"
-              description="Only exam sessions/rooms you are assigned to invigilate are listed."
+              description="Only today's exams that you are invigilating are listed."
               required
             >
               {(field) => (
@@ -345,8 +358,8 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
             </FormField>
 
             {!dutiesQuery.isLoading && duties.length === 0 && !myFacultyQuery.isError && (
-              <Alert color="warning" title="No invigilation duties found">
-                You aren&apos;t currently assigned to invigilate any exam session. Contact an administrator if this seems wrong.
+              <Alert color="warning" title="No exam to report on today">
+                You aren&apos;t invigilating an open exam today. Incidents can be reported for an exam on its day, while it is not yet closed.
               </Alert>
             )}
 

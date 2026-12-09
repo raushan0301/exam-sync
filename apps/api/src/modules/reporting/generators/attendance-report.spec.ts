@@ -19,12 +19,11 @@ describe('buildAttendanceReportTable', () => {
       'Quiz',
       'Seat',
       'Status',
-      'Method',
       'Marked At',
       'Locked',
       'Note',
     ]);
-    expect(table.rows).toEqual([['R1', 'Ada', 'DBMS', 'A1', 'PRESENT', 'SEAT_BASED', '2026-01-01T10:00:00.000Z', 'No', '']]);
+    expect(table.rows).toEqual([['R1', 'Ada', 'DBMS', 'A1', 'PRESENT', '2026-01-01T10:00:00.000Z', 'No', '']]);
   });
 
   it('renders locked as "Yes" and a missing seat as an empty string', () => {
@@ -40,7 +39,7 @@ describe('buildAttendanceReportTable', () => {
     ]);
 
     expect(table.rows[0][3]).toBe('');
-    expect(table.rows[0][7]).toBe('Yes');
+    expect(table.rows[0][6]).toBe('Yes');
   });
 
   it('returns an empty rows array for no attendance (deterministic empty-result handling)', () => {
@@ -52,6 +51,6 @@ describe('buildAttendanceReportTable', () => {
       [],
       [{ student: { name: 'Cy', rollNumber: 'R3' }, quiz: { title: 'DBMS' }, detainedAt: new Date('2026-01-01T09:00:00Z'), reasonText: 'Fee dues' }],
     );
-    expect(table.rows).toEqual([['R3', 'Cy', 'DBMS', '', 'DETAINED', '', '2026-01-01T09:00:00.000Z', '', 'Not permitted to sit: Fee dues']]);
+    expect(table.rows).toEqual([['R3', 'Cy', 'DBMS', '', 'DETAINED', '2026-01-01T09:00:00.000Z', '', 'Not permitted to sit: Fee dues']]);
   });
 });

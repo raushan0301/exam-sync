@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -152,6 +152,23 @@ describe('incident-workflow: getAvailableActionsForStatus', () => {
 });
 
 describe('Faculty: report incident', () => {
+  // Only Date is faked: "now" is exam day, 22 Sep 2026 (17:00 India time), so the fixture sessions are today's.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-22T11:30:00.000Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('leaves out exams from another day, even ones never closed', async () => {
+    signInAsFaculty();
+    seedDuties([{ id: SESSION_ID, name: 'Cyber quiz 1 — Exam', status: 'IN_PROGRESS' }]);
+    vi.setSystemTime(new Date('2026-09-25T06:00:00.000Z'));
+    renderWithProviders(<NewIncidentPage />);
+
+    expect(await screen.findByText(/no exam to report on today/i)).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /cyber quiz 1/i })).not.toBeInTheDocument();
+  });
+
   it("lists only the faculty's own active duties — completed and cancelled sessions are excluded", async () => {
     signInAsFaculty();
     seedDuties([
@@ -199,7 +216,7 @@ describe('Faculty: report incident', () => {
     seedDuties([]);
     renderWithProviders(<NewIncidentPage />);
 
-    expect(await screen.findByText(/no invigilation duties found/i)).toBeInTheDocument();
+    expect(await screen.findByText(/no exam to report on today/i)).toBeInTheDocument();
   });
 
   it("creates an incident for the picked session, carrying that duty's room", async () => {
@@ -423,6 +440,12 @@ describe('Admin: triage table', () => {
 });
 
 describe('Report incident — prefilled from the exam-day screens', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-22T11:30:00.000Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("picks the duty for ?session= and loads that room's seat map without an extra tap", async () => {
     signInAsFaculty();
     seedDuties();

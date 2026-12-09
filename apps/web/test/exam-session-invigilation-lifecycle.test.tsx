@@ -219,12 +219,32 @@ describe('Invigilators table and faculty picker', () => {
     await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /bulk assign/i }));
     const dialog = await screen.findByRole('dialog', { name: /bulk assign invigilators/i });
+    // Wait for the faculty list to load (open the picker, see the option, close it again).
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Faculty for Room 101' }));
     await within(dialog).findByRole('option', { name: /dr\. smith/i });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Faculty for Room 101' }));
     await userEvent.click(within(dialog).getByRole('button', { name: /auto-fill free faculty/i }));
 
-    expect(within(dialog).getByLabelText('Faculty for Room 101')).toHaveValue('fac-1');
+    expect(within(dialog).getByRole('button', { name: 'Faculty for Room 101' })).toHaveTextContent(/dr\. smith \(F001\)/i);
     expect(within(dialog).getByRole('status')).toHaveTextContent(/1 room filled/i);
     expect(within(dialog).getByRole('button', { name: /assign all \(1\)/i })).toBeEnabled();
+  });
+
+  it('the faculty picker can be searched, and a busy faculty is shown but not pickable', async () => {
+    setUpBaseFixtures();
+    setMockFaculty([otherFaculty('fac-2', 'Prof. Iyer', 'F002'), otherFaculty('fac-1', 'Dr. Smith', 'F001')]);
+    setMockInvigilatorBusy({ 'fac-2': [{ examSessionName: 'OS Mid-Term', roomId: 'room-x', roomLabel: 'B-9' }] });
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
+    await userEvent.click(screen.getByRole('button', { name: /bulk assign/i }));
+    const dialog = await screen.findByRole('dialog', { name: /bulk assign invigilators/i });
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Faculty for Room 101' }));
+    expect(await within(dialog).findByRole('option', { name: /prof\. iyer/i })).toBeDisabled();
+    await userEvent.type(within(dialog).getByPlaceholderText(/search name, employee code/i), 'F001');
+    expect(within(dialog).queryByRole('option', { name: /prof\. iyer/i })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('option', { name: /dr\. smith/i }));
+    expect(within(dialog).getByRole('button', { name: 'Faculty for Room 101' })).toHaveTextContent(/dr\. smith/i);
   });
 
   it('shows the invigilator with role and notification status', async () => {
@@ -248,8 +268,8 @@ describe('Bulk invigilator assignment — all rooms in one request, all or nothi
     await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
     await userEvent.click(screen.getByRole('button', { name: /bulk assign/i }));
     const dialog = await screen.findByRole('dialog', { name: /bulk assign invigilators/i });
-    await within(dialog).findByRole('option', { name: /dr\. smith/i });
-    await userEvent.selectOptions(within(dialog).getByLabelText('Faculty for Room 101'), 'fac-1');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Faculty for Room 101' }));
+    await userEvent.click(await within(dialog).findByRole('option', { name: /dr\. smith/i }));
     return dialog;
   }
 

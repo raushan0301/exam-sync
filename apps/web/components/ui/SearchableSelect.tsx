@@ -12,6 +12,8 @@ export interface SearchableSelectOption {
   group?: string;
   /** Small right-aligned hint text (e.g. "capacity 42"). */
   hint?: string;
+  /** Shown but not pickable (e.g. a faculty member who is busy at that time). */
+  disabled?: boolean;
 }
 
 export interface SearchableSelectProps {
@@ -28,6 +30,8 @@ export interface SearchableSelectProps {
   emptyMessage?: string;
   disabled?: boolean;
   containerClassName?: string;
+  /** Accessible name when there is no visible `label`. */
+  ariaLabel?: string;
 }
 
 /**
@@ -51,6 +55,7 @@ export function SearchableSelect({
   emptyMessage = 'No matches.',
   disabled,
   containerClassName,
+  ariaLabel,
 }: SearchableSelectProps) {
   const autoId = useId();
   const fieldId = id ?? autoId;
@@ -107,6 +112,7 @@ export function SearchableSelect({
           id={fieldId}
           disabled={disabled}
           aria-haspopup="listbox"
+          aria-label={ariaLabel}
           aria-expanded={open}
           aria-describedby={describedByIds(fieldId, description, error)}
           onClick={() => setOpen((o) => !o)}
@@ -150,12 +156,16 @@ export function SearchableSelect({
                           type="button"
                           role="option"
                           aria-selected={opt.value === value}
+                          aria-disabled={opt.disabled || undefined}
+                          disabled={opt.disabled}
                           onClick={() => {
+                            if (opt.disabled) return;
                             onChange(opt.value);
                             setOpen(false);
                           }}
                           className={cn(
-                            'flex w-full items-center justify-between px-3 py-2 text-left text-sm transition-colors duration-150 ease hover:bg-neutral-100',
+                            'flex w-full items-center justify-between px-3 py-2 text-left text-sm transition-colors duration-150 ease',
+                            opt.disabled ? 'cursor-not-allowed text-text-muted opacity-60' : 'hover:bg-neutral-100',
                             opt.value === value && 'bg-primary-50 text-primary-700',
                           )}
                         >

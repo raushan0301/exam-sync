@@ -14,6 +14,7 @@ import { mapError } from '@/lib/error-mapping';
 import { apiFetch } from '@/lib/api-client';
 import { useCreateExamSession } from '@/lib/mutations/useExamSessionMutations';
 import { useQuizzes } from '@/lib/queries/useQuizzes';
+import { attachableQuizzes } from '@/lib/attachable-quizzes';
 import { queryKeys } from '@/lib/queries/queryKeys';
 import { formatTime } from '@/lib/format-time';
 import type { ConflictCheckResult, ExamSessionDetail, Quiz, QuizDetail } from '@/lib/queries/types';
@@ -190,8 +191,8 @@ export function NewSessionWizard() {
   const windowMinutes = values.start_time && values.end_time ? minutesBetween(values.start_time, values.end_time) : null;
 
   const allQuizzes = approvedQuizzesQuery.data?.items ?? [];
-  const available = allQuizzes.filter((q) => !q.examSession);
-  const scheduled = allQuizzes.filter((q) => !!q.examSession);
+  // Same rule as the session page's "Attach a quiz": approved, not in a session yet, date not passed (soonest first).
+  const available = attachableQuizzes(allQuizzes, new Set());
   const selected = available.filter((q) => selectedIds.includes(q.id));
   const withSlots = available.filter((q) => approvedSlot(q));
 
@@ -406,7 +407,7 @@ export function NewSessionWizard() {
                 <ul className="flex flex-col gap-3" aria-label="Approved quizzes">
                   {available.length === 0 && (
                     <li className="rounded-md border border-border bg-neutral-50 p-4 text-sm text-text-muted">
-                      All your approved quizzes are already scheduled. Attach an extra quiz from an existing session instead.
+                      No approved quizzes waiting to be scheduled — they are all in a session already, or their date has passed.
                     </li>
                   )}
                   {available.map((q) => {
@@ -470,17 +471,6 @@ export function NewSessionWizard() {
                       </li>
                     );
                   })}
-                  {scheduled.map((q) => (
-                    <li key={q.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-neutral-50 p-4 opacity-80">
-                      <span>
-                        <span className="block font-semibold text-text-muted">{q.title}</span>
-                        <span className="text-xs text-text-muted">Already scheduled{q.examSession?.name ? ` in “${q.examSession.name}”` : ''}</span>
-                      </span>
-                      <Link href={`/faculty/exam-sessions/${q.examSession!.id}`} className="shrink-0 text-sm font-medium text-primary-700 hover:underline">
-                        Open session
-                      </Link>
-                    </li>
-                  ))}
                 </ul>
               )}
             </Panel>

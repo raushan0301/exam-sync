@@ -254,20 +254,24 @@ describe('New Exam Session (3-step wizard)', () => {
     });
   });
 
-  it('shows an already-scheduled quiz as not pickable, with a link to its session', async () => {
+  it('offers only approved quizzes not yet in a session whose date has not passed', async () => {
     signInAsAdmin();
     setMockExamSessions([makeSession({ id: 'session-existing', quizIds: ['quiz-1'], status: 'IN_PROGRESS' })]);
-    setMockQuizzes([quiz({ id: 'quiz-1', title: 'Already Scheduled Quiz' }), quiz({ id: 'quiz-2', title: 'Fresh Quiz' })]);
+    setMockQuizzes([
+      quiz({ id: 'quiz-1', title: 'Already Scheduled Quiz' }),
+      quiz({ id: 'quiz-2', title: 'Fresh Quiz', preferredDate: '2099-01-10' }),
+      quiz({ id: 'quiz-3', title: 'Past Date Quiz', preferredDate: '2020-01-10' }),
+    ]);
 
     renderWithProviders(<NewExamSessionPage />);
     await screen.findByRole('heading', { name: 'Session details' });
     await fillDetails();
     await userEvent.click(screen.getByRole('button', { name: /next: quizzes/i }));
 
-    expect(await screen.findByText('Already Scheduled Quiz')).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: /fresh quiz/i })).toBeInTheDocument();
     expect(screen.getAllByRole('checkbox')).toHaveLength(1);
-    expect(screen.getByRole('checkbox', { name: /fresh quiz/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /open session/i })).toBeInTheDocument();
+    expect(screen.queryByText('Already Scheduled Quiz')).not.toBeInTheDocument();
+    expect(screen.queryByText('Past Date Quiz')).not.toBeInTheDocument();
   });
 
   it('shows an empty state on the quizzes step when there are no approved quizzes', async () => {
@@ -336,6 +340,25 @@ describe('Exam Session detail', () => {
     await userEvent.click(screen.getByRole('button', { name: /detach/i }));
 
     await waitFor(() => expect(screen.getByText('No quizzes attached yet.')).toBeInTheDocument());
+  });
+
+  it('offers a just-detached quiz in the Attach picker again (the quiz list is refreshed)', async () => {
+    signInAsAdmin();
+    currentSessionId = 'session-1';
+    setMockExamSessions([makeSession({ id: 'session-1', quizIds: ['quiz-1'] })]);
+    setMockQuizzes([makeQuiz({ id: 'quiz-1', preferredDate: '2099-01-10' })]);
+    setMockExamSessionRooms([]);
+
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    await screen.findByText('Approved Quiz');
+    const select = screen.getByLabelText(/attach a quiz/i);
+    // While attached here it is not offered.
+    await waitFor(() => expect(within(select).queryByText(/^Approved Quiz · /)).not.toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: /detach/i }));
+    await waitFor(() => expect(screen.getByText('No quizzes attached yet.')).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByLabelText(/attach a quiz/i)).getByText(/^Approved Quiz · /)).toBeInTheDocument());
   });
 
   it('reschedules a DRAFT session', async () => {

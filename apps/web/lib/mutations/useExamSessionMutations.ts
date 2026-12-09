@@ -60,6 +60,10 @@ export function useUpdateSessionQuizzes(id: string) {
       // the list keeps showing the pre-attach quiz count/status for up to
       // its 30s staleTime after navigating back to it.
       queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'list'] });
+      queryClient.invalidateQueries({ queryKey: ['exam-sessions', 'board'] });
+      // Each quiz row carries the session it is attached to; the "Attach a quiz" picker hides quizzes that are in a
+      // session, so a just-detached quiz only reappears there once the quiz list is fetched again.
+      queryClient.invalidateQueries({ queryKey: ['quizzes'] });
     },
   });
 }
