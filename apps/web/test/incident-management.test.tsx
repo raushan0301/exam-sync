@@ -491,7 +491,7 @@ describe('Session incidents section', () => {
     const row = within(section).getByTestId('incident-row');
     expect(row).toHaveTextContent('Critical');
     expect(row).toHaveTextContent('Aarav Mehta');
-    expect(row).toHaveTextContent('CS24-001 · A1');
+    expect(row).toHaveTextContent('CS24-001 · Row 1 · Seat 1');
     expect(row).toHaveTextContent('LT-101');
 
     await userEvent.click(within(row).getByRole('button', { name: /unauthorized material, aarav mehta — show details/i }));

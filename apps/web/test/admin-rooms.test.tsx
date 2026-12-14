@@ -121,10 +121,10 @@ describe('Room detail', () => {
     renderWithProviders(<RoomDetailPage />);
 
     expect(await screen.findByRole('heading', { level: 1, name: '101' })).toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('button', { name: 'Seat A1' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Row 1 · Seat 1' }));
     await userEvent.click(within(screen.getByTestId('seat-actions')).getByRole('button', { name: /make inactive/i }));
 
-    expect(await screen.findByRole('button', { name: 'Seat A1, inactive' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Row 1 · Seat 1, inactive' })).toBeInTheDocument();
   });
 
   it('creates an availability block', async () => {

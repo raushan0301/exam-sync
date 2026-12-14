@@ -23,6 +23,7 @@ import {
   timeRange,
 } from '@/lib/student-exams';
 import type { StudentScheduleEntry } from '@/lib/queries/types';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 function downloadIcs(entry: StudentScheduleEntry) {
   const ics = examIcs(entry);
@@ -141,9 +142,9 @@ function ExamDetail({ entry, now }: { entry: StudentScheduleEntry; now: number }
                   <span className="rounded-md bg-neutral-100 px-3 py-1.5 font-mono text-xl font-semibold text-text">{entry.room.roomNumber}</span>
                 }
               >
-                {canMap && <SeatMap rows={entry.room.rows!} columns={entry.room.columns!} seat={entry.seatPosition!} seatLabel={entry.seatLabel} />}
+                {canMap && <SeatMap rows={entry.room.rows!} columns={entry.room.columns!} seat={entry.seatPosition!} />}
                 <p className="mt-3 text-sm text-text">
-                  Your seat is <strong className="font-mono">{entry.seatLabel}</strong>
+                  Your seat is <strong>{seatNameFromLabel(entry.seatLabel)}</strong>
                   {directions ? ` — ${directions}.` : '.'}
                 </p>
               </SectionCard>

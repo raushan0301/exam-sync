@@ -27,6 +27,7 @@ import {
   timeRange,
 } from '@/lib/student-exams';
 import type { StudentScheduleEntry } from '@/lib/queries/types';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 /** The next exam, large: countdown, subject, when, and the room + seat to walk to — or why there is no seat. */
 function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number }) {
@@ -80,7 +81,7 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
             <div className="flex flex-col items-center justify-center rounded-lg bg-primary-900 px-4 py-3 text-white">
               <p className="text-[12px] font-semibold uppercase tracking-wide text-primary-100">Seat</p>
               <p className="mt-1 font-mono text-[clamp(1.75rem,11vw,3rem)] font-semibold leading-tight" data-testid="next-exam-seat">
-                {entry.seatLabel}
+                {seatNameFromLabel(entry.seatLabel)}
               </p>
             </div>
           </div>
@@ -157,14 +158,14 @@ function UpcomingRow({ entry, now }: { entry: StudentScheduleEntry; now: number 
             {state === 'SEAT_ASSIGNED' && entry.room && (
               <span className="sm:hidden">
                 {' '}
-                · {entry.room.roomNumber} · {entry.seatLabel}
+                · {entry.room.roomNumber} · {seatNameFromLabel(entry.seatLabel)}
               </span>
             )}
           </p>
         </div>
         {state === 'SEAT_ASSIGNED' && entry.room ? (
           <span className="hidden shrink-0 font-mono text-sm text-text sm:block">
-            {entry.room.roomNumber} · {entry.seatLabel}
+            {entry.room.roomNumber} · {seatNameFromLabel(entry.seatLabel)}
           </span>
         ) : (
           <ExamStateChip state={state} />

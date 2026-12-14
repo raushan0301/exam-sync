@@ -12,6 +12,7 @@ import { actionRequiresResolution, getAvailableActionsForStatus } from '@/lib/in
 import { mapError } from '@/lib/error-mapping';
 import type { ExamSessionDetail, Incident, IncidentAction, IncidentSeverity, IncidentStatus } from '@/lib/queries/types';
 import { HeaderChip, SectionCard } from './SectionCard';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 export const SEVERITY_CHIP: Record<IncidentSeverity, { label: string; className: string }> = {
   LOW: { label: 'Low', className: 'bg-neutral-100 text-text-muted' },
@@ -144,7 +145,7 @@ export function SessionIncidentsPanel({ session, isAdmin }: SessionIncidentsPane
                             <span className="block text-text">{student.name}</span>
                             <span className="block font-mono text-xs text-text-muted">
                               {student.roll}
-                              {inc.seatLabel && ` · ${inc.seatLabel}`}
+                              {inc.seatLabel && ` · ${seatNameFromLabel(inc.seatLabel)}`}
                             </span>
                           </>
                         ) : (
@@ -241,7 +242,7 @@ function IncidentDetail({ incident, isAdmin, onClose }: { incident: Incident; is
         <div className="rounded-lg border border-border bg-neutral-50 p-3">
           {student && <p className="text-sm font-semibold text-text">{student.name}</p>}
           <p className="font-mono text-xs text-text-muted">
-            {[student?.roll, incident.roomNumber, incident.seatLabel && `Seat ${incident.seatLabel}`].filter(Boolean).join(' · ')}
+            {[student?.roll, incident.roomNumber, incident.seatLabel && seatNameFromLabel(incident.seatLabel)].filter(Boolean).join(' · ')}
           </p>
           {incident.roomId && incident.seatId && (
             <div className="mt-2">

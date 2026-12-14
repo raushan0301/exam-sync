@@ -10,6 +10,28 @@ function student(id: string, quizId: string, subjectId: string, batchId: string,
 }
 
 // A 2x3 room: A1 A2 A3 / B1 B2 B3
+/** Pairs of same-group students touching side/front/back OR diagonally. */
+function touchingPairs(
+  assignments: { seatId: string; studentId: string }[],
+  seats: SeatInput[],
+  roster: StudentToSeatInput[],
+  keyOf: (s: StudentToSeatInput) => string,
+): number {
+  const seatById = new Map(seats.map((x) => [x.id, x]));
+  const at = new Map(
+    assignments.map((a) => {
+      const st = seatById.get(a.seatId)!;
+      return [`${st.rowIndex}:${st.colIndex}`, keyOf(roster.find((r) => r.studentId === a.studentId)!)];
+    }),
+  );
+  let n = 0;
+  for (const [pos, key] of at) {
+    const [r, c] = pos.split(':').map(Number);
+    for (const [dr, dc] of [[0, 1], [1, 0], [1, 1], [1, -1]]) if (at.get(`${r + dr}:${c + dc}`) === key) n++;
+  }
+  return n;
+}
+
 const grid2x3: SeatInput[] = [
   seat('A1', 0, 0), seat('A2', 0, 1), seat('A3', 0, 2),
   seat('B1', 1, 0), seat('B2', 1, 1), seat('B3', 1, 2),
@@ -26,8 +48,9 @@ describe('generateSeating — pure, deterministic (Phase 13)', () => {
 
       const result = generateSeating({ seats: grid2x3, students, strategy: 'SEQUENTIAL' });
 
+      // 3 students in 6 seats: an evenly spaced pattern (nobody side by side or one behind the other), filled in order.
       expect(result.assignments.map((a) => [a.seatId, a.studentId])).toEqual([
-        ['A1', 's1'], ['A2', 's2'], ['A3', 's3'],
+        ['A2', 's1'], ['B1', 's2'], ['B3', 's3'],
       ]);
       expect(result.unseated).toEqual([]);
     });
@@ -69,17 +92,15 @@ describe('generateSeating — pure, deterministic (Phase 13)', () => {
       ];
 
       const result = generateSeating({ seats: grid2x3, students, strategy: 'ALTERNATE_BATCH' });
-      const batchSequence = result.assignments.map((a) => {
-        const s = students.find((st) => st.studentId === a.studentId)!;
-        return s.batchId;
-      });
 
-      expect(batchSequence).toEqual(['batch-A', 'batch-B', 'batch-A', 'batch-B']);
+      // 4 students in 6 seats: no two of a batch touch, not even diagonally (A . A / B . B).
+      expect(result.assignments).toHaveLength(4);
+      expect(touchingPairs(result.assignments, grid2x3, students, (s) => s.batchId)).toBe(0);
     });
   });
 
-  describe('SUBJECT_BATCH_MIX — round-robin by composite (subject, batch)', () => {
-    it('interleaves across the composite key, not just one dimension', () => {
+  describe('ALTERNATE_SUBJECT — papers apart first, batches second', () => {
+    it('separates both the papers and the batches when it can', () => {
       const students = [
         student('x1', 'q1', 'DBMS', 'batch-A'),
         student('x2', 'q1', 'DBMS', 'batch-A'),
@@ -87,17 +108,31 @@ describe('generateSeating — pure, deterministic (Phase 13)', () => {
         student('y2', 'q2', 'DBMS', 'batch-B'),
       ];
 
-      const result = generateSeating({ seats: grid2x3, students, strategy: 'SUBJECT_BATCH_MIX' });
-      const groupSequence = result.assignments.map((a) => {
-        const s = students.find((st) => st.studentId === a.studentId)!;
-        return `${s.subjectId}::${s.batchId}`;
-      });
+      const result = generateSeating({ seats: grid2x3, students, strategy: 'ALTERNATE_SUBJECT' });
 
-      expect(groupSequence).toEqual(['DBMS::batch-A', 'DBMS::batch-B', 'DBMS::batch-A', 'DBMS::batch-B']);
+      expect(result.assignments).toHaveLength(4);
+      expect(touchingPairs(result.assignments, grid2x3, students, (s) => `${s.quizId}::${s.batchId}`)).toBe(0);
     });
   });
 
   describe('one-subject room — spread dispatch', () => {
+    it('one subject but several batches: Alternate Subject keeps the batches apart without falling back', () => {
+      const seats = Array.from({ length: 48 }, (_, i) => seat(`S${i}`, Math.floor(i / 8), i % 8));
+      const students = ['b1', 'b2', 'b3'].flatMap((b) => Array.from({ length: 16 }, (_, i) => student(`${b}-${i}`, 'q1', 'DBMS', b)));
+      const result = generateSeating({ seats, students, strategy: 'ALTERNATE_SUBJECT' });
+      expect(result.fallbackReason).toBeUndefined();
+      // Side by side or one behind the other (diagonals cannot all be avoided in a full room of one subject).
+      const batchOf = new Map(students.map((s) => [s.studentId, s.batchId]));
+      const at = new Map(result.assignments.map((a) => { const st = seats.find((x) => x.id === a.seatId)!; return [`${st.rowIndex}:${st.colIndex}`, batchOf.get(a.studentId)]; }));
+      let sameBatch = 0;
+      for (const [pos, b] of at) {
+        const [r, c] = pos.split(':').map(Number);
+        if (at.get(`${r}:${c + 1}`) === b) sameBatch += 1;
+        if (at.get(`${r + 1}:${c}`) === b) sameBatch += 1;
+      }
+      expect(sameBatch).toBe(0);
+    });
+
     it('still respects the accessibility pre-pass (BR-028) ahead of the spread', () => {
       const seatsWithOneAccessible = [seat('A1', 0, 0), seat('A2', 0, 1, { isAccessible: true }), seat('A3', 0, 2)];
       const students = [
@@ -120,7 +155,7 @@ describe('generateSeating — pure, deterministic (Phase 13)', () => {
   });
 
   describe('every strategy, shared invariants', () => {
-    const strategies: SeatingStrategyName[] = ['SEQUENTIAL', 'ALTERNATE_SUBJECT', 'ALTERNATE_BATCH', 'SUBJECT_BATCH_MIX'];
+    const strategies: SeatingStrategyName[] = ['SEQUENTIAL', 'ALTERNATE_SUBJECT', 'ALTERNATE_BATCH'];
 
     it.each(strategies)('%s never assigns two students to the same seat', (strategy) => {
       const students = Array.from({ length: 6 }, (_, i) => student(`s${i}`, `q${i % 2}`, `subj${i % 3}`, `batch${i % 2}`));
@@ -209,24 +244,6 @@ describe('generateSeating — pure, deterministic (Phase 13)', () => {
     });
   });
 
-  describe('skipAlternateColumns', () => {
-    const grid = Array.from({ length: 12 }, (_, i) => seat(`S${i}`, Math.floor(i / 4), i % 4)); // 3 rows x 4 cols
-    const roster = (n: number) => Array.from({ length: n }, (_, i) => student(`s${i}`, 'q1', 'DBMS', 'A'));
-
-    it('uses only the 1st and 3rd columns', () => {
-      const result = generateSeating({ seats: grid, students: roster(6), strategy: 'SEQUENTIAL', skipAlternateColumns: true });
-      const cols = result.assignments.map((a) => Number(a.seatId.slice(1)) % 4);
-      expect(new Set(cols)).toEqual(new Set([0, 2]));
-      expect(result.unseated).toHaveLength(0);
-    });
-
-    it('reports the students that no longer fit as unseated, never drops them', () => {
-      const result = generateSeating({ seats: grid, students: roster(8), strategy: 'SEQUENTIAL', skipAlternateColumns: true });
-      expect(result.assignments).toHaveLength(6);
-      expect(result.unseated).toHaveLength(2);
-    });
-  });
-
   describe('mixing strategy with nothing to mix', () => {
     it('ALTERNATE_SUBJECT on a one-subject room uses the roll-number spread', () => {
       const seats = [seat('A1', 0, 0), seat('A2', 0, 1), seat('A3', 0, 2), seat('A4', 0, 3)];
@@ -262,20 +279,6 @@ describe('generateSeating — pure, deterministic (Phase 13)', () => {
       }
       return at;
     }
-
-    it('two subjects with empty columns (4 seats per row): front/back neighbours differ, not just side ones', () => {
-      const seats = room(4, 7);
-      const students = roster([6, 6]);
-      const result = generateSeating({ seats, students, strategy: 'ALTERNATE_SUBJECT', skipAlternateColumns: true });
-      const at = layout(seats, students, result.assignments);
-
-      expect(result.unseated).toHaveLength(0);
-      for (const [key, quiz] of at) {
-        const [r, c] = key.split(':').map(Number);
-        const behind = at.get(`${r + 1}:${c}`);
-        if (behind) expect(behind).not.toBe(quiz);
-      }
-    });
 
     it('three subjects with 6 seats per row: rows rotate so nobody has the same subject in front', () => {
       const seats = room(3, 6);
@@ -314,12 +317,12 @@ describe('generateSeating — pure, deterministic (Phase 13)', () => {
   });
 
   describe('mixing strategies — small groups are spread, clashes are minimised', () => {
-    function layoutOf(rows: number, cols: number, counts: number[], skip = false) {
+    function layoutOf(rows: number, cols: number, counts: number[]) {
       const seats = Array.from({ length: rows * cols }, (_, i) => seat(`S${i}`, Math.floor(i / cols), i % cols));
       const students = counts.flatMap((n, g) =>
         Array.from({ length: n }, (_, i) => student(`g${g}-${String(i).padStart(3, '0')}`, `q${g}`, `sub${g}`, 'A')),
       );
-      const result = generateSeating({ seats, students, strategy: 'ALTERNATE_SUBJECT', skipAlternateColumns: skip });
+      const result = generateSeating({ seats, students, strategy: 'ALTERNATE_SUBJECT' });
       const quizOf = new Map(students.map((s) => [s.studentId, s.quizId]));
       const at = new Map<string, string>();
       for (const a of result.assignments) {
@@ -347,11 +350,26 @@ describe('generateSeating — pure, deterministic (Phase 13)', () => {
       expect(clashes).toBeLessThanOrEqual(4);
     });
 
-    it('9 + 3 with empty columns: the three small-group students end up in different rows, one clash per column at most', () => {
-      const { clashes, result, at } = layoutOf(4, 6, [9, 3], true);
-      expect(result.unseated).toHaveLength(0);
-      expect(clashes).toBeLessThanOrEqual(3);
-      expect([...at.values()].filter((q) => q === 'q1')).toHaveLength(3);
-    });
+  });
+});
+
+describe('ALTERNATE_BATCH in a room with one batch but several papers', () => {
+  it('keeps the papers apart instead of falling back to the one-subject spread', () => {
+    const seats = Array.from({ length: 30 }, (_, i) => seat(`S${i}`, Math.floor(i / 6), i % 6));
+    const students = [
+      ...Array.from({ length: 15 }, (_, i) => student(`a${i}`, 'qA', 'A', 'b1')),
+      ...Array.from({ length: 15 }, (_, i) => student(`b${i}`, 'qB', 'B', 'b1')),
+    ];
+    const result = generateSeating({ seats, students, strategy: 'ALTERNATE_BATCH' });
+    expect(result.fallbackReason).toBeUndefined();
+    const quizOf = new Map(students.map((s) => [s.studentId, s.quizId]));
+    const at = new Map(result.assignments.map((a) => { const s = seats.find((x) => x.id === a.seatId)!; return [`${s.rowIndex}:${s.colIndex}`, quizOf.get(a.studentId)]; }));
+    let clashes = 0;
+    for (const [key, q] of at) {
+      const [r, c] = key.split(':').map(Number);
+      if (at.get(`${r}:${c + 1}`) === q) clashes += 1;
+      if (at.get(`${r + 1}:${c}`) === q) clashes += 1;
+    }
+    expect(clashes).toBe(0);
   });
 });

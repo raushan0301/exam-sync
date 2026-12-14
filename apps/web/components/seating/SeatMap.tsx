@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import type { Attendance, AttendanceStatus, SeatingAssignment } from '@/lib/queries/types';
+import { seatName } from '@/lib/seat-name';
 import { SeatGrid, seatBoxClass } from './SeatGrid';
 
 export interface SeatMapProps {
@@ -174,17 +175,17 @@ export function SeatMap({
   }
 
   function seatLabel(assignment: SeatingAssignment | undefined, seatId: string, seatLabelText: string): string {
-    if (!assignment) return `Seat ${seatLabelText}, empty`;
+    if (!assignment) return `${seatLabelText}, empty`;
     if (isIncidentMode) {
       const selectedText = selectedSeatSet.has(seatId) ? ', selected' : '';
-      return `Seat ${seatLabelText}, ${assignment.student.name} (${assignment.student.rollNumber})${selectedText}`;
+      return `${seatLabelText}, ${assignment.student.name} (${assignment.student.rollNumber})${selectedText}`;
     }
     if (isAttendanceMode) {
       const status = effectiveStatus(seatId);
       const statusText = status ? ATTENDANCE_STATUS_LABELS[status] : 'not yet marked';
-      return `Seat ${seatLabelText}, ${assignment.student.name} (${assignment.student.rollNumber}), attendance ${statusText}`;
+      return `${seatLabelText}, ${assignment.student.name} (${assignment.student.rollNumber}), attendance ${statusText}`;
     }
-    return `Seat ${seatLabelText}, occupied by ${assignment.student.name} (${assignment.student.rollNumber}), ${assignment.quiz.title}`;
+    return `${seatLabelText}, occupied by ${assignment.student.name} (${assignment.student.rollNumber}), ${assignment.quiz.title}`;
   }
 
   function onSeatClick(seatId: string, assignment: SeatingAssignment | undefined) {
@@ -210,18 +211,17 @@ export function SeatMap({
           if (!seat.isActive) return null;
           const assignment = assignmentBySeatId.get(seat.id);
           const takenBy = assignment ? undefined : takenBySeatId.get(seat.id);
+          const name = seatName(seat.rowIndex, seat.colIndex);
           if (takenBy) {
             return (
               <div
                 role="img"
                 data-testid="seat-taken-by-other"
-                title={`Seat ${seat.seatLabel} — used by ${takenBy}`}
-                aria-label={`Seat ${seat.seatLabel}, used by another exam: ${takenBy}`}
+                title={`${name} — used by ${takenBy}`}
+                aria-label={`${name}, used by another exam: ${takenBy}`}
                 className={`${seatBoxClass(gridSize)} border-dashed text-text-subtle`}
                 style={{ backgroundColor: TAKEN_BY_OTHERS_COLOR, borderColor: '#9ca3af' }}
-              >
-                {seat.seatLabel}
-              </div>
+              />
             );
           }
           const color = seatColor(assignment, seat.id);
@@ -232,11 +232,11 @@ export function SeatMap({
               title={
                 assignment
                   ? showNames
-                    ? `Roll No. ${assignment.student.rollNumber} — ${assignment.student.name} · ${assignment.quiz.title} · Seat ${seat.seatLabel}`
-                    : seatLabel(assignment, seat.id, seat.seatLabel)
-                  : `Seat ${seat.seatLabel}, empty`
+                    ? `Roll No. ${assignment.student.rollNumber} — ${assignment.student.name} · ${assignment.quiz.title} · ${name}`
+                    : seatLabel(assignment, seat.id, name)
+                  : `${name}, empty`
               }
-              aria-label={seatLabel(assignment, seat.id, seat.seatLabel)}
+              aria-label={seatLabel(assignment, seat.id, name)}
               className={[
                 seatBoxClass(gridSize),
                 assignment
@@ -254,9 +254,7 @@ export function SeatMap({
                     {assignment.student.rollNumber}
                   </span>
                 </span>
-              ) : (
-                <span className={showNames ? 'font-mono text-text-subtle/70' : undefined}>{seat.seatLabel}</span>
-              )}
+              ) : null}
             </button>
           );
         }}
@@ -337,11 +335,11 @@ export function SeatMap({
       {!isAttendanceMode && openSeat && openAssignment && (
         <div
           role="dialog"
-          aria-label={`Seat ${openSeat.seatLabel} details`}
+          aria-label={`${seatName(openSeat.rowIndex, openSeat.colIndex)} details`}
           className="w-fit rounded border border-border bg-surface p-3 text-sm shadow-sm"
         >
           <div className="mb-1 flex items-center justify-between gap-4">
-            <span className="font-medium text-text">Seat {openSeat.seatLabel}</span>
+            <span className="font-medium text-text">{seatName(openSeat.rowIndex, openSeat.colIndex)}</span>
             <button
               type="button"
               onClick={() => setOpenSeatId(null)}

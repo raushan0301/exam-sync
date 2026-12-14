@@ -104,7 +104,6 @@ export interface MockQuiz {
   requestedRoomIds?: string[];
   backupRoomId?: string | null;
   backupRoomLocked?: boolean;
-  emptyColumnsPlanned?: boolean | null;
   roomAllocationStrategy?: string | null;
   roomAdjustmentNote?: string | null;
   rejectionReason?: string | null;
@@ -446,8 +445,6 @@ export interface MockExamSession {
     | 'COMPLETED'
     | 'CANCELLED';
   createdByAdminId: string;
-  /** The "empty columns?" answer given with the room request — pre-selected at seating time. */
-  emptyColumnsPlanned?: boolean | null;
   version: number;
   /** Mock-only convenience: ids of currently-attached quizzes, resolved against QUIZZES for the detail response. */
   quizIds: string[];
@@ -494,10 +491,9 @@ export interface MockRoomRequest {
   examSessionId: string;
   requestedByFacultyId: string;
   reason: string;
-  trigger: 'TOO_MANY_STUDENTS' | 'NO_ROOM_FOR_EMPTY_COLUMNS' | 'OTHER';
+  trigger: 'TOO_MANY_STUDENTS' | 'OTHER';
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   previousStatus: string;
-  emptyColumns: boolean | null;
   requestedRoomIds: string[];
   approvedRoomIds: string[];
   reviewedByAdminId: string | null;
@@ -538,8 +534,6 @@ export function defaultExtraRoomsState(over: Record<string, unknown> = {}) {
     latestRejected: null,
     studentsToPlace: 30,
     fullSeats: 20,
-    usableSeats: 20,
-    emptyColumns: false,
     seatsNeeded: 10,
     trigger: 'TOO_MANY_STUDENTS',
     rooms: [],
@@ -745,7 +739,7 @@ export interface MockSeatingPlan {
   id: string;
   examSessionId: string;
   roomId: string;
-  strategy: 'SEQUENTIAL' | 'ALTERNATE_SUBJECT' | 'ALTERNATE_BATCH' | 'SUBJECT_BATCH_MIX';
+  strategy: 'SEQUENTIAL' | 'ALTERNATE_SUBJECT' | 'ALTERNATE_BATCH';
   status: 'DRAFT' | 'VALIDATED' | 'FAILED' | 'FINALIZED' | 'SUPERSEDED';
   softConstraintScore: number | null;
   violationReport: unknown[] | null;
@@ -912,10 +906,10 @@ type MockSuggestedRoom = {
 };
 
 /** Mirrors the API's response shape: two strategies, each with a location summary and (optionally) an alternative. */
-function buildRoomSuggestionResponse(totalStudents: number, emptyColumns: boolean) {
+function buildRoomSuggestionResponse(totalStudents: number) {
   const available = ROOMS.filter((r) => r.status === 'ACTIVE').map((r) => ({
     ...r,
-    capacity: emptyColumns ? Math.ceil(r.capacity / 2) : r.capacity,
+    capacity: r.capacity,
   }));
   const sorted = [...available].sort((a, b) => b.capacity - a.capacity);
   const rooms: MockSuggestedRoom[] = [];
@@ -965,7 +959,6 @@ function buildRoomSuggestionResponse(totalStudents: number, emptyColumns: boolea
   });
   return {
     totalStudents,
-    emptyColumns,
     shortfall: totalCapacity < totalStudents,
     availableRoomCount: available.length,
     strategies: [
@@ -2054,7 +2047,7 @@ export const handlers = [
   http.post(`${API_BASE_URL}/exam-sessions/:id/room-requests`, async ({ request, params }) => {
     const idx = EXAM_SESSIONS.findIndex((s) => s.id === params.id);
     if (idx === -1) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
-    const body = (await request.json()) as { room_ids: string[]; reason: string; empty_columns?: boolean };
+    const body = (await request.json()) as { room_ids: string[]; reason: string };
     LAST_ROOM_REQUEST_BODY = body;
     if (ROOM_REQUESTS.some((r) => r.examSessionId === params.id && r.status === 'PENDING')) {
       return HttpResponse.json({ message: 'A request for more rooms is already waiting for admin approval for this session.' }, { status: 409 });
@@ -2068,7 +2061,6 @@ export const handlers = [
       trigger: 'TOO_MANY_STUDENTS',
       status: 'PENDING',
       previousStatus: session.status,
-      emptyColumns: body.empty_columns ?? null,
       requestedRoomIds: body.room_ids,
       approvedRoomIds: [],
       reviewedByAdminId: null,
@@ -2402,7 +2394,7 @@ export const handlers = [
     if (totalStudents === 0) {
       return HttpResponse.json({ message: 'Set student_count on the quiz before requesting room suggestions.' }, { status: 409 });
     }
-    return HttpResponse.json(buildRoomSuggestionResponse(totalStudents, new URL(request.url).searchParams.get('empty_columns') === 'true'));
+    return HttpResponse.json(buildRoomSuggestionResponse(totalStudents));
   }),
 
   http.post(`${API_BASE_URL}/quizzes/:id/rooms/request`, async ({ request, params }) => {
@@ -2414,7 +2406,6 @@ export const handlers = [
       room_ids: string[];
       backup_room_id?: string;
       backup_locked?: boolean;
-      empty_columns?: boolean;
       strategy?: string;
       admin_note?: string;
     };
@@ -2424,7 +2415,6 @@ export const handlers = [
       requestedRoomIds: body.room_ids,
       backupRoomId: body.backup_room_id ?? null,
       backupRoomLocked: body.backup_room_id ? (body.backup_locked ?? QUIZZES[idx].backupRoomLocked ?? false) : false,
-      emptyColumnsPlanned: body.empty_columns ?? QUIZZES[idx].emptyColumnsPlanned ?? null,
       roomAllocationStrategy: body.strategy ?? null,
       roomAdjustmentNote: isAdmin ? (body.admin_note ?? null) : null,
     };
@@ -2474,7 +2464,7 @@ export const handlers = [
     if (totalStudents === 0) {
       return HttpResponse.json({ message: 'This session has no ASSIGNED students to size room suggestions for.' }, { status: 409 });
     }
-    return HttpResponse.json(buildRoomSuggestionResponse(totalStudents, new URL(request.url).searchParams.get('empty_columns') === 'true'));
+    return HttpResponse.json(buildRoomSuggestionResponse(totalStudents));
   }),
 
   http.post(`${API_BASE_URL}/exam-sessions/:id/rooms/request`, async ({ request, params }) => {
@@ -2983,7 +2973,7 @@ export const handlers = [
     const planId = nextId('seating-plan');
     const failed = SEATING_GENERATE_HARD_VIOLATIONS;
     const violations = failed
-      ? [{ type: 'SEAT_DOUBLE_BOOKED', message: 'Seat A1 is assigned to two students.' }]
+      ? [{ type: 'SEAT_DOUBLE_BOOKED', message: 'Row 1 · Seat 1 is assigned to two students.' }]
       : [{ type: 'ADJACENT_SAME_SUBJECT', message: 'Seats A1 and A2 share the same subject.' }];
 
     const plan: MockSeatingPlan = {

@@ -3,6 +3,7 @@
 import { Check, Clock, MoreHorizontal, X } from 'lucide-react';
 import { cn } from '@/components/ui';
 import { SeatGrid } from '@/components/seating/SeatGrid';
+import { seatName, seatNameFromLabel } from '@/lib/seat-name';
 import type { AttendanceStatus, SeatingAssignment } from '@/lib/queries/types';
 
 const STATUS_LABEL: Record<AttendanceStatus, string> = {
@@ -22,8 +23,9 @@ function tone(status: AttendanceStatus | undefined) {
   return { box: 'border-border bg-surface text-text', Icon: MoreHorizontal };
 }
 
-export function attendanceLabel(seatLabel: string, a: SeatingAssignment, status: AttendanceStatus | undefined): string {
-  return `Seat ${seatLabel}, ${a.student.name} (${a.student.rollNumber}), attendance ${status ? STATUS_LABEL[status] : 'not yet marked'}`;
+/** `seat` is the seat's display name ("Row 3 · Seat 12", see lib/seat-name.ts). */
+export function attendanceLabel(seat: string, a: SeatingAssignment, status: AttendanceStatus | undefined): string {
+  return `${seat}, ${a.student.name} (${a.student.rollNumber}), attendance ${status ? STATUS_LABEL[status] : 'not yet marked'}`;
 }
 
 /** Whether a student matches the roll / name search (empty search matches everyone). */
@@ -52,7 +54,7 @@ export interface AttendanceSeatGridProps {
 }
 
 /**
- * The room as seen from the front: one tile per seat with its code, a status icon (✓ present, ✕ absent, ··· not yet
+ * The room as seen from the front (rows and seats numbered on the rulers): one tile per seat with a status icon (✓ present, ✕ absent, ··· not yet
  * marked), the roll number and the student's name. Tapping an occupied tile switches Present ↔ Absent. A search dims the other tiles.
  */
 export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenByOthers, search, onSeatClick }: AttendanceSeatGridProps) {
@@ -61,22 +63,22 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
     <SeatGrid
       seats={seats}
       size="tile"
-      frontLabel="Front / Board · tap a student to switch Present / Absent"
+      frontLabel="Board · tap a student to switch Present / Absent"
       renderSeat={(seat) => {
         if (!seat.isActive) return null;
         const a = assignmentBySeatId.get(seat.id);
         const takenBy = a ? undefined : takenByOthers.get(seat.id);
+        const name = seatName(seat.rowIndex, seat.colIndex);
         if (takenBy) {
           return (
             <div
               role="img"
               data-testid="seat-taken-by-other"
-              aria-label={`Seat ${seat.seatLabel}, used by another exam: ${takenBy}`}
-              title={`Seat ${seat.seatLabel} — used by ${takenBy}`}
-              className={`${tile} border-dashed border-neutral-400 bg-neutral-200 text-text-subtle`}
+              aria-label={`${name}, used by another exam: ${takenBy}`}
+              title={`${name} — used by ${takenBy}`}
+              className={`${tile.replace('justify-between', 'justify-center')} border-dashed border-neutral-400 bg-neutral-200 text-text-subtle`}
             >
-              <span className="font-semibold">{seat.seatLabel}</span>
-              <span className="truncate font-sans text-[11px]">{takenBy}</span>
+              <span className="line-clamp-2 font-sans text-[11px]">{takenBy}</span>
             </div>
           );
         }
@@ -84,10 +86,10 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
           return (
             <div
               role="img"
-              aria-label={`Seat ${seat.seatLabel}, empty`}
-              className={`${tile} border-dashed border-neutral-300 bg-surface text-text-subtle`}
+              aria-label={`${name}, empty`}
+              title={`${name}, empty`}
+              className={`${tile.replace('justify-between', 'justify-center')} items-center border-dashed border-neutral-300 bg-surface text-text-subtle`}
             >
-              <span className="font-semibold">{seat.seatLabel}</span>
               <span className="font-sans text-[11px]">Empty</span>
             </div>
           );
@@ -99,8 +101,8 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
           <button
             type="button"
             onClick={() => onSeatClick(a)}
-            aria-label={attendanceLabel(seat.seatLabel, a, status)}
-            title={`${a.student.name} · ${a.student.rollNumber} · ${a.quiz.title}`}
+            aria-label={attendanceLabel(name, a, status)}
+            title={`${name} · ${a.student.name} · ${a.student.rollNumber} · ${a.quiz.title}`}
             className={cn(
               tile,
               box,
@@ -109,11 +111,10 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
               seat.isAccessible && 'outline outline-2 outline-offset-1 outline-info-border',
             )}
           >
-            <span className="flex items-center justify-between font-semibold">
-              <span>{seat.seatLabel}</span>
-              <Icon size={13} aria-hidden="true" />
+            <span className="flex items-center justify-between gap-1 font-semibold">
+              <span className="truncate">{a.student.rollNumber}</span>
+              <Icon size={13} className="shrink-0" aria-hidden="true" />
             </span>
-            <span className="truncate">{a.student.rollNumber}</span>
             <span className="truncate font-sans text-[11px] opacity-80" data-testid="seat-student-name">
               {a.student.name}
             </span>
@@ -144,7 +145,7 @@ export function AttendanceList({ rows, statusOf, onSet }: AttendanceListProps) {
         const status = statusOf(a.seatId);
         return (
           <li key={a.seatId} className="flex items-center gap-3 px-3 py-2" data-testid="attendance-row">
-            <span className="w-10 shrink-0 font-mono text-xs font-semibold text-text">{seatLabel}</span>
+            <span className="w-16 shrink-0 whitespace-pre-line text-xs font-semibold leading-tight text-text">{seatNameFromLabel(seatLabel).replace(' · ', '\n')}</span>
             <span
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[12px] font-semibold text-text-muted"
               aria-hidden="true"

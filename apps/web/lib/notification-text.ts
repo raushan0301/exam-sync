@@ -1,3 +1,4 @@
+import { seatPhraseFromLabel } from './seat-name';
 export interface NotificationText {
   title: string;
   body: string;
@@ -75,7 +76,7 @@ export function describeNotification(eventType: string, payload: Record<string, 
       const session = str(p.session_name);
       const date = str(p.session_date);
       const time = hhmm(p.start_time);
-      const where = [room && `room ${room}`, seat && `seat ${seat}`].filter(Boolean).join(', ');
+      const where = [room && `room ${room}`, seat && seatPhraseFromLabel(seat)].filter(Boolean).join(', ');
       const when = date ? ` on ${formatDate(date)}${time ? ` at ${time}` : ''}` : '';
       return {
         title: 'Seat assigned',

@@ -23,7 +23,7 @@ describe('buildAttendanceReportTable', () => {
       'Locked',
       'Note',
     ]);
-    expect(table.rows).toEqual([['R1', 'Ada', 'DBMS', 'A1', 'PRESENT', '2026-01-01T10:00:00.000Z', 'No', '']]);
+    expect(table.rows).toEqual([['R1', 'Ada', 'DBMS', 'Row 1 · Seat 1', 'PRESENT', '2026-01-01T10:00:00.000Z', 'No', '']]);
   });
 
   it('renders locked as "Yes" and a missing seat as an empty string', () => {

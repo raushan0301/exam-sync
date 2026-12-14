@@ -4,6 +4,7 @@ import { SkeletonText, ErrorState } from '@/components/ui';
 import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { mapError } from '@/lib/error-mapping';
 import { SeatGrid, seatBoxClass } from '@/components/seating/SeatGrid';
+import { seatName } from '@/lib/seat-name';
 
 export interface IncidentSeatHighlightProps {
   roomId: string;
@@ -44,17 +45,16 @@ export function IncidentSeatHighlight({ roomId, seatId, studentLabel }: Incident
         seats={seats}
         renderSeat={(seat) => {
           const isTarget = seat.id === seatId;
+          const name = seatName(seat.rowIndex, seat.colIndex);
           return (
             <div
-              title={isTarget ? `Seat ${seat.seatLabel}${studentLabel ? ` — ${studentLabel}` : ''}` : seat.seatLabel}
-              aria-label={isTarget ? `Seat ${seat.seatLabel}, the seat this incident concerns${studentLabel ? `, ${studentLabel}` : ''}` : `Seat ${seat.seatLabel}`}
+              title={isTarget ? `${name}${studentLabel ? ` — ${studentLabel}` : ''}` : name}
+              aria-label={isTarget ? `${name}, the seat this incident concerns${studentLabel ? `, ${studentLabel}` : ''}` : name}
               className={[
                 seatBoxClass('sm'),
                 isTarget ? 'border-danger-text bg-danger-text text-white shadow-md ring-2 ring-danger-border ring-offset-1' : 'border-border bg-surface text-text-subtle',
               ].join(' ')}
-            >
-              {seat.seatLabel}
-            </div>
+            />
           );
         }}
       />

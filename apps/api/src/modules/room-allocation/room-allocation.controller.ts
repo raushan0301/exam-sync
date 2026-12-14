@@ -25,10 +25,9 @@ export class RoomAllocationController {
   @Get(':id/rooms/suggest')
   suggest(
     @Param('id') id: string,
-    @Query('empty_columns') emptyColumns: string | undefined,
     @CurrentUser() actor: AuthenticatedUser,
   ) {
-    return this.roomSuggestionService.suggest(id, actor, emptyColumns === 'true');
+    return this.roomSuggestionService.suggest(id, actor);
   }
 
   /** FACULTY only, ownership-gated — submits the faculty's chosen room set + optional backup room for admin review. */

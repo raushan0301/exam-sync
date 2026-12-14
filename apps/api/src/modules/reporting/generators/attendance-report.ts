@@ -1,3 +1,4 @@
+import { seatNameFromLabel } from '../../../common/seat-name';
 import { ReportTable } from './report-table';
 
 export interface AttendanceReportInputRow {
@@ -32,7 +33,7 @@ export function buildAttendanceReportTable(rows: AttendanceReportInputRow[], det
         r.quizStudentAssignment.student.rollNumber,
         r.quizStudentAssignment.student.name,
         r.quizStudentAssignment.quiz.title,
-        r.seat?.seatLabel ?? '',
+        seatNameFromLabel(r.seat?.seatLabel),
         r.status,
         r.markedAt.toISOString(),
         r.locked ? 'Yes' : 'No',

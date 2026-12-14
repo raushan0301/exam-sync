@@ -592,8 +592,6 @@ model Quiz {
   backupRoomId           String?    @map("backup_room_id") @db.Uuid
   /// Lock the backup room too once the quiz is approved (the faculty picks, the admin may change at approval).
   backupRoomLocked       Boolean    @default(false) @map("backup_room_locked")
-  /// Answer to "leave every second seat column empty?" when rooms were requested; null = not asked.
-  emptyColumnsPlanned    Boolean?   @map("empty_columns_planned")
   roomAllocationStrategy String?    @map("room_allocation_strategy")
   /// Set whenever an ADMIN adjusts this room request (swaps a room,
   /// drops the backup room) while reviewing — a short note explaining why,
@@ -751,8 +749,6 @@ model ExamSession {
   /// request — admin can keep, drop, or swap it in for a primary room
   /// that turns out to be unavailable at approval time.
   backupRoomId           String?           @map("backup_room_id") @db.Uuid
-  /// Session-level default for "leave every second seat column empty?" (null = not asked); pre-selected at seating time.
-  emptyColumnsPlanned    Boolean?          @map("empty_columns_planned")
   /// Which RoomSuggestionService strategy the faculty picked when
   /// building `requestedRoomIds` — display-only, shown to the admin
   /// during review.
@@ -1112,7 +1108,6 @@ enum SeatingStrategy {
   RANDOMIZED
   ALTERNATE_SUBJECT
   ALTERNATE_BATCH
-  SUBJECT_BATCH_MIX
   ANTI_CHEATING
 }
 
@@ -1827,7 +1822,6 @@ enum RoomRequestStatus {
 
 enum RoomRequestTrigger {
   TOO_MANY_STUDENTS
-  NO_ROOM_FOR_EMPTY_COLUMNS
   OTHER
 }
 
@@ -1844,8 +1838,6 @@ model ExamSessionRoomRequest {
   status               RoomRequestStatus  @default(PENDING)
   /// The session status to restore if the request is declined or cancelled.
   previousStatus       ExamSessionStatus  @map("previous_status")
-  /// The "leave every second seat column empty?" answer given with the request (null = not asked).
-  emptyColumns         Boolean?           @map("empty_columns")
   requestedRoomIds     String[]           @default([]) @map("requested_room_ids") @db.Uuid
   /// The rooms actually added (the admin may have changed the requested ones).
   approvedRoomIds      String[]           @default([]) @map("approved_room_ids") @db.Uuid

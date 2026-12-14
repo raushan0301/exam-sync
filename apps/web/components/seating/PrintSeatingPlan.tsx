@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui';
 import { formatTime } from '@/lib/format-time';
 import type { AttendanceStatus, Incident, SeatingAssignment } from '@/lib/queries/types';
+import { seatName, seatNameFromLabel } from '@/lib/seat-name';
 
 export interface PrintSeatingPlanProps {
   session: { name: string; sessionDate: string; startTime: string; endTime: string };
@@ -168,7 +169,7 @@ export function SeatingPrintSheet({
     }
     return [...counts.values()];
   }, [assignments]);
-  const labelBySeat = useMemo(() => new Map(seats.map((s) => [s.id, s.seatLabel])), [seats]);
+  const labelBySeat = useMemo(() => new Map(seats.map((s) => [s.id, seatName(s.rowIndex, s.colIndex)])), [seats]);
   const otherTitles = [...new Set((takenByOthers ?? []).map((t) => t.quizTitle))];
   const list = useMemo(
     () => [...assignments].sort((a, b) => a.student.rollNumber.localeCompare(b.student.rollNumber, undefined, { numeric: true })),
@@ -223,18 +224,16 @@ export function SeatingPrintSheet({
           <tr>
             <th />
             <th colSpan={grid.cols.length} style={{ border: '1px solid #000', background: '#e5e7eb', fontSize: 11, padding: 3, letterSpacing: 1 }}>
-              FRONT OF THE ROOM
+              BOARD (front of the room)
             </th>
-            <th />
           </tr>
           <tr>
-            <th style={head}>Row \ Col</th>
+            <th style={head}>Row \ Seat</th>
             {grid.cols.map((c) => (
               <th key={c} style={head}>
                 {c + 1}
               </th>
             ))}
-            <th />
           </tr>
         </thead>
         <tbody>
@@ -249,7 +248,7 @@ export function SeatingPrintSheet({
                 return (
                   <td key={c} style={{ ...cell, background: other ? '#e5e7eb' : a && attendance?.statusOf(seat.id) === 'ABSENT' ? '#fee2e2' : undefined }}>
                     <div style={{ fontWeight: 600, display: 'flex', justifyContent: 'space-between', gap: 4 }}>
-                      <span>{seat.seatLabel}</span>
+                      <span>{a ? a.student.rollNumber : other ? 'Other exam' : '—'}</span>
                       {a && attendance && (
                         <span>
                           {attendance.statusOf(seat.id) === 'PRESENT' ? 'P' : attendance.statusOf(seat.id) === 'ABSENT' ? 'A' : attendance.statusOf(seat.id) ? statusText(seat.id).charAt(0) : '–'}
@@ -257,7 +256,6 @@ export function SeatingPrintSheet({
                         </span>
                       )}
                     </div>
-                    <div>{a ? a.student.rollNumber : other ? 'Other exam' : '—'}</div>
                     {a && (
                       <div style={{ fontSize: 8, maxWidth: 72, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', margin: '0 auto' }}>
                         {a.student.name}
@@ -266,7 +264,6 @@ export function SeatingPrintSheet({
                   </td>
                 );
               })}
-              <th style={head}>{r + 1}</th>
             </tr>
           ))}
         </tbody>
@@ -289,7 +286,7 @@ export function SeatingPrintSheet({
               <td style={{ border: '1px solid #000', padding: '3px 6px', fontFamily: 'monospace' }}>{a.student.rollNumber}</td>
               <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{a.student.name}</td>
               {showQuizColumn && <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{a.quiz.title}</td>}
-              <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{labelBySeat.get(a.seatId) ?? a.seat?.seatLabel ?? ''}</td>
+              <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{labelBySeat.get(a.seatId) ?? seatNameFromLabel(a.seat?.seatLabel) ?? ''}</td>
               {attendance && (
                 <>
                   <td
@@ -333,7 +330,7 @@ export function SeatingPrintSheet({
                       {new Date(i.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </td>
                     <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{i.studentLabel ?? '—'}</td>
-                    <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{i.seatLabel ?? '—'}</td>
+                    <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{seatNameFromLabel(i.seatLabel) ?? '—'}</td>
                     <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{humanize(String(i.incidentType))}</td>
                     <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{humanize(i.severity)}</td>
                     <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{humanize(i.status)}</td>

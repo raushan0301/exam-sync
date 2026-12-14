@@ -204,16 +204,16 @@ describe('Attendance in a shared room', () => {
 
     expect(await screen.findByText('Shared room — every exam in one grid')).toBeInTheDocument();
     // Both exams' students, both filled in as Present.
-    expect(await screen.findByLabelText(/seat a1, asha ml \(r-ml\), attendance present/i)).toBeInTheDocument();
-    expect(await screen.findByLabelText(/seat a2, dev dms \(r-dms\), attendance present/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/row 1 · seat 1, asha ml \(r-ml\), attendance present/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/row 1 · seat 2, dev dms \(r-dms\), attendance present/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('Present 2 · Absent 0 · Unmarked 0 / 2'));
     const byExam = screen.getByTestId('attendance-counts-by-exam');
     expect(within(byExam).getByText('ML Exam: Present 1 · Absent 0 · Unmarked 0 / 1')).toBeInTheDocument();
     expect(within(byExam).getByText('DMS Exam: Present 1 · Absent 0 · Unmarked 0 / 1')).toBeInTheDocument();
 
     // Marking the DMS student absent updates the DMS exam's attendance (its own count changes), not the ML exam's.
-    await userEvent.click(screen.getByLabelText(/seat a2, dev dms \(r-dms\), attendance present/i));
-    expect(await screen.findByLabelText(/seat a2, dev dms \(r-dms\), attendance absent/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText(/row 1 · seat 2, dev dms \(r-dms\), attendance present/i));
+    expect(await screen.findByLabelText(/row 1 · seat 2, dev dms \(r-dms\), attendance absent/i)).toBeInTheDocument();
     await waitFor(() =>
       expect(
         within(screen.getByTestId('attendance-counts-by-exam')).getByText('DMS Exam: Present 0 · Absent 1 · Unmarked 0 / 1'),
@@ -225,7 +225,7 @@ describe('Attendance in a shared room', () => {
     setUp({ status: 'COMPLETED' });
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
-    expect(await screen.findByLabelText(/seat a1, asha ml \(r-ml\), attendance present/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/row 1 · seat 1, asha ml \(r-ml\), attendance present/i)).toBeInTheDocument();
     expect(screen.queryByText('Shared room — every exam in one grid')).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/dev dms/i)).not.toBeInTheDocument();
   });

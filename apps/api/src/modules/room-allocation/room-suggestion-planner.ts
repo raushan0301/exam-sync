@@ -12,7 +12,7 @@ export interface PoolRoom {
   building: string;
   floor: number;
   roomNumber: string;
-  /** Seats that can actually be used (all active seats, or only the kept columns when empty columns are planned). */
+  /** Seats that can actually be used (active seats not held by other exams). */
   capacity: number;
 }
 

@@ -19,7 +19,7 @@ import { cursorFindManyArgs, PaginatedResult, resolveLimit, toPaginatedResult } 
 import { FacultyService } from '../faculty';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { RoomSuggestionService, SuggestedRoom } from './room-suggestion.service';
-import { interleaveByBatch, packMixed } from './mixed-room-packing';
+import { orderByClassAndRoll, packMixed } from './mixed-room-packing';
 import { copySharedRoomInvigilators } from './shared-room-invigilators';
 import { describeLocation, nearestToExistingPlan, PoolRoom } from './room-suggestion-planner';
 import { ApproveRoomRequestDto, CreateRoomRequestDto, RejectRoomRequestByAdminDto } from './dto/room-extension.dto';
@@ -41,7 +41,7 @@ export interface RequestedRoomView {
   roomId: string;
   label: string;
   capacity: number;
-  /** Seats still free for this session in the exam window (counts only usable seats when empty columns are chosen). */
+  /** Seats still free for this session in the exam window. */
   freeSeats: number;
   available: boolean;
   reason?: string;
@@ -80,9 +80,7 @@ export interface ExtraRoomsState {
   /** Students who are not in a finalized room (they are the ones who may be re-split). */
   studentsToPlace: number;
   fullSeats: number;
-  usableSeats: number;
-  emptyColumns: boolean;
-  /** Extra seats needed, counting only usable seats when empty columns are chosen. */
+  /** Extra seats needed beyond the seats of the rooms that are not finalized. */
   seatsNeeded: number;
   trigger: RoomRequestTrigger;
   rooms: SessionRoomView[];
@@ -122,7 +120,7 @@ export class RoomExtensionService {
   // ---------------------------------------------------------------- state (faculty)
 
   /** `GET /exam-sessions/{id}/rooms/extra` — everything the "Request more rooms" dialog needs. */
-  async state(examSessionId: string, actor: AuthenticatedUser, emptyColumnsParam?: boolean): Promise<ExtraRoomsState> {
+  async state(examSessionId: string, actor: AuthenticatedUser): Promise<ExtraRoomsState> {
     // Independent reads run together: with the database far from the API, each one waited on is a network round trip.
     const [session, isOwner] = await Promise.all([
       this.examSessionsService.findById(examSessionId),
@@ -141,19 +139,16 @@ export class RoomExtensionService {
       }),
     ]);
     const nonFinal = analysis.sessionRooms.filter((r) => !analysis.finalizedRoomIds.has(r.roomId));
-    const emptyColumns = emptyColumnsParam ?? session.emptyColumnsPlanned ?? false;
 
     const studentsToPlace = analysis.totalAssigned - analysis.finalizedStudents.length;
     const nonFinalRoomIds = nonFinal.map((r) => r.roomId);
-    const [fullCounts, usableCounts, pendingView, rejectedView] = await Promise.all([
-      this.roomHolds.usableSeatCounts(this.prisma, nonFinalRoomIds, false),
-      this.roomHolds.usableSeatCounts(this.prisma, nonFinalRoomIds, emptyColumns),
+    const [fullCounts, pendingView, rejectedView] = await Promise.all([
+      this.roomHolds.usableSeatCounts(this.prisma, nonFinalRoomIds),
       pendingRow ? this.toView(pendingRow, analysis) : Promise.resolve(null),
       rejectedRow ? this.toView(rejectedRow, analysis) : Promise.resolve(null),
     ]);
     const fullSeats = sumValues(fullCounts);
-    const usableSeats = sumValues(usableCounts);
-    const seatsNeeded = Math.max(0, studentsToPlace - (emptyColumns ? usableSeats : fullSeats));
+    const seatsNeeded = Math.max(0, studentsToPlace - fullSeats);
 
     let blockedReason: string | null = null;
     if (!EXTENDABLE_STATUSES.includes(session.status) && !pendingRow) {
@@ -169,7 +164,6 @@ export class RoomExtensionService {
         session.startTime,
         session.endTime,
         examSessionId,
-        emptyColumns,
         analysis.quizIds,
       )
     ).filter((r) => !analysis.sessionRooms.some((s) => s.roomId === r.roomId));
@@ -182,10 +176,8 @@ export class RoomExtensionService {
       latestRejected: rejectedView,
       studentsToPlace,
       fullSeats,
-      usableSeats,
-      emptyColumns,
       seatsNeeded,
-      trigger: this.triggerFor(studentsToPlace, fullSeats, usableSeats, emptyColumns),
+      trigger: this.triggerFor(studentsToPlace, fullSeats),
       rooms: this.roomViews(analysis),
       suggestion: {
         rooms: plan.rooms.map((r) => ({ roomId: r.roomId, building: r.building, floor: r.floor, roomNumber: r.roomNumber, capacity: r.capacity, allocated: r.allocated })),
@@ -198,10 +190,8 @@ export class RoomExtensionService {
     };
   }
 
-  private triggerFor(studentsToPlace: number, fullSeats: number, usableSeats: number, emptyColumns: boolean): RoomRequestTrigger {
-    if (studentsToPlace > fullSeats) return RoomRequestTrigger.TOO_MANY_STUDENTS;
-    if (emptyColumns && studentsToPlace > usableSeats) return RoomRequestTrigger.NO_ROOM_FOR_EMPTY_COLUMNS;
-    return RoomRequestTrigger.OTHER;
+  private triggerFor(studentsToPlace: number, fullSeats: number): RoomRequestTrigger {
+    return studentsToPlace > fullSeats ? RoomRequestTrigger.TOO_MANY_STUDENTS : RoomRequestTrigger.OTHER;
   }
 
   // ---------------------------------------------------------------- create / cancel (faculty)
@@ -230,11 +220,9 @@ export class RoomExtensionService {
     const found = await this.prisma.room.findMany({ where: { id: { in: dto.room_ids } }, select: { id: true } });
     if (found.length !== dto.room_ids.length) throw new NotFoundException('One or more requested rooms do not exist.');
 
-    const emptyColumns = dto.empty_columns ?? session.emptyColumnsPlanned ?? false;
     const studentsToPlace = analysis.totalAssigned - analysis.finalizedStudents.length;
-    const fullSeats = sumValues(await this.roomHolds.usableSeatCounts(this.prisma, nonFinal.map((r) => r.roomId), false));
-    const usableSeats = sumValues(await this.roomHolds.usableSeatCounts(this.prisma, nonFinal.map((r) => r.roomId), emptyColumns));
-    const trigger = this.triggerFor(studentsToPlace, fullSeats, usableSeats, emptyColumns);
+    const fullSeats = sumValues(await this.roomHolds.usableSeatCounts(this.prisma, nonFinal.map((r) => r.roomId)));
+    const trigger = this.triggerFor(studentsToPlace, fullSeats);
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -245,7 +233,6 @@ export class RoomExtensionService {
             reason: dto.reason.trim(),
             trigger,
             previousStatus: session.status,
-            emptyColumns,
             requestedRoomIds: dto.room_ids,
           },
         });
@@ -259,7 +246,6 @@ export class RoomExtensionService {
             roomIds: dto.room_ids,
             window: { date: session.sessionDate, start: session.startTime, end: session.endTime },
             sessionId: examSessionId,
-            emptyColumns,
           });
         }
 
@@ -332,7 +318,7 @@ export class RoomExtensionService {
     const session = await this.examSessionsService.findById(row.examSessionId);
     const analysis = await this.analyze(this.prisma, row.examSessionId);
     const pool = (
-      await this.suggestionService.availablePool(session.sessionDate, session.startTime, session.endTime, row.examSessionId, row.emptyColumns ?? false, analysis.quizIds)
+      await this.suggestionService.availablePool(session.sessionDate, session.startTime, session.endTime, row.examSessionId, analysis.quizIds)
     ).filter((r) => !analysis.sessionRooms.some((s) => s.roomId === r.roomId));
     return {
       ...view,
@@ -395,14 +381,14 @@ export class RoomExtensionService {
         if (finalizedIds.has(`${a.quizId}:${a.studentId}`)) continue;
         rosterByQuiz.set(a.quizId, [...(rosterByQuiz.get(a.quizId) ?? []), { studentId: a.studentId, batchId: a.student.batchId, rollNumber: a.student.rollNumber }]);
       }
-      // Batch-interleaved, so every room of the re-split gets its share of each batch (see interleaveByBatch).
-      const remainingByQuiz = new Map([...rosterByQuiz].map(([quizId, list]) => [quizId, interleaveByBatch(list).map((s) => s.studentId)]));
+      // Class by class in roll-number order, so nearby roll numbers stay in the same room (see orderByClassAndRoll).
+      const remainingByQuiz = new Map([...rosterByQuiz].map(([quizId, list]) => [quizId, orderByClassAndRoll(list).map((s) => s.studentId)]));
       const groups = [...remainingByQuiz.entries()].map(([quizId, list]) => ({ quizId, count: list.length }));
       const totalRemaining = groups.reduce((sum, g) => sum + g.count, 0);
 
       // Room capacity: active seats minus seats OTHER sessions' quizzes hold (this session's own quizzes' locks are ours).
       const targetRoomIds = [...nonFinal.map((r) => r.roomId), ...chosen];
-      const seatCounts = await this.roomHolds.usableSeatCounts(tx, targetRoomIds, false);
+      const seatCounts = await this.roomHolds.usableSeatCounts(tx, targetRoomIds);
       const heldByOthers = await this.roomHolds.heldSeatsByRoom(tx, targetRoomIds, slot, analysis.quizIds);
       const capacity = (roomId: string) => Math.max(0, (seatCounts.get(roomId) ?? 0) - (heldByOthers.get(roomId) ?? 0));
       const totalCapacity = targetRoomIds.reduce((sum, rid) => sum + capacity(rid), 0);
@@ -430,7 +416,7 @@ export class RoomExtensionService {
       await tx.examSessionRoomStudent.deleteMany({ where: { examSessionRoomId: { in: nonFinalRoomRowIds } } });
 
       const orderedRoomIds = targetRoomIds; // existing rooms in creation order, then the new ones
-      const queues = new Map(remainingByQuiz); // quiz -> students still to hand out, batch-interleaved
+      const queues = new Map(remainingByQuiz); // quiz -> students still to hand out, class by class in roll order
       const totalsByRoom = new Map<string, number>();
       const rowIdByRoom = new Map(analysis.sessionRooms.map((r) => [r.roomId, r.id]));
 
@@ -480,7 +466,7 @@ export class RoomExtensionService {
 
       const updatedSession = await tx.examSession.update({
         where: { id: request.examSessionId },
-        data: { status: ExamSessionStatus.SEATING_GENERATION, emptyColumnsPlanned: request.emptyColumns ?? session.emptyColumnsPlanned, version: { increment: 1 } },
+        data: { status: ExamSessionStatus.SEATING_GENERATION, version: { increment: 1 } },
       });
 
       const { count } = await tx.examSessionRoomRequest.updateMany({
@@ -632,8 +618,7 @@ export class RoomExtensionService {
     const labels = new Map(rooms.map((r) => [r.id, `${r.building}-${r.roomNumber}`]));
     const issues = row.status === RoomRequestStatus.PENDING ? await this.roomHolds.roomIssues(this.prisma, row.requestedRoomIds, slot, row.examSessionId) : [];
     const issueByRoom = new Map(issues.map((i) => [i.roomId, i.message]));
-    const emptyColumns = row.emptyColumns ?? false;
-    const usable = await this.roomHolds.usableSeatCounts(this.prisma, row.requestedRoomIds, emptyColumns);
+    const usable = await this.roomHolds.usableSeatCounts(this.prisma, row.requestedRoomIds);
     const held = await this.roomHolds.heldSeatsByRoom(this.prisma, row.requestedRoomIds, slot, analysis.quizIds);
 
     return {

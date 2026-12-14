@@ -35,7 +35,7 @@ function build() {
     examSessionRoom: { findMany: jest.fn().mockResolvedValue([]), update: jest.fn() },
     examSessionRoomQuiz: { upsert: jest.fn() },
     examSessionRoomStudent: { create: jest.fn() },
-    examSession: { findUniqueOrThrow: jest.fn().mockResolvedValue({ sessionDate: new Date(), startTime: new Date(), endTime: new Date(), emptyColumnsPlanned: false }) },
+    examSession: { findUniqueOrThrow: jest.fn().mockResolvedValue({ sessionDate: new Date(), startTime: new Date(), endTime: new Date() }) },
   };
   const prisma = {
     quizStudentAssignment: { findMany: jest.fn().mockResolvedValue([row()]) },

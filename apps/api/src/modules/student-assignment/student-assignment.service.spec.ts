@@ -34,7 +34,7 @@ function buildPrismaMock() {
   // transaction client too.
   const examSession = {
     update: jest.fn(),
-    findUniqueOrThrow: jest.fn().mockResolvedValue({ sessionDate: new Date(), startTime: new Date(), endTime: new Date(), emptyColumnsPlanned: false }),
+    findUniqueOrThrow: jest.fn().mockResolvedValue({ sessionDate: new Date(), startTime: new Date(), endTime: new Date() }),
   };
   // Roster adds check seating/room space through the same transaction (see roster-seating-guards.ts).
   const seatingPlan = { count: jest.fn().mockResolvedValue(0), updateMany: jest.fn().mockResolvedValue({ count: 0 }) };

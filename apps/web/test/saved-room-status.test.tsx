@@ -128,7 +128,6 @@ describe('quiz room request: saving is blocked while an unavailable room is stil
         academicYear: '2025-2026',
         semester: 1,
         requestedRoomIds: ['b107', 'b108'],
-        emptyColumnsPlanned: false,
         version: 1,
         createdAt: NOW,
         updatedAt: NOW,
@@ -139,7 +138,6 @@ describe('quiz room request: saving is blocked while an unavailable room is stil
       http.get(`${API_BASE_URL}/quizzes/:id/rooms/suggest`, () =>
         HttpResponse.json({
           totalStudents: 30,
-          emptyColumns: false,
           shortfall: false,
           availableRoomCount: 1,
           strategies: [

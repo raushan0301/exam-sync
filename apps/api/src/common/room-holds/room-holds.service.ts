@@ -11,7 +11,6 @@ import {
   RoomShareStatus,
   RoomStatus,
 } from '@exam-sync/db';
-import { keepAlternateColumns } from '@exam-sync/domain-logic';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsOutboxService } from '../notifications-outbox/notifications-outbox.service';
 
@@ -34,7 +33,6 @@ export interface QuizForHold {
   requestedRoomIds: string[];
   backupRoomId: string | null;
   backupRoomLocked: boolean;
-  emptyColumnsPlanned: boolean | null;
 }
 
 /** Another quiz's seats held in a room for an overlapping time — the room is shared, not full. */
@@ -99,26 +97,16 @@ export class RoomHoldsService {
     private readonly notificationsOutbox: NotificationsOutboxService,
   ) {}
 
-  /** Seats a room can actually offer: all active seats, or only the kept columns when empty columns are planned. */
-  async usableSeatCounts(client: Client, roomIds: string[], emptyColumns: boolean): Promise<Map<string, number>> {
+  /** Seats a room can actually offer: its active seats. */
+  async usableSeatCounts(client: Client, roomIds: string[]): Promise<Map<string, number>> {
     const counts = new Map<string, number>(roomIds.map((id) => [id, 0]));
     if (roomIds.length === 0) return counts;
-    if (!emptyColumns) {
-      const grouped = await client.roomSeat.groupBy({
-        by: ['roomId'],
-        where: { roomId: { in: roomIds }, isActive: true },
-        _count: { id: true },
-      });
-      for (const g of grouped) counts.set(g.roomId, g._count.id);
-      return counts;
-    }
-    const seats = await client.roomSeat.findMany({
+    const grouped = await client.roomSeat.groupBy({
+      by: ['roomId'],
       where: { roomId: { in: roomIds }, isActive: true },
-      select: { roomId: true, colIndex: true },
+      _count: { id: true },
     });
-    const byRoom = new Map<string, { colIndex: number }[]>(roomIds.map((id) => [id, []]));
-    for (const seat of seats) byRoom.get(seat.roomId)?.push(seat);
-    for (const [roomId, list] of byRoom) counts.set(roomId, keepAlternateColumns(list).length);
+    for (const g of grouped) counts.set(g.roomId, g._count.id);
     return counts;
   }
 
@@ -462,7 +450,7 @@ export class RoomHoldsService {
       });
     }
 
-    const usable = await this.usableSeatCounts(tx, allIds, quiz.emptyColumnsPlanned === true);
+    const usable = await this.usableSeatCounts(tx, allIds);
     const heldByOthers = await this.heldSeatsByRoom(tx, allIds, window, [quiz.id]);
     const free = new Map(allIds.map((id) => [id, Math.max(0, (usable.get(id) ?? 0) - (heldByOthers.get(id) ?? 0))]));
 
@@ -562,14 +550,14 @@ export class RoomHoldsService {
    */
   async lockForRequest(
     tx: Prisma.TransactionClient,
-    params: { requestId: string; quizId: string; sessionQuizIds: string[]; roomIds: string[]; window: HoldWindow; sessionId: string; emptyColumns: boolean },
+    params: { requestId: string; quizId: string; sessionQuizIds: string[]; roomIds: string[]; window: HoldWindow; sessionId: string },
   ): Promise<string[]> {
     if (params.roomIds.length === 0) return [];
     await tx.$queryRaw(Prisma.sql`SELECT id FROM rooms WHERE id = ANY(${params.roomIds}::uuid[]) FOR UPDATE`);
     const issues = await this.roomIssues(tx, params.roomIds, params.window, params.sessionId, params.sessionQuizIds);
     const bad = new Set(issues.map((i) => i.roomId));
     const lockable = params.roomIds.filter((id) => !bad.has(id));
-    const usable = await this.usableSeatCounts(tx, lockable, params.emptyColumns);
+    const usable = await this.usableSeatCounts(tx, lockable);
     const held = await this.heldSeatsByRoom(tx, lockable, params.window, params.sessionQuizIds, params.sessionId);
     const locked: string[] = [];
     for (const roomId of lockable) {

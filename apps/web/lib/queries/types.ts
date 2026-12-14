@@ -40,8 +40,6 @@ export interface Quiz {
   backupRoomId: string | null;
   /** Lock the backup room's seats too once the quiz is approved (the faculty picks; the admin may change it at approval). */
   backupRoomLocked?: boolean;
-  /** Answer to "leave every second seat column empty?" given when rooms were requested; null = not asked. */
-  emptyColumnsPlanned?: boolean | null;
   roomAllocationStrategy: string | null;
   /** Set when an ADMIN adjusts this room request (swap, backup removed) while reviewing — shown back to the faculty. Cleared on the faculty's own next request. */
   roomAdjustmentNote: string | null;
@@ -357,8 +355,6 @@ export interface ExamSession {
   roomAllocationStrategy: string | null;
   /** Set when an admin sends a room request back for changes; cleared on the next request/allocate. */
   roomRejectionReason: string | null;
-  /** The "leave every second seat column empty?" answer given with the room request — pre-selected at seating time; null = not asked. */
-  emptyColumnsPlanned?: boolean | null;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -609,8 +605,6 @@ export interface AvailableRoomOption {
 
 export interface RoomSuggestionResponse {
   totalStudents: number;
-  /** True when room sizes count only usable seats (every second column left empty). */
-  emptyColumns: boolean;
   shortfall: boolean;
   availableRoomCount: number;
   strategies: RoomSuggestionResult[];
@@ -887,7 +881,7 @@ export interface StudentSubjectEnrollment {
 // this as a deferral, not an oversight) — nothing here models one.
 
 /** Strategies a new plan can use. */
-export type SeatingStrategyName = 'SEQUENTIAL' | 'ALTERNATE_SUBJECT' | 'ALTERNATE_BATCH' | 'SUBJECT_BATCH_MIX';
+export type SeatingStrategyName = 'SEQUENTIAL' | 'ALTERNATE_SUBJECT' | 'ALTERNATE_BATCH';
 
 /** A stored plan may be from before RANDOMIZED / ANTI_CHEATING were removed. */
 export type StoredSeatingStrategyName = SeatingStrategyName | 'RANDOMIZED' | 'ANTI_CHEATING';
@@ -1142,7 +1136,7 @@ export interface AuditLogEntry {
 // -- "Request more rooms" during seating ----------------------------------
 
 export type RoomRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
-export type RoomRequestTrigger = 'TOO_MANY_STUDENTS' | 'NO_ROOM_FOR_EMPTY_COLUMNS' | 'OTHER';
+export type RoomRequestTrigger = 'TOO_MANY_STUDENTS' | 'OTHER';
 
 export interface RequestedRoomView {
   roomId: string;
@@ -1170,7 +1164,6 @@ export interface RoomRequest {
   trigger: RoomRequestTrigger;
   status: RoomRequestStatus;
   previousStatus: ExamSessionStatus;
-  emptyColumns: boolean | null;
   requestedRoomIds: string[];
   approvedRoomIds: string[];
   reviewedByAdminId: string | null;
@@ -1206,8 +1199,6 @@ export interface ExtraRoomsState {
   latestRejected: RoomRequest | null;
   studentsToPlace: number;
   fullSeats: number;
-  usableSeats: number;
-  emptyColumns: boolean;
   seatsNeeded: number;
   trigger: RoomRequestTrigger;
   rooms: SessionRoomView[];

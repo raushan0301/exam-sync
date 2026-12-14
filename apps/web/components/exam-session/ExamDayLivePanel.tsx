@@ -11,6 +11,7 @@ import { mapError } from '@/lib/error-mapping';
 import { useExamSessionLive } from '@/lib/queries/useExamSessionLive';
 import type { ExamSessionDetail, IncidentSeverity, LiveAttendanceCounts, LiveIncident, LiveRoom } from '@/lib/queries/types';
 import { SectionCard } from './SectionCard';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 const SEVERITY: Record<IncidentSeverity, { label: string; className: string }> = {
   LOW: { label: 'Low', className: 'bg-neutral-100 text-text-muted' },
@@ -340,7 +341,7 @@ function IncidentFeed({
                 <p className="mt-2 font-mono text-xs text-text">
                   {i.studentLabel && <span className="font-semibold">{i.studentLabel}</span>}
                   {i.studentLabel && i.roomNumber && ' · '}
-                  {i.roomNumber && `Room ${i.roomNumber}${i.seatLabel ? ` · Seat ${i.seatLabel}` : ''}`}
+                  {i.roomNumber && `Room ${i.roomNumber}${i.seatLabel ? ` · ${seatNameFromLabel(i.seatLabel)}` : ''}`}
                 </p>
               )}
               <p className="mt-1 text-xs text-text-muted">Reported by {i.reportedBy}</p>

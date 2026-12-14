@@ -36,6 +36,7 @@ import { mapError } from '@/lib/error-mapping';
 import { actionRequiresResolution, getAvailableActionsForStatus, INCIDENT_ACTION_LABELS } from '@/lib/incident-workflow';
 import { useNow } from '@/lib/useNow';
 import type { Incident, IncidentAction, IncidentSeverity, IncidentStatus } from '@/lib/queries/types';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 const STATUS_LABEL: Record<IncidentStatus, string> = {
   OPEN: 'Open',
@@ -50,7 +51,7 @@ const typeLabel = (t: string) => INCIDENT_TYPE_OPTIONS.find((o) => o.value === t
 const incRef = (id: string) => `INC-${id.replace(/-/g, '').slice(0, 4).toUpperCase()}`;
 const studentName = (i: Incident) => i.studentLabel?.replace(/\s*\([^)]*\)$/, '') ?? null;
 const rollNo = (i: Incident) => i.studentLabel?.match(/\(([^)]*)\)$/)?.[1] ?? null;
-const roomSeat = (i: Incident) => [i.roomNumber, i.seatLabel].filter(Boolean).join(' · ') || null;
+const roomSeat = (i: Incident) => [i.roomNumber, seatNameFromLabel(i.seatLabel)].filter(Boolean).join(' · ') || null;
 
 function stamp(iso: string) {
   return new Date(iso).toLocaleString('en-IN', {

@@ -9,7 +9,6 @@ import type { RoomRequest } from '@/lib/queries/types';
 
 const TRIGGER_TEXT: Record<RoomRequest['trigger'], string> = {
   TOO_MANY_STUDENTS: 'Too many students for the open rooms',
-  NO_ROOM_FOR_EMPTY_COLUMNS: 'No room left for the empty-column layout',
   OTHER: 'Other',
 };
 

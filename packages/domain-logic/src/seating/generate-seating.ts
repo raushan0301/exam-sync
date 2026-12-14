@@ -1,5 +1,6 @@
-import { generateMixedPlacement } from './mixed-placement';
-import { generateSingleSubjectSpread, keepAlternateColumns } from './single-subject-spread';
+import { byRollNumber, generateMixedPlacement } from './mixed-placement';
+import { generateSingleSubjectSpread } from './single-subject-spread';
+import { spreadSeats } from './spread-seats';
 import {
   GenerateSeatingInput,
   GenerateSeatingResult,
@@ -10,11 +11,11 @@ import {
 } from './types';
 
 /**
- * Seating generation (pure, framework-independent). Four strategies, each a disclosed interpretation of
+ * Seating generation (pure, framework-independent). Three strategies, each a disclosed interpretation of
  * its name; all are deterministic — same (seats, students, strategy, seed) in ⇒ same assignments out.
  *
  *  - SEQUENTIAL: roster order, row by row.
- *  - ALTERNATE_SUBJECT / ALTERNATE_BATCH / SUBJECT_BATCH_MIX: fill row by row, each seat taking the group
+ *  - ALTERNATE_SUBJECT (papers apart first, batches second) / ALTERNATE_BATCH (batches apart first, papers second): fill row by row, each seat taking the group
  *    that clashes least with the seat to its left and the seat in front (so rows flip instead of repeating),
  *    with uneven groups spread out and, if spare seats exist, empty seats instead of same-group neighbours
  *    (see mixed-placement.ts). When that dimension has nothing to mix in the room (one
@@ -26,8 +27,11 @@ import {
  * never silently dropped — `validateSeating` turns that into a HARD violation.
  */
 export function generateSeating(input: GenerateSeatingInput): GenerateSeatingResult {
-  const activeSeatsAll = input.seats.filter((s) => s.isActive);
-  const activeSeats = input.skipAlternateColumns ? keepAlternateColumns(activeSeatsAll) : activeSeatsAll;
+  const usableSeats = input.seats.filter((s) => s.isActive);
+  // A room with far more seats than students: use a spaced-out set of seats spread over the whole room, instead of
+  // packing everyone into the front rows (see spread-seats.ts).
+  const accessibleNeeded = input.students.filter((s) => s.requiresAccessibleSeat).length;
+  const activeSeats = spreadSeats(usableSeats, input.students.length, accessibleNeeded);
   const accessibleSeats = rowMajor(activeSeats.filter((s) => s.isAccessible));
   const nonAccessibleSeats = rowMajor(activeSeats.filter((s) => !s.isAccessible));
 
@@ -43,9 +47,10 @@ export function generateSeating(input: GenerateSeatingInput): GenerateSeatingRes
   const oneSubject = new Set(input.students.map((s) => s.subjectId)).size <= 1;
   const oneBatch = new Set(input.students.map((s) => s.batchId)).size <= 1;
   const mixingHasNothingToMix =
-    (input.strategy === 'ALTERNATE_SUBJECT' && oneSubject) ||
-    (input.strategy === 'ALTERNATE_BATCH' && oneBatch) ||
-    (input.strategy === 'SUBJECT_BATCH_MIX' && oneSubject && oneBatch);
+    // One subject but several batches: Alternate Subject still keeps the batches apart (its second rule), no fallback.
+    (input.strategy === 'ALTERNATE_SUBJECT' && oneSubject && oneBatch) ||
+    // One batch but several papers: Alternate Batch still keeps the papers apart (below), it does not fall back.
+    (input.strategy === 'ALTERNATE_BATCH' && oneBatch && oneSubject);
   if (mixingHasNothingToMix) {
     const seed = input.seed ?? '';
     const accessibleResult = generateSingleSubjectSpread(accessibleSeats, accessibilityRequired, `${seed}:accessible`);
@@ -64,17 +69,15 @@ export function generateSeating(input: GenerateSeatingInput): GenerateSeatingRes
     return { assignments, unseated, fallbackReason: 'SINGLE_SUBJECT_SPREAD' };
   }
 
-  const accessiblePlacement = place(accessibilityRequired, accessibleSeats, input.strategy);
+  const accessiblePlacement = place(accessibilityRequired, accessibleSeats, input.strategy, new Map(), oneBatch);
   assignments.push(...accessiblePlacement.placed);
   unseated.push(...accessiblePlacement.leftoverStudents);
 
-  const usedAccessibleSeatIds = new Set(accessiblePlacement.placed.map((a) => a.seatId));
-  const remainingSeats = rowMajor([
-    ...accessibleSeats.filter((s) => !usedAccessibleSeatIds.has(s.id)),
-    ...nonAccessibleSeats,
-  ]);
-
-  const restPlacement = place(everyoneElse, remainingSeats, input.strategy);
+  // Everyone else fills the whole room around them: the accessibility seats already taken stay put but count as
+  // neighbours, so nobody with the same paper is seated next to them.
+  const studentById = new Map(accessibilityRequired.map((s) => [s.studentId, s]));
+  const fixed = new Map(accessiblePlacement.placed.map((a) => [a.seatId, studentById.get(a.studentId)!]));
+  const restPlacement = place(everyoneElse, rowMajor(activeSeats), input.strategy, fixed, oneBatch);
   assignments.push(...restPlacement.placed);
   unseated.push(...restPlacement.leftoverStudents);
 
@@ -86,17 +89,20 @@ function place(
   students: StudentToSeatInput[],
   seats: SeatInput[],
   strategy: SeatingStrategyName,
+  fixed: Map<string, StudentToSeatInput> = new Map(),
+  /** The whole room is one batch: "alternate batch" has nothing to alternate, so it separates the papers instead. */
+  oneBatch = false,
 ): { placed: SeatAssignment[]; leftoverStudents: StudentToSeatInput[] } {
   switch (strategy) {
     case 'SEQUENTIAL':
-      return zip(canonicalOrder(students), seats);
+      return zip(canonicalOrder(students), seats.filter((s) => !fixed.has(s.id)));
+    // Primary = what must never sit together; secondary = what should also be kept apart when there is a choice.
     case 'ALTERNATE_SUBJECT':
-      // Each quiz = one subject in this session.
-      return generateMixedPlacement(seats, students, (s) => s.quizId);
+      // Each quiz = one paper in this session.
+      return generateMixedPlacement(seats, students, { primary: (s) => s.quizId, secondary: (s) => s.batchId }, fixed);
     case 'ALTERNATE_BATCH':
-      return generateMixedPlacement(seats, students, (s) => s.batchId);
-    case 'SUBJECT_BATCH_MIX':
-      return generateMixedPlacement(seats, students, (s) => `${s.subjectId}::${s.batchId}`);
+      if (oneBatch) return generateMixedPlacement(seats, students, { primary: (s) => s.quizId, secondary: (s) => s.batchId }, fixed);
+      return generateMixedPlacement(seats, students, { primary: (s) => s.batchId, secondary: (s) => s.quizId }, fixed);
     default: {
       const exhaustive: never = strategy;
       throw new Error(`Unknown seating strategy: ${String(exhaustive)}`);
@@ -120,14 +126,7 @@ function zip(
   return { placed, leftoverStudents: students.slice(count) };
 }
 
-/**
- * Deterministic base ordering shared by every strategy: (quizId,
- * studentId) ascending — this is what SEQUENTIAL uses as-is, and what
- * every other strategy starts from before regrouping/shuffling, so ties
- * within a group are always broken the same, reproducible way.
- */
+/** SEQUENTIAL order: paper by paper, and roll-number-wise inside each paper. Deterministic. */
 function canonicalOrder(students: StudentToSeatInput[]): StudentToSeatInput[] {
-  return [...students].sort(
-    (a, b) => a.quizId.localeCompare(b.quizId) || a.studentId.localeCompare(b.studentId),
-  );
+  return [...students].sort((a, b) => a.quizId.localeCompare(b.quizId) || byRollNumber(a, b));
 }

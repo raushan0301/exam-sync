@@ -44,12 +44,12 @@ export function useRoomRequest(id: string | undefined) {
   });
 }
 
-/** GET /exam-sessions/{id}/rooms/extra — FACULTY. Shortfall, nearest free rooms, and any pending request. `emptyColumns` re-sizes for that answer. */
-export function useExtraRooms(examSessionId: string, enabled = true, emptyColumns?: boolean) {
+/** GET /exam-sessions/{id}/rooms/extra — FACULTY. Shortfall, nearest free rooms, and any pending request. */
+export function useExtraRooms(examSessionId: string, enabled = true) {
   return useQuery({
-    queryKey: queryKeys.extraRooms(examSessionId, emptyColumns),
+    queryKey: queryKeys.extraRooms(examSessionId),
     queryFn: () =>
-      apiFetch<ExtraRoomsState>(`/exam-sessions/${examSessionId}/rooms/extra${emptyColumns === undefined ? '' : `?empty_columns=${emptyColumns}`}`),
+      apiFetch<ExtraRoomsState>(`/exam-sessions/${examSessionId}/rooms/extra`),
     enabled: hasStoredSession() && enabled && !!examSessionId,
     staleTime: 0,
   });

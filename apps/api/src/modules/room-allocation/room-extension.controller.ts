@@ -17,8 +17,8 @@ export class RoomExtensionController {
   /** FACULTY (owner/co-instructor) — what the dialog needs: shortfall, nearest free rooms, any pending request. */
   @Roles(ROLE.FACULTY)
   @Get('exam-sessions/:id/rooms/extra')
-  state(@Param('id') id: string, @Query('empty_columns') emptyColumns: string | undefined, @CurrentUser() actor: AuthenticatedUser) {
-    return this.roomExtensionService.state(id, actor, emptyColumns === undefined ? undefined : emptyColumns === 'true');
+  state(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.roomExtensionService.state(id, actor);
   }
 
   @Roles(ROLE.FACULTY)

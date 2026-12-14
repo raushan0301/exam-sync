@@ -8,38 +8,6 @@ import { SharedRoomNote } from './SharedRoomNote';
 /** Which way of placing the rooms the person picked when two differ: stay together, or the fewest rooms overall. */
 export type LocationChoice = 'together' | 'alternative';
 
-/** The room-planning answer to "leave every second column empty?" — must be answered before rooms are suggested. */
-export type EmptyColumnsAnswer = 'unset' | 'no' | 'yes';
-
-export function EmptyColumnsQuestion({
-  name,
-  value,
-  onChange,
-}: {
-  name: string;
-  value: EmptyColumnsAnswer;
-  onChange: (next: EmptyColumnsAnswer) => void;
-}) {
-  return (
-    <fieldset className="flex flex-col gap-2 rounded border border-border p-3">
-      <legend className="px-1 text-sm font-medium text-text">Leave every second seat column empty in the exam?</legend>
-      <p className="text-xs text-text-muted">
-        With empty columns nobody has a side neighbour, which is the strongest seating-only way to reduce copying — but only about half of each
-        room&apos;s seats can be used, so more rooms are needed. Rooms below are sized for your answer, and it is pre-selected when seating is set up.
-      </p>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="radio" name={name} checked={value === 'no'} onChange={() => onChange('no')} />
-        No — use every column
-      </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="radio" name={name} checked={value === 'yes'} onChange={() => onChange('yes')} />
-        Yes — leave every second column empty
-      </label>
-      {value === 'unset' && <p className="text-xs text-warning">Choose one to see room suggestions.</p>}
-    </fieldset>
-  );
-}
-
 /** Label for a saved strategy, including ones from before Sequential was retired. */
 export function roomStrategyLabel(strategy: string): string {
   switch (strategy) {

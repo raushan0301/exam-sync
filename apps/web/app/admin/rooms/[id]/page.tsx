@@ -14,7 +14,8 @@ import { useRoomAvailabilityBlocks } from '@/lib/queries/useRoomAvailabilityBloc
 import { useCreateAvailabilityBlock, useUpdateRoom, useUpdateRoomSeat } from '@/lib/mutations/useRoomMutations';
 import { mapError } from '@/lib/error-mapping';
 import { floorLabel } from '@/lib/room-labels';
-import { examToday, rowLetter } from '@/lib/student-exams';
+import { examToday } from '@/lib/student-exams';
+import { seatName } from '@/lib/seat-name';
 import { useNow } from '@/lib/useNow';
 import type { AvailabilityBlock, RoomSeat } from '@/lib/queries/types';
 
@@ -36,7 +37,8 @@ function SeatTile({ seat, selected, onClick }: { seat: RoomSeat; selected: boole
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      aria-label={`Seat ${seat.seatLabel}${seat.isActive ? '' : ', inactive'}${seat.isAccessible ? ', accessible' : ''}`}
+      title={seatName(seat.rowIndex, seat.colIndex)}
+      aria-label={`${seatName(seat.rowIndex, seat.colIndex)}${seat.isActive ? '' : ', inactive'}${seat.isAccessible ? ', accessible' : ''}`}
       className={cn(
         'flex h-11 min-w-0 flex-col items-center justify-center rounded-md border text-[12px] font-medium transition-colors sm:h-12',
         !seat.isActive
@@ -47,8 +49,7 @@ function SeatTile({ seat, selected, onClick }: { seat: RoomSeat; selected: boole
         selected && 'ring-2 ring-primary-500 ring-offset-1',
       )}
     >
-      {!seat.isActive ? <Ban size={12} aria-hidden="true" /> : seat.isAccessible ? <Accessibility size={12} aria-hidden="true" /> : null}
-      <span className="font-mono">{seat.seatLabel}</span>
+      {!seat.isActive ? <Ban size={14} aria-hidden="true" /> : seat.isAccessible ? <Accessibility size={14} aria-hidden="true" /> : null}
     </button>
   );
 }
@@ -87,8 +88,9 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
           <span className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-xs font-medium text-text">
             <DoorOpen size={13} aria-hidden="true" /> Door
           </span>
-          <span className="flex-1 rounded bg-neutral-200/70 py-1.5 text-center text-[12px] font-semibold uppercase tracking-[0.2em] text-text-muted">
-            Front / Board
+          <span className="flex flex-1 flex-col items-center gap-1">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-text-subtle">Board</span>
+            <span className="h-1.5 w-full rounded-full bg-primary-200" aria-hidden="true" />
           </span>
         </div>
         {seatsQuery.isLoading ? (
@@ -98,9 +100,16 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
         ) : (
           <div className="overflow-x-auto">
             <div className="grid min-w-[480px] gap-2" style={{ gridTemplateColumns: `1.25rem repeat(${columns}, minmax(0, 1fr))` }}>
+              {/* Seat numbers along the top, row numbers down the left. */}
+              <span aria-hidden="true" />
+              {Array.from({ length: columns }).map((_, c) => (
+                <span key={`c${c}`} className="text-center font-mono text-xs font-medium text-text-muted" aria-hidden="true">
+                  {c + 1}
+                </span>
+              ))}
               {Array.from({ length: rows }).flatMap((_, r) => [
-                <span key={`l${r}`} className="flex items-center justify-center font-mono text-xs text-text-muted">
-                  {rowLetter(r)}
+                <span key={`l${r}`} className="flex items-center justify-center font-mono text-xs font-medium text-text-muted" aria-hidden="true">
+                  {r + 1}
                 </span>,
                 ...Array.from({ length: columns }).map((__, c) => {
                   const s = byPos.get(`${r}:${c}`);
@@ -118,7 +127,7 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
 
       {seat && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-3 py-2" data-testid="seat-actions">
-          <span className="text-sm font-semibold text-text">Seat {seat.seatLabel}</span>
+          <span className="text-sm font-semibold text-text">{seatName(seat.rowIndex, seat.colIndex)}</span>
           <Button size="sm" variant="secondary" loading={update.isPending} onClick={() => toggle('is_active')}>
             {seat.isActive ? 'Make inactive' : 'Make active'}
           </Button>

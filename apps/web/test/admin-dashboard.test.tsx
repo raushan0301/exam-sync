@@ -178,7 +178,7 @@ describe('Admin dashboard', () => {
     setMockSuspensionRequests([]);
     const base = {
       examSessionId: 's1', requestedByFacultyId: 'f1', reason: 'Late additions to the roster.', trigger: 'TOO_MANY_STUDENTS' as const, previousStatus: 'SEATING_GENERATION',
-      emptyColumns: null, requestedRoomIds: [], approvedRoomIds: [], reviewedByAdminId: null, reviewNote: null, reviewedAt: null,
+      requestedRoomIds: [], approvedRoomIds: [], reviewedByAdminId: null, reviewNote: null, reviewedAt: null,
       createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', examSessionName: 'Exam', examSessionDate: '2026-03-01',
       examSessionStartTime: '09:00:00', examSessionEndTime: '10:00:00', examSessionStatus: 'ROOM_ALLOCATION', facultyName: 'Dr. Smith', facultyEmployeeCode: 'E001',
       requestedRooms: [], approvedRoomLabels: [], currentRooms: [], studentsToPlace: 10,

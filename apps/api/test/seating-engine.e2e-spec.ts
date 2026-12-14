@@ -647,7 +647,7 @@ describe('Seating Engine (e2e) — Phase 13', () => {
   });
 
   describe('every Phase 13 strategy produces a valid, complete plan end-to-end', () => {
-    const strategies = ['SEQUENTIAL', 'ALTERNATE_SUBJECT', 'ALTERNATE_BATCH', 'SUBJECT_BATCH_MIX'];
+    const strategies = ['SEQUENTIAL', 'ALTERNATE_SUBJECT', 'ALTERNATE_BATCH'];
 
     it.each(strategies)('%s: every student seated exactly once, every seat used at most once', async (strategy) => {
       const { sessionId, roomId } = await setupSingleRoomSession(6, 10);

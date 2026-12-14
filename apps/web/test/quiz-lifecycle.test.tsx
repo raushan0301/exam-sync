@@ -441,9 +441,7 @@ describe('Quiz-stage room suggestion', () => {
     renderWithProviders(<QuizDetailView quizId="q-rooms" role="FACULTY" />);
 
     await screen.findByRole('heading', { level: 1, name: 'Midterm' });
-    // The empty-column question comes first; no rooms are suggested until it is answered.
-    expect(screen.queryByText(/Fewest Classes/i)).not.toBeInTheDocument();
-    await userEvent.click(await screen.findByLabelText(/no — use every column/i));
+    expect(screen.queryByText(/column empty/i)).not.toBeInTheDocument();
     await screen.findByText(/Fewest Classes/i);
     expect(screen.queryByText(/Sequential/i)).not.toBeInTheDocument(); // retired
     await userEvent.click(screen.getByRole('button', { name: /save room request/i }));
@@ -462,7 +460,6 @@ describe('Quiz-stage room suggestion', () => {
     renderWithProviders(<QuizDetailView quizId="q-shared" role="FACULTY" />);
 
     await screen.findByRole('heading', { level: 1, name: 'Midterm' });
-    await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await screen.findByText(/Fewest Classes/i);
     const notes = await screen.findAllByTestId('shared-room-note');
     expect(notes[0]).toHaveTextContent(/Quiz C holds 3 seats at this time/i);
@@ -480,7 +477,6 @@ describe('Quiz-stage room suggestion', () => {
     renderWithProviders(<QuizDetailView quizId="q-edit" role="FACULTY" />);
 
     await screen.findByRole('heading', { level: 1, name: 'Midterm' });
-    await user.click(await screen.findByLabelText(/no — use every column/i));
     await screen.findByText(/Fewest Classes/i);
     // As suggested: room 101 holds all 60, nothing edited yet.
     expect(screen.getAllByText(/A 101 — 60\/100/).length).toBeGreaterThan(0);
@@ -503,21 +499,6 @@ describe('Quiz-stage room suggestion', () => {
     expect(screen.getAllByText(/A 101 — 60\/100/).length).toBeGreaterThan(0);
   });
 
-  it('with empty columns the rooms are sized by usable seats and the question is shown again on every change', async () => {
-    signInAsAdmin();
-    seedSubjectAndBatch();
-    setMockQuizzes([makeQuiz({ id: 'q-rooms-cols', status: 'DRAFT' })]);
-    setMockQuizApprovalHistory([]);
-    setMockRooms([ROOM_A]);
-    renderWithProviders(<QuizDetailView quizId="q-rooms-cols" role="FACULTY" />);
-
-    await screen.findByRole('heading', { level: 1, name: 'Midterm' });
-    await userEvent.click(await screen.findByLabelText(/yes — leave every second column empty/i));
-
-    await screen.findByText(/Fewest Classes/i);
-    expect(screen.getByLabelText(/yes — leave every second column empty/i)).toBeChecked();
-  });
-
   it('when fewer rooms are possible by leaving the building, it asks — nothing is chosen for the faculty', async () => {
     setMockRoomSuggestionAlternative(true);
     try {
@@ -529,7 +510,6 @@ describe('Quiz-stage room suggestion', () => {
       renderWithProviders(<QuizDetailView quizId="q-rooms-choice" role="FACULTY" />);
 
       await screen.findByRole('heading', { level: 1, name: 'Midterm' });
-      await userEvent.click(await screen.findByLabelText(/no — use every column/i));
 
       const choice = await screen.findByTestId('location-choice');
       expect(within(choice).getByText(/which do you prefer/i)).toBeInTheDocument();
@@ -599,7 +579,6 @@ describe('Quiz-stage room suggestion', () => {
       renderWithProviders(<QuizDetailView quizId="q-lock" role="FACULTY" />);
 
       await screen.findByRole('heading', { level: 1, name: 'Midterm' });
-      await userEvent.click(await screen.findByLabelText(/no — use every column/i));
       const choice = await screen.findByTestId('backup-lock-choice');
       expect(within(choice).getByText(/no other quiz can use those seats until your rooms are allocated/i)).toBeInTheDocument();
       expect(within(choice).getByText(/other quizzes may book the backup first/i)).toBeInTheDocument();
@@ -607,7 +586,7 @@ describe('Quiz-stage room suggestion', () => {
       await userEvent.click(within(choice).getByLabelText(/lock it too/i));
       await userEvent.click(screen.getByRole('button', { name: /update room request/i }));
 
-      await waitFor(() => expect(getLastQuizRoomRequestBody()).toMatchObject({ backup_room_id: 'room-b', backup_locked: true, empty_columns: false }));
+      await waitFor(() => expect(getLastQuizRoomRequestBody()).toMatchObject({ backup_room_id: 'room-b', backup_locked: true }));
     });
 
     it('admin sees what approving will hold, can change the backup lock, and sees the held seats once approved', async () => {

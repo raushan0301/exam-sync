@@ -8,6 +8,7 @@ import { useIncidentHistory, useIncidents } from '@/lib/queries/useIncidents';
 import type { Incident, IncidentHistoryEntry, IncidentStatus } from '@/lib/queries/types';
 import { INCIDENT_TYPE_OPTIONS, SEVERITY_OPTIONS } from '@/components/incident/IncidentForm';
 import { IncidentSeatHighlight } from '@/components/incident/IncidentSeatHighlight';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 const STATUS_OPTIONS: { value: IncidentStatus; label: string }[] = [
   { value: 'OPEN', label: 'Open' },
@@ -43,7 +44,7 @@ function splitStudent(label: string | null): { name: string; roll: string | null
 }
 
 function placeLine(i: Incident): string | null {
-  const parts = [i.roomNumber, i.seatLabel].filter(Boolean);
+  const parts = [i.roomNumber, seatNameFromLabel(i.seatLabel)].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 }
 

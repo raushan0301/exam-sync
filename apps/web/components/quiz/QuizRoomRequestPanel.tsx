@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react';
 import { Card, Button, Alert, SkeletonText, ErrorState } from '@/components/ui';
 import { RoomPicker, unavailableRoomIds } from '@/components/rooms/RoomPicker';
-import { BackupLockChoice, EmptyColumnsQuestion, RoomSuggestionCards } from '@/components/rooms/RoomSuggestionCards';
-import type { EmptyColumnsAnswer, LocationChoice } from '@/components/rooms/RoomSuggestionCards';
+import { BackupLockChoice, RoomSuggestionCards } from '@/components/rooms/RoomSuggestionCards';
+import type { LocationChoice } from '@/components/rooms/RoomSuggestionCards';
 import { useQuizRoomSuggestions, useQuizRoomConflicts } from '@/lib/queries/useQuizRoomSuggestions';
 import { useRequestQuizRooms } from '@/lib/mutations/useQuizMutations';
 import { mapError } from '@/lib/error-mapping';
@@ -27,12 +27,8 @@ export interface QuizRoomRequestPanelProps {
  */
 export function QuizRoomRequestPanel({ quiz }: QuizRoomRequestPanelProps) {
   const enabled = quiz.status === 'DRAFT' || quiz.status === 'REJECTED' || quiz.status === 'SUSPENDED';
-  // Asked first: with empty columns only about half of each room's seats are usable, so the rooms suggested differ.
-  const [emptyColumns, setEmptyColumns] = useState<EmptyColumnsAnswer>(
-    quiz.emptyColumnsPlanned === true ? 'yes' : quiz.emptyColumnsPlanned === false ? 'no' : 'unset',
-  );
   const [locationChoice, setLocationChoice] = useState<LocationChoice | null>(null);
-  const suggestionsQuery = useQuizRoomSuggestions(quiz.id, enabled && emptyColumns !== 'unset', emptyColumns === 'yes');
+  const suggestionsQuery = useQuizRoomSuggestions(quiz.id, enabled);
   // Same BR-019 student-schedule check the admin sees later at approval
   // time — surfaced here too so the faculty finds out about a real
   // conflict (another exam already booking these students at an
@@ -89,7 +85,6 @@ export function QuizRoomRequestPanel({ quiz }: QuizRoomRequestPanelProps) {
         room_ids: roomIds,
         backup_room_id: backupRoomId || undefined,
         backup_locked: backupRoomId ? backupLocked : undefined,
-        empty_columns: emptyColumns === 'yes',
         strategy: selectedStrategy ?? undefined,
       });
       setDirty(false);
@@ -130,21 +125,9 @@ export function QuizRoomRequestPanel({ quiz }: QuizRoomRequestPanelProps) {
     );
   }
 
-  const emptyColumnsQuestion = <EmptyColumnsQuestion name={`quiz-empty-columns-${quiz.id}`} value={emptyColumns} onChange={setEmptyColumns} />;
-
-  if (emptyColumns === 'unset') {
-    return (
-      <div className="flex flex-col gap-3">
-        {studentConflictBanner}
-        {emptyColumnsQuestion}
-      </div>
-    );
-  }
-
   if (suggestionsQuery.isLoading) {
     return (
       <div className="flex flex-col gap-3">
-        {emptyColumnsQuestion}
         <Card padding="dense">
           <SkeletonText lines={4} />
         </Card>
@@ -156,7 +139,6 @@ export function QuizRoomRequestPanel({ quiz }: QuizRoomRequestPanelProps) {
     const mapped = mapError(suggestionsQuery.error);
     return (
       <div className="flex flex-col gap-3">
-        {emptyColumnsQuestion}
         <ErrorState title="Couldn't load room suggestions" description={mapped.description} onRetry={() => suggestionsQuery.refetch()} />
       </div>
     );
@@ -172,7 +154,6 @@ export function QuizRoomRequestPanel({ quiz }: QuizRoomRequestPanelProps) {
   return (
     <div className="flex flex-col gap-4">
       {studentConflictBanner}
-      {emptyColumnsQuestion}
 
       <p className="text-sm text-text-muted">
         {data.totalStudents} expected student{data.totalStudents === 1 ? '' : 's'} · {data.availableRoomCount} room

@@ -93,7 +93,6 @@ const request = (over: Partial<MockRoomRequest> = {}): MockRoomRequest => ({
   trigger: 'TOO_MANY_STUDENTS',
   status: 'PENDING',
   previousStatus: 'SEATING_GENERATION',
-  emptyColumns: false,
   requestedRoomIds: ['room-x'],
   approvedRoomIds: [],
   reviewedByAdminId: null,
@@ -139,7 +138,7 @@ beforeEach(() => {
 });
 
 describe('Faculty: request more rooms from the seating step', () => {
-  it('offers the button, asks the empty-column question first, explains the shortfall, preselects the nearest free room, and sends the request', async () => {
+  it('offers the button, explains the shortfall, preselects the nearest free room, and sends the request', async () => {
     setUp();
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
@@ -147,9 +146,7 @@ describe('Faculty: request more rooms from the seating step', () => {
     await userEvent.click((await screen.findAllByRole('button', { name: /^request more rooms$/i }))[0]);
     const dialog = await screen.findByRole('dialog', { name: /request more rooms/i });
 
-    expect(within(dialog).getByText(/leave every second seat column empty/i)).toBeInTheDocument();
-    expect(within(dialog).queryByTestId('shortfall')).not.toBeInTheDocument(); // nothing until the question is answered
-    await userEvent.click(within(dialog).getByLabelText(/no — use every column/i));
+    expect(within(dialog).queryByText(/column empty/i)).not.toBeInTheDocument();
 
     expect(await within(dialog).findByTestId('shortfall')).toHaveTextContent('30 students to place and only 20 seats in the open rooms — about 10 more are needed.');
     expect(within(dialog).getByText(/Building B · floor 0/)).toBeInTheDocument();
@@ -160,24 +157,11 @@ describe('Faculty: request more rooms from the seating step', () => {
     await userEvent.type(within(dialog).getByLabelText(/why are more rooms needed/i), 'Late additions to the roster.');
     await userEvent.click(send);
 
-    await waitFor(() => expect(LAST_ROOM_REQUEST_BODY).toMatchObject({ room_ids: ['room-x'], reason: 'Late additions to the roster.', empty_columns: false }));
+    await waitFor(() => expect(LAST_ROOM_REQUEST_BODY).toMatchObject({ room_ids: ['room-x'], reason: 'Late additions to the roster.' }));
     // The session goes back to the Rooms step and seating is paused.
     expect(await screen.findByTestId('room-request-pending')).toHaveTextContent(/More rooms requested — seating is paused/i);
     expect(screen.getAllByText(/Seating is paused/i).length).toBeGreaterThan(0);
     for (const generate of screen.queryAllByRole('button', { name: /generate seating/i })) expect(generate).toBeDisabled(); // nothing can be generated meanwhile
-  });
-
-  it('describes the empty-column shortfall when the rooms hold everyone but not in the roomier layout', async () => {
-    setUp();
-    setMockExtraRoomsState(defaultExtraRoomsState({ emptyColumns: true, studentsToPlace: 15, fullSeats: 20, usableSeats: 10, seatsNeeded: 5, trigger: 'NO_ROOM_FOR_EMPTY_COLUMNS' }));
-    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
-
-    await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
-    await userEvent.click((await screen.findAllByRole('button', { name: /^request more rooms$/i }))[0]);
-    const dialog = await screen.findByRole('dialog', { name: /request more rooms/i });
-    await userEvent.click(within(dialog).getByLabelText(/yes — leave every second column empty/i));
-
-    expect(await within(dialog).findByTestId('shortfall')).toHaveTextContent('with empty columns the open rooms have only 10 usable seats — about 5 more are needed.');
   });
 
   it('withdrawing the request puts the session straight back to seating', async () => {

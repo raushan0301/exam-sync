@@ -389,7 +389,7 @@ UNIQUE (room_id, exam_session_id)
 ```
 1. Load all quiz_student_assignment rows for the session, grouped by (room, subject, batch, quiz)
 2. Load target room(s) seat maps (ordered by row, col — defines adjacency graph, not just "next seat")
-3. Select strategy (SEQUENTIAL | ALTERNATE_SUBJECT | ALTERNATE_BATCH | SUBJECT_BATCH_MIX | RANDOMIZED | ANTI_CHEATING)
+3. Select strategy (SEQUENTIAL | ALTERNATE_SUBJECT | ALTERNATE_BATCH; RANDOMIZED, ANTI_CHEATING and SUBJECT_BATCH_MIX were removed — Subject + Batch Mix plans became ALTERNATE_SUBJECT, which uses the same rules)
 4. Build adjacency graph from seat grid (4-directional: left/right/front/back — configurable to include diagonals)
 5. Run constraint solver (§U) to assign student → seat
 6. Validate: walk every seat, check all HARD constraints hold

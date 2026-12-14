@@ -11,7 +11,6 @@ import {
 } from '@exam-sync/db';
 import {
   generateSeating,
-  keepAlternateColumns,
   SeatAssignment,
   SeatInput,
   StudentToSeatInput,
@@ -124,7 +123,7 @@ export class SeatingEngineService {
       throw new NotFoundException('This room is not allocated to this exam session.');
     }
 
-    return this.createPlan(examSessionId, examSessionRoom.id, dto.room_id, dto.strategy, actor, dto.skip_alternate_columns === true);
+    return this.createPlan(examSessionId, examSessionRoom.id, dto.room_id, dto.strategy, actor);
   }
 
   /**
@@ -172,7 +171,7 @@ export class SeatingEngineService {
 
     // Check the new settings fit BEFORE retiring the current plan — a refused regenerate must leave the old plan in place.
     const cohort = await this.resolveCohort(examSessionId, examSessionRoom.id, dto.room_id);
-    this.assertEnoughSeats(cohort.students.length, cohort.seats, cohort.taken, dto.skip_alternate_columns === true);
+    this.assertEnoughSeats(cohort.students.length, cohort.seats, cohort.taken);
 
     await this.prisma.$transaction(async (tx) => {
       const superseded = await tx.seatingPlan.update({
@@ -192,33 +191,19 @@ export class SeatingEngineService {
       );
     });
 
-    return this.createPlan(examSessionId, examSessionRoom.id, dto.room_id, dto.strategy, actor, dto.skip_alternate_columns === true);
+    return this.createPlan(examSessionId, examSessionRoom.id, dto.room_id, dto.strategy, actor);
   }
 
-  /** Refuses (409, nothing written) when this room cannot seat the cohort: seats another exam already took in a shared room, or the empty-column option leaving too few. */
-  private assertEnoughSeats(
-    studentCount: number,
-    seats: SeatInput[],
-    taken: { quizTitle: string }[],
-    skipAlternateColumns: boolean,
-  ): void {
-    if (taken.length > 0) {
-      // A shared room: the other exam generated first and took its seats; this exam gets what is left.
-      const free = seats.filter((s) => s.isActive);
-      const usable = skipAlternateColumns ? keepAlternateColumns(free).length : free.length;
-      if (studentCount > usable) {
-        const others = [...new Set(taken.map((t) => `"${t.quizTitle}"`))].join(' and ');
-        throw new ConflictException(
-          `Only ${usable} free seats are left in this room${skipAlternateColumns ? ' with every second column empty' : ''} — ${others} already uses ${taken.length} of them — but ${studentCount} students need seating. Request another room.`,
-        );
-      }
-    } else if (skipAlternateColumns) {
-      const usable = keepAlternateColumns(seats.filter((s) => s.isActive)).length;
-      if (studentCount > usable) {
-        throw new ConflictException(
-          `Leaving every second column empty leaves ${usable} usable seats, but ${studentCount} students need seating in this room. Turn the empty-column option off, or allocate another room.`,
-        );
-      }
+  /** Refuses (409, nothing written) when a shared room cannot seat the cohort: another exam already took some of its seats. */
+  private assertEnoughSeats(studentCount: number, seats: SeatInput[], taken: { quizTitle: string }[]): void {
+    if (taken.length === 0) return;
+    // A shared room: the other exam generated first and took its seats; this exam gets what is left.
+    const usable = seats.filter((s) => s.isActive).length;
+    if (studentCount > usable) {
+      const others = [...new Set(taken.map((t) => `"${t.quizTitle}"`))].join(' and ');
+      throw new ConflictException(
+        `Only ${usable} free seats are left in this room — ${others} already uses ${taken.length} of them — but ${studentCount} students need seating. Request another room.`,
+      );
     }
   }
 
@@ -229,17 +214,15 @@ export class SeatingEngineService {
     roomId: string,
     strategy: GenerateSeatingDto['strategy'],
     actor: AuthenticatedUser,
-    skipAlternateColumns = false,
   ): Promise<SeatingGenerationSummary> {
     const { students, seats, taken } = await this.resolveCohort(examSessionId, examSessionRoomId, roomId);
-    this.assertEnoughSeats(students.length, seats, taken, skipAlternateColumns);
+    this.assertEnoughSeats(students.length, seats, taken);
 
     const generated = generateSeating({
       seats,
       students,
       strategy,
       seed: `${examSessionId}:${roomId}`,
-      skipAlternateColumns,
     });
 
     const plan = await this.prisma
@@ -308,7 +291,7 @@ export class SeatingEngineService {
                 data: {
                   status: SeatingPlanStatus.VALIDATED,
                   softConstraintScore: validation.softConstraintScore,
-                  violationReport: toJson([...validation.softViolations, ...fallbackNotice]),
+                  violationReport: toJson([...validation.softViolations, ...validation.diagonalNotes, ...fallbackNotice]),
                 },
               });
 
@@ -731,7 +714,9 @@ export class SeatingEngineService {
       status: plan.status,
       soft_constraint_score: plan.softConstraintScore ? Number(plan.softConstraintScore) : null,
       hard_violations: plan.status === SeatingPlanStatus.FAILED ? stripFallbackNotice(stored) : [],
-      soft_violations: plan.status === SeatingPlanStatus.VALIDATED ? stripFallbackNotice(stored) : [],
+      // Diagonal notes are informational (not violations, not scored) — they stay in the stored report only.
+      soft_violations:
+        plan.status === SeatingPlanStatus.VALIDATED ? stripFallbackNotice(stored.filter((v) => v.type !== 'DIAGONAL_SAME_PAPER')) : [],
       fallback_reason: fallbackNotice ? (fallbackNotice.fallback_reason as string) : undefined,
     };
   }

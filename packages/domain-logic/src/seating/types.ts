@@ -1,8 +1,8 @@
 /**
- * The four supported strategies. Sequential fills in roster order; the other three round-robin by
- * subject, by batch, or by both so neighbouring seats differ.
+ * The three supported strategies. Sequential fills in roll-number order; Alternate Subject keeps papers apart first
+ * and batches second; Alternate Batch keeps batches apart first and papers second.
  */
-export type SeatingStrategyName = 'SEQUENTIAL' | 'ALTERNATE_SUBJECT' | 'ALTERNATE_BATCH' | 'SUBJECT_BATCH_MIX';
+export type SeatingStrategyName = 'SEQUENTIAL' | 'ALTERNATE_SUBJECT' | 'ALTERNATE_BATCH';
 
 export interface SeatInput {
   id: string;
@@ -43,11 +43,6 @@ export interface GenerateSeatingInput {
    * Seed for the roll-number spread's tie-breaking — same seed + same inputs ⇒ identical output.
    */
   seed?: string;
-  /**
-   * Leave every second COLUMN of the room empty (columns 1st, 3rd, 5th... are used) so no student has a
-   * side neighbour. Capacity permitting — students that no longer fit come back in `unseated`.
-   */
-  skipAlternateColumns?: boolean;
 }
 
 /**
@@ -110,9 +105,23 @@ export interface ValidateSeatingInput {
   separationPairs?: [string, string][];
 }
 
+/**
+ * Two students sitting the same paper corner to corner (diagonal neighbours). Informational only: NOT a soft
+ * violation and NOT part of the score (the score covers side-by-side and front/back), but the placement avoids it
+ * when it can, so it is reported for rooms with more than one paper.
+ */
+export interface DiagonalNote {
+  type: 'DIAGONAL_SAME_PAPER';
+  message: string;
+  seatIdA: string;
+  seatIdB: string;
+}
+
 export interface ValidateSeatingResult {
   hardViolations: HardViolation[];
   softViolations: SoftViolation[];
+  /** Same-paper diagonal pairs (rooms with 2+ papers only). Not counted in `softConstraintScore`. */
+  diagonalNotes: DiagonalNote[];
   /** 1 - (violating adjacent pairs / total occupied-adjacent pairs), clamped [0,1]; 1 when there are no adjacent occupied pairs to violate. */
   softConstraintScore: number;
 }

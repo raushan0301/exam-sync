@@ -1,4 +1,4 @@
-import { generateSingleSubjectSpread, keepAlternateColumns } from './single-subject-spread';
+import { generateSingleSubjectSpread } from './single-subject-spread';
 import { SeatInput, StudentToSeatInput } from './types';
 
 function seat(id: string, rowIndex: number, colIndex: number): SeatInput {
@@ -41,13 +41,6 @@ describe('generateSingleSubjectSpread — one-subject rooms', () => {
     const { assignments } = generateSingleSubjectSpread(seats, students, 'seed');
 
     expect(assignments.map((a) => a.seatId).sort()).toEqual(['S0', 'S1', 'S2']); // A1, A2, A3
-  });
-
-  it('with empty columns kept, packs into the nearest kept seats (A1, A3, A5...), not A1 and A7', () => {
-    const kept = keepAlternateColumns(grid(6, 7)); // columns 0,2,4,6
-    const { assignments } = generateSingleSubjectSpread(kept, [student('s1', 'A', '1'), student('s2', 'A', '2')], 'seed');
-
-    expect(assignments.map((a) => a.seatId).sort()).toEqual(['S0', 'S2']); // A1 and A3
   });
 
   it('one batch, full 10x10 room: consecutive roll numbers never sit side by side, front/back or diagonally', () => {
@@ -105,16 +98,5 @@ describe('generateSingleSubjectSpread — batches alternate first', () => {
     const { assignments } = generateSingleSubjectSpread(seats, students, 'seed');
 
     expect(sameBatchNeighbours(seats, students, assignments)).toBe(0);
-  });
-});
-
-describe('keepAlternateColumns', () => {
-  it('keeps the 1st, 3rd, 5th... columns that actually have seats', () => {
-    expect(keepAlternateColumns(grid(2, 5)).map((s) => s.colIndex)).toEqual([0, 2, 4, 0, 2, 4]);
-  });
-
-  it('counts columns by rank, so a room with a missing column still alternates', () => {
-    const seats = [seat('a', 0, 0), seat('b', 0, 2), seat('c', 0, 3)];
-    expect(keepAlternateColumns(seats).map((s) => s.id)).toEqual(['a', 'c']);
   });
 });

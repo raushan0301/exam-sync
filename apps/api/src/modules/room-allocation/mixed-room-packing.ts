@@ -86,20 +86,18 @@ function apportion(amount: number, weights: number[]): number[] {
 }
 
 /**
- * Orders one quiz's roster so that ANY run of consecutive students holds every batch in proportion to its size: student
- * i of a batch of n sits at position (i + ½) / n, and the list is sorted by that. Rooms take consecutive runs of this
- * list, so each room gets its share of every batch instead of whichever batches the old id order happened to bunch
- * together — seating can only mix the batches a room was given. Deterministic: batches by id, students by roll number
- * then id.
+ * Orders one quiz's roster ROLL-NUMBER-WISE, class by class: every student of a class (batch) together, in roll-number
+ * order, the classes one after another (a class's place is set by its lowest roll number). Rooms take consecutive runs
+ * of this list, so a class sits in one room — or, when it doesn't fit, continues in the next room — and students with
+ * nearby roll numbers end up in the same room. Roll numbers compare naturally ("CS2" before "CS10"). Deterministic:
+ * ties by batch id, then student id.
  */
-export function interleaveByBatch<T extends { studentId: string; batchId: string; rollNumber?: string }>(roster: T[]): T[] {
+export function orderByClassAndRoll<T extends { studentId: string; batchId: string; rollNumber?: string }>(roster: T[]): T[] {
+  const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+  const byRoll = (a: T, b: T) => natural(a.rollNumber ?? '', b.rollNumber ?? '') || a.studentId.localeCompare(b.studentId);
   const byBatch = new Map<string, T[]>();
   for (const s of roster) byBatch.set(s.batchId, [...(byBatch.get(s.batchId) ?? []), s]);
-  const keyed: { s: T; key: number; batchId: string }[] = [];
-  for (const [batchId, list] of byBatch) {
-    list.sort((a, b) => (a.rollNumber ?? '').localeCompare(b.rollNumber ?? '') || a.studentId.localeCompare(b.studentId));
-    list.forEach((s, i) => keyed.push({ s, key: (i + 0.5) / list.length, batchId }));
-  }
-  keyed.sort((a, b) => a.key - b.key || a.batchId.localeCompare(b.batchId));
-  return keyed.map((k) => k.s);
+  const classes = [...byBatch.entries()].map(([batchId, list]) => ({ batchId, list: list.sort(byRoll) }));
+  classes.sort((a, b) => byRoll(a.list[0], b.list[0]) || a.batchId.localeCompare(b.batchId));
+  return classes.flatMap((c) => c.list);
 }

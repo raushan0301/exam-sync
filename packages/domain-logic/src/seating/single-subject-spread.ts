@@ -158,8 +158,3 @@ function rankMap(values: number[]): Map<number, number> {
   return new Map(distinct.map((v, i) => [v, i]));
 }
 
-/** The seats left after skipping every second column (1st, 3rd, 5th...), counted among columns that actually have seats. */
-export function keepAlternateColumns<T extends { colIndex: number }>(seats: T[]): T[] {
-  const rank = rankMap(seats.map((s) => s.colIndex));
-  return seats.filter((s) => rank.get(s.colIndex)! % 2 === 0);
-}

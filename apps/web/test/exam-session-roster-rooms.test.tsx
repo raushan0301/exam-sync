@@ -397,7 +397,6 @@ describe('Room request + admin approval', () => {
     const { unmount } = renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
     await screen.findByRole('heading', { level: 1, name: 'Midterm Session' });
-    await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await screen.findByText(/Fewest Classes/i);
     expect(screen.getByTestId('capacity-meter')).toHaveTextContent(/20 students need seats · 20 of 20 covered/);
     await userEvent.click(screen.getByRole('button', { name: /send request to admin/i }));
@@ -451,9 +450,7 @@ describe('Room request + admin approval', () => {
 
     expect(await screen.findByText(/room request sent back by admin/i)).toBeInTheDocument();
     expect(screen.getByText(/projector maintenance/i)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/no — use every column/i)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /edit and resend/i }));
-    await userEvent.click(await screen.findByLabelText(/no — use every column/i));
     await screen.findByText(/Fewest Classes/i);
     expect(screen.getByRole('button', { name: /resend request to admin/i })).toBeEnabled();
     expect(screen.queryByRole('button', { name: /edit and resend/i })).not.toBeInTheDocument();

@@ -187,10 +187,12 @@ describe('validateSeating — pure, independent re-scan (ADR-004)', () => {
     });
 
     it('reports BATCH_ADJACENCY and QUIZ_ADJACENCY independently from SUBJECT_ADJACENCY', () => {
-      const students = [student('s1', 'q-same', 'DBMS', 'batch-same'), student('s2', 'q-same', 'OS', 'batch-same')];
+      // A third student from another batch, so the room has more than one batch and "same batch" counts.
+      const students = [student('s1', 'q-same', 'DBMS', 'batch-same'), student('s2', 'q-same', 'OS', 'batch-same'), student('s3', 'q-other', 'CN', 'batch-other')];
       const assignments = [
         { seatId: 'A1', studentId: 's1', quizId: 'q-same' },
         { seatId: 'A2', studentId: 's2', quizId: 'q-same' },
+        { seatId: 'B2', studentId: 's3', quizId: 'q-other' },
       ];
 
       const result = validateSeating({ seats: grid2x2, assignments, students });
@@ -300,5 +302,58 @@ describe('validateSeating — pure, independent re-scan (ADR-004)', () => {
       expect(results[0]).toEqual(results[1]);
       expect(results[1]).toEqual(results[2]);
     });
+  });
+});
+
+describe('validateSeating — diagonal notes (informational, not scored)', () => {
+  it('reports same-paper students corner to corner, once per pair, without changing the score', () => {
+    // D N        D and D corner to corner (A1–B2); N and N corner to corner (A2–B1); nobody shares a paper side by side.
+    // N D
+    const students = [student('s1', 'qD', 'D', 'b1'), student('s2', 'qN', 'N', 'b2'), student('s3', 'qN', 'N', 'b3'), student('s4', 'qD', 'D', 'b4')];
+    const result = validateSeating({
+      seats: grid2x2,
+      students,
+      assignments: [
+        { seatId: 'A1', studentId: 's1', quizId: 'qD' },
+        { seatId: 'A2', studentId: 's2', quizId: 'qN' },
+        { seatId: 'B1', studentId: 's3', quizId: 'qN' },
+        { seatId: 'B2', studentId: 's4', quizId: 'qD' },
+      ],
+    });
+    expect(result.softViolations).toEqual([]);
+    expect(result.softConstraintScore).toBe(1);
+    expect(result.diagonalNotes.map((n) => [n.seatIdA, n.seatIdB].sort().join('-')).sort()).toEqual(['A1-B2', 'A2-B1']);
+    expect(result.diagonalNotes.every((n) => n.type === 'DIAGONAL_SAME_PAPER')).toBe(true);
+  });
+
+  it('says nothing for a one-paper room (every diagonal would share the paper)', () => {
+    const students = ['s1', 's2', 's3', 's4'].map((id) => student(id, 'qD', 'D', 'b1'));
+    const result = validateSeating({
+      seats: grid2x2,
+      students,
+      assignments: [
+        { seatId: 'A1', studentId: 's1', quizId: 'qD' },
+        { seatId: 'B2', studentId: 's2', quizId: 'qD' },
+        { seatId: 'A2', studentId: 's3', quizId: 'qD' },
+        { seatId: 'B1', studentId: 's4', quizId: 'qD' },
+      ],
+    });
+    expect(result.diagonalNotes).toEqual([]);
+  });
+});
+
+describe('validateSeating — one batch in a mixed-paper room', () => {
+  it('does not count "same batch" when the whole room is one batch (it cannot be avoided)', () => {
+    const students = [student('s1', 'qD', 'D', 'b1'), student('s2', 'qN', 'N', 'b1')];
+    const result = validateSeating({
+      seats: grid2x2,
+      students,
+      assignments: [
+        { seatId: 'A1', studentId: 's1', quizId: 'qD' },
+        { seatId: 'A2', studentId: 's2', quizId: 'qN' },
+      ],
+    });
+    expect(result.softViolations).toEqual([]);
+    expect(result.softConstraintScore).toBe(1);
   });
 });

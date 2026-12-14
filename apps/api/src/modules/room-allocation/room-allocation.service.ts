@@ -1,5 +1,5 @@
 import { copySharedRoomInvigilators } from './shared-room-invigilators';
-import { interleaveByBatch, packMixed } from './mixed-room-packing';
+import { orderByClassAndRoll, packMixed } from './mixed-room-packing';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ExamSession,
@@ -45,7 +45,7 @@ export interface RoomAvailabilityRow {
   reason?: string;
   /** Other approved quizzes already holding seats in this room at this time — the room is shared, not full. */
   sharedWith?: SharedHold[];
-  /** Usable seats with nobody else in the room (every second column only, when empty columns are planned). */
+  /** Usable seats with nobody else in the room. */
   fullSeats?: number;
   /** Seats still free for this request: `fullSeats` minus seats other exams use at an overlapping time. */
   freeSeats?: number;
@@ -176,7 +176,6 @@ export class RoomAllocationService {
           backupRoomId: dto.backup_room_id ?? null,
           roomAllocationStrategy: dto.strategy ?? null,
           roomRejectionReason: null,
-          ...(dto.empty_columns !== undefined ? { emptyColumnsPlanned: dto.empty_columns } : {}),
           version: { increment: 1 },
         },
       });
@@ -242,7 +241,6 @@ export class RoomAllocationService {
       session.sessionDate,
       session.startTime,
       session.endTime,
-      session.emptyColumnsPlanned === true,
     );
     return { ...preview, requesterName: owner?.createdByAdmin?.faculty?.name ?? null, totalStudents };
   }
@@ -317,7 +315,6 @@ export class RoomAllocationService {
       sessionDate,
       startTime,
       endTime,
-      quiz.emptyColumnsPlanned === true,
     );
     return { ...roomPreview, studentConflicts };
   }
@@ -332,7 +329,6 @@ export class RoomAllocationService {
     sessionDate: Date,
     startTime: Date,
     endTime: Date,
-    emptyColumns = false,
   ): Promise<RoomAvailabilityPreview> {
     const allIds = backupRoomId ? [...requestedRoomIds, backupRoomId] : requestedRoomIds;
     const rooms = await this.prisma.room.findMany({ where: { id: { in: allIds } } });
@@ -375,7 +371,7 @@ export class RoomAllocationService {
 
     // "N of M seats free": the room may have shrunk since it was requested because other exams now use some of its seats.
     const window = { date: sessionDate, start: startTime, end: endTime };
-    const usable = await this.roomHolds.usableSeatCounts(this.prisma, allIds, emptyColumns);
+    const usable = await this.roomHolds.usableSeatCounts(this.prisma, allIds);
     const heldByOthers = await this.roomHolds.heldSeatsByRoom(this.prisma, allIds, window, ownQuizIds, excludeExamSessionId);
 
     const toRow = (roomId: string): RoomAvailabilityRow => {
@@ -455,7 +451,6 @@ export class RoomAllocationService {
         backupRoomId: dto.backup_room_id ?? null,
         // Whether the backup is locked too once approved; the faculty picks, an ADMIN may change it while reviewing.
         backupRoomLocked: dto.backup_room_id ? (dto.backup_locked ?? quiz.backupRoomLocked) : false,
-        emptyColumnsPlanned: dto.empty_columns ?? quiz.emptyColumnsPlanned,
         roomAllocationStrategy: dto.strategy ?? null,
         // A FACULTY resubmission supersedes whatever the admin last said
         // about the OLD request — only an ADMIN's own edit sets a note.
@@ -751,9 +746,9 @@ export class RoomAllocationService {
           ),
         });
 
-        // Record exactly which students each room gets, every batch spread evenly over the quiz's rooms (a room cut from
-        // an id-ordered list could get one batch only, and seating can only mix the batches its room was given). Seating
-        // then uses these lists rather than re-deriving a slice; sessions allocated before this keep the old derivation.
+        // Record exactly which students each room gets: class by class in roll-number order, rooms in room-number order,
+        // so nearby roll numbers share a room or continue in the next one. Seating then uses these lists rather than
+        // re-deriving a slice; sessions allocated before this keep what they were given.
         await this.recordRoomMembers(tx, examSessionId, createdRooms, placementsByRoom);
 
         // A room shared with another exam has one invigilator: whoever already watches it watches this exam too.
@@ -762,12 +757,6 @@ export class RoomAllocationService {
         // The real booking now exists, so the seats held for these quizzes have done their job.
         await this.roomHolds.consumeForQuizzes(tx, sessionQuizIds);
 
-        // The "empty columns?" answer given when rooms were requested becomes the seating default: any "yes" wins,
-        // "no" when every quiz said no, left unset when nobody was asked.
-        const planned = await tx.quiz.findMany({ where: { id: { in: sessionQuizIds } }, select: { emptyColumnsPlanned: true } });
-        const answers = planned.map((q) => q.emptyColumnsPlanned).filter((a): a is boolean => a !== null);
-        const emptyColumnsPlanned = session.emptyColumnsPlanned ?? (answers.length === 0 ? null : answers.some(Boolean));
-
         const updated = await tx.examSession.update({
           where: { id: examSessionId },
           data: {
@@ -775,7 +764,6 @@ export class RoomAllocationService {
             requestedRoomIds: [],
             backupRoomId: null,
             roomRejectionReason: null,
-            emptyColumnsPlanned,
             version: { increment: 1 },
           },
         });
@@ -898,7 +886,10 @@ export class RoomAllocationService {
   }
 
   /** `quiz_student_assignment` rows grouped by quiz (== subject), sorted largest-first for Best-Fit Decreasing. */
-  /** Hands each quiz's batch-interleaved roster out to its rooms, in room order, as `ExamSessionRoomStudent` rows. */
+  /**
+   * Hands each quiz's roster — class by class, in roll-number order — out to its rooms as `ExamSessionRoomStudent` rows.
+   * Rooms are filled in room-number order (building, then room number), so the next roll numbers go to the next room.
+   */
   private async recordRoomMembers(
     tx: Prisma.TransactionClient,
     examSessionId: string,
@@ -914,10 +905,21 @@ export class RoomAllocationService {
     for (const a of sitting) {
       byQuiz.set(a.quizId, [...(byQuiz.get(a.quizId) ?? []), { studentId: a.studentId, batchId: a.student.batchId, rollNumber: a.student.rollNumber }]);
     }
-    for (const [quizId, roster] of byQuiz) queues.set(quizId, interleaveByBatch(roster));
+    for (const [quizId, roster] of byQuiz) queues.set(quizId, orderByClassAndRoll(roster));
+
+    const roomInfo = await tx.room.findMany({
+      where: { id: { in: rooms.map((r) => r.roomId) } },
+      select: { id: true, building: true, roomNumber: true },
+    });
+    const label = new Map(roomInfo.map((r) => [r.id, `${r.building}\u0000${r.roomNumber}`]));
+    const inRoomOrder = [...rooms].sort(
+      (a, b) =>
+        (label.get(a.roomId) ?? '').localeCompare(label.get(b.roomId) ?? '', undefined, { numeric: true }) ||
+        a.roomId.localeCompare(b.roomId),
+    );
 
     const rows: { examSessionRoomId: string; quizId: string; studentId: string }[] = [];
-    for (const room of rooms) {
+    for (const room of inRoomOrder) {
       for (const p of placementsByRoom.get(room.roomId) ?? []) {
         const queue = queues.get(p.quizId) ?? [];
         if (queue.length < p.count) {

@@ -31,10 +31,6 @@ export class RequestRoomsDto {
   @IsBoolean()
   backup_locked?: boolean;
 
-  /** Answer to "leave every second seat column empty?" — sizes the rooms and becomes the seating default. */
-  @IsOptional()
-  @IsBoolean()
-  empty_columns?: boolean;
 
   /** ADMIN only — a short note explaining an adjustment (room swap, backup removed), shown back to the faculty. Ignored when the caller is FACULTY. */
   @IsOptional()

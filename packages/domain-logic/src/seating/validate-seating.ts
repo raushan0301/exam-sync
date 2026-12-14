@@ -1,4 +1,5 @@
 import {
+  DiagonalNote,
   HardViolation,
   SeatAssignment,
   SeatInput,
@@ -130,7 +131,40 @@ export function validateSeating(input: ValidateSeatingInput): ValidateSeatingRes
     rosterByStudentId,
   );
 
-  return { hardViolations, softViolations, softConstraintScore };
+  const diagonalNotes = computeDiagonalNotes(input.assignments, seatsById);
+
+  return { hardViolations, softViolations, softConstraintScore, diagonalNotes };
+}
+
+/**
+ * Same-paper students corner to corner (row ±1 AND column ±1). Only for rooms with 2+ papers — in a one-paper room
+ * every diagonal neighbour shares the paper, so it would say nothing. Informational; never part of the score.
+ */
+function computeDiagonalNotes(assignments: SeatAssignment[], seatsById: Map<string, SeatInput>): DiagonalNote[] {
+  if (new Set(assignments.map((a) => a.quizId)).size <= 1) return [];
+  const atPosition = new Map<string, SeatAssignment>();
+  for (const a of assignments) {
+    const seat = seatsById.get(a.seatId);
+    if (seat) atPosition.set(`${seat.rowIndex}:${seat.colIndex}`, a);
+  }
+  const notes: DiagonalNote[] = [];
+  for (const a of assignments) {
+    const seat = seatsById.get(a.seatId);
+    if (!seat) continue;
+    // Look only at the row behind, so each pair is reported once.
+    for (const dc of [-1, 1]) {
+      const b = atPosition.get(`${seat.rowIndex + 1}:${seat.colIndex + dc}`);
+      if (b && b.quizId === a.quizId) {
+        notes.push({
+          type: 'DIAGONAL_SAME_PAPER',
+          seatIdA: a.seatId,
+          seatIdB: b.seatId,
+          message: `Seats "${a.seatId}" and "${b.seatId}" are corner to corner and both hold quiz "${a.quizId}".`,
+        });
+      }
+    }
+  }
+  return notes;
 }
 
 function groupCount<T>(items: T[], keyOf: (item: T) => string): Map<string, number> {
@@ -167,6 +201,8 @@ function computeSoftViolations(
   // the arrangement, so judge it on batch and roll-number spread instead.
   const roster = [...rosterByStudentId.values()];
   const singleSubject = new Set(roster.map((s) => s.subjectId)).size <= 1;
+  // One batch in the room: "same batch neighbour" is unavoidable there too, so it is not counted.
+  const singleBatch = new Set(roster.map((s) => s.batchId)).size <= 1;
   const rankById = new Map<string, number>();
   const perBatch = new Map<string, number>();
   [...roster]
@@ -228,7 +264,7 @@ function computeSoftViolations(
           message: `Adjacent seats "${seatIdA}" and "${seatIdB}" both hold students of subject "${studentA.subjectId}".`,
         });
       }
-      if (studentA.batchId === studentB.batchId) {
+      if (!singleBatch && studentA.batchId === studentB.batchId) {
         softViolations.push({
           type: 'BATCH_ADJACENCY',
           seatIdA,

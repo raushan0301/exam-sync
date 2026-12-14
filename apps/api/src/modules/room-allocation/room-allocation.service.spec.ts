@@ -336,7 +336,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       expect(calls.every((c: any) => c.quizId === 'quiz-1')).toBe(true);
     });
 
-    it('records each room\'s exact students, every batch spread over both rooms (not batch A in one, batch B in the other)', async () => {
+    it('records each room\'s exact students class by class in roll-number order: batch A fills the first room, batch B the next', async () => {
       examSessionsService.findById.mockResolvedValue(draftLikeSession);
       mockGroups([{ quizId: 'quiz-1', count: 80 }]); // 40 in batch A, then 40 in batch B
       mockLockedRooms(['room-a', 'room-b']);
@@ -348,10 +348,10 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       const rows: { examSessionRoomId: string; studentId: string }[] = prisma.__tx.examSessionRoomStudent.createMany.mock.calls[0][0].data;
       expect(new Set(rows.map((r) => r.studentId)).size).toBe(80); // everyone, once
       const batchOf = (id: string) => (Number(id.split('-s')[1]) < 40 ? 'A' : 'B');
-      for (const room of ['esr-room-a', 'esr-room-b']) {
+      for (const [room, batch] of [['esr-room-a', 'A'], ['esr-room-b', 'B']]) {
         const mine = rows.filter((r) => r.examSessionRoomId === room);
         expect(mine).toHaveLength(40);
-        expect(mine.filter((r) => batchOf(r.studentId) === 'A')).toHaveLength(20);
+        expect(mine.every((r) => batchOf(r.studentId) === batch)).toBe(true);
       }
     });
   });
@@ -387,20 +387,6 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
         { date: draftLikeSession.sessionDate, start: draftLikeSession.startTime, end: draftLikeSession.endTime },
         ['quiz-a'], // this session's own quiz is excluded from "held by others"
         's1', // and so is this session's own allocation
-      );
-    });
-
-    it('uses the empty-columns answer given at request time as the session\'s seating default (any yes wins)', async () => {
-      readySession();
-      mockGroups([{ quizId: 'quiz-a', count: 10 }, { quizId: 'quiz-b', count: 5 }]);
-      mockLockedRooms(['room-1']);
-      mockSeatCounts({ 'room-1': 100 });
-      prisma.__tx.quiz.findMany.mockResolvedValue([{ emptyColumnsPlanned: false }, { emptyColumnsPlanned: true }]);
-
-      await service.allocate('s1', { room_ids: ['room-1'] }, admin);
-
-      expect(prisma.__tx.examSession.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ emptyColumnsPlanned: true }) }),
       );
     });
   });
@@ -573,7 +559,6 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
           requestedRoomIds: [],
           backupRoomId: null,
           roomRejectionReason: null,
-          emptyColumnsPlanned: null,
           version: { increment: 1 },
         },
       });
@@ -935,7 +920,6 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
         requestedRoomIds: ['room-1'],
         backupRoomId: null,
         roomAllocationStrategy: 'FEWEST_ROOMS',
-        emptyColumnsPlanned: true,
         preferredDate: new Date('2026-05-01T00:00:00Z'),
         preferredTime: new Date('1970-01-01T10:00:00Z'),
         durationMinutes: 60,
@@ -948,7 +932,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       const [row] = (await service.getQuizRoomConflicts('q1', admin)).requestedRooms;
 
       expect(row).toMatchObject({ fullSeats: 42, freeSeats: 3 });
-      expect(roomHolds.usableSeatCounts).toHaveBeenCalledWith(expect.anything(), ['room-1'], true);
+      expect(roomHolds.usableSeatCounts).toHaveBeenCalledWith(expect.anything(), ['room-1']);
       expect(roomHolds.heldSeatsByRoom).toHaveBeenCalledWith(expect.anything(), ['room-1'], expect.anything(), ['q1'], expect.any(String));
     });
 

@@ -126,8 +126,8 @@ Notifications: `SUSPENSION_REQUESTED` → every ADMIN; `SUSPENSION_APPROVED` / `
 
 | Method | Endpoint | Auth | Notes |
 |---|---|---|---|
-| GET | `/quizzes/{id}/rooms/suggest` | FACULTY (owner) | quiz-stage plan, sized by the declared student count and preferred slot. Query `empty_columns=true` sizes rooms by usable seats only (every second column left empty) |
-| GET | `/exam-sessions/{id}/rooms/suggest` | FACULTY (owner) | session-stage plan, sized by the real assigned students; same `empty_columns` query |
+| GET | `/quizzes/{id}/rooms/suggest` | FACULTY (owner) | quiz-stage plan, sized by the declared student count and preferred slot |
+| GET | `/exam-sessions/{id}/rooms/suggest` | FACULTY (owner) | session-stage plan, sized by the real assigned students |
 
 Two strategies are returned (`FEWEST_ROOMS`, `BALANCED_SPREAD`; `SEQUENTIAL` is retired). Both use the default location rule: **one building if it fits** (the one needing the fewest rooms, then the fewest floors, then by name), **floors filled from the ground up one at a time**, and several buildings only when no single building is big enough (biggest first). Each result carries `location` and `spansBuildings`. When fewer rooms are possible by leaving the building/floor order, the result also carries an `alternative` ("fewest rooms overall") and the client must ask the person which they prefer — nothing is chosen for them. Only building and floor numbers are used; there is no notion of distance.
 
@@ -137,7 +137,7 @@ Approving a quiz (`POST /quizzes/{id}/approve`) **holds the seats** of its reque
 
 **Shared rooms are shown, not hidden.** Because holds count seats, a room another approved quiz already holds seats in is still offered, with the other quiz named: `sharedWith: [{ quizId, quizTitle, seats }]` on each room of `GET /quizzes/{id}/rooms/suggest` and `/exam-sessions/{id}/rooms/suggest` (`capacity` there is already the seats left), and on each row of `GET /quizzes/{id}/rooms/conflicts` and `/exam-sessions/{id}/rooms/preview` (the quiz being reviewed is left out). `GET /rooms/availability?date=` adds ranges with `source: 'SEAT_HOLD'`, `seats_held` and `quiz_titles` (holds with the same room and time are merged); they lapse by themselves once their window has passed.
 
-- `POST /quizzes/{id}/rooms/request` and `POST /exam-sessions/{id}/rooms/request` accept `backup_locked` (quiz only) and `empty_columns` (the "leave every second seat column empty?" answer; sizes rooms by usable seats and becomes the session's seating default).
+- `POST /quizzes/{id}/rooms/request` and `POST /exam-sessions/{id}/rooms/request` accept `backup_locked` (quiz only).
 - Suggestions and allocation treat seats held by *other* quizzes as unavailable.
 - **Released** (`RELEASED`, with a reason) when the session is created for a different date or time (`TIME_CHANGED`, faculty notified `ROOM_HOLD_RELEASED`) or the session is cancelled (`SESSION_CANCELLED`). **Consumed** when rooms are allocated to the session. A hold lapses by itself once its exam window has passed.
 - `POST /exam-sessions/{id}/rooms/allocate-preapproved`: a held main room that is unavailable at allocation is replaced by the quiz's backup room automatically; the faculty and every admin are notified (`BACKUP_ROOM_USED`).
@@ -170,8 +170,8 @@ A faculty owner asks for more rooms after seating has started (session `SEATING_
 
 | Method | Endpoint | Auth | Notes |
 |---|---|---|---|
-| GET | `/exam-sessions/{id}/rooms/extra` | FACULTY (owner) | shortfall for students outside finalized rooms (`studentsToPlace`, `fullSeats`, `usableSeats`, `seatsNeeded`, `trigger`), the nearest free rooms (same building and floor first, then the nearest floor, then other buildings), `pending`, `latestRejected`. Query `empty_columns=true|false` re-sizes for that answer |
-| POST | `/exam-sessions/{id}/room-requests` | FACULTY (owner) | `{room_ids[], reason (>=10 chars), empty_columns?}`. `409` when not in seating, one is pending, everything is finalized, or a room is already in the session |
+| GET | `/exam-sessions/{id}/rooms/extra` | FACULTY (owner) | shortfall for students outside finalized rooms (`studentsToPlace`, `fullSeats`, `seatsNeeded`, `trigger`), the nearest free rooms (same building and floor first, then the nearest floor, then other buildings), `pending`, `latestRejected` |
+| POST | `/exam-sessions/{id}/room-requests` | FACULTY (owner) | `{room_ids[], reason (>=10 chars)}`. `409` when not in seating, one is pending, everything is finalized, or a room is already in the session |
 | GET | `/room-requests` | ADMIN (all), FACULTY (own) | `status`, `exam_session_id`, cursor; each row carries labels, live availability of the asked rooms, current rooms with `finalized`, `studentsToPlace` |
 | GET | `/room-requests/{id}` | ADMIN, FACULTY (own) | plus `options` (free rooms an admin could swap in) |
 | POST | `/room-requests/{id}/cancel` | FACULTY (owner) | withdraw; locks freed |
@@ -190,7 +190,7 @@ Notifications: `ROOM_REQUEST_SUBMITTED` (every admin), `ROOM_REQUEST_APPROVED` /
 
 | Method | Endpoint | Auth | Notes |
 |---|---|---|---|
-| POST | `/exam-sessions/{id}/seating/generate` | ADMIN | body `{room_id, strategy, skip_alternate_columns?, constraints: {...}}` (`skip_alternate_columns: true` leaves every second column empty; 409 if the students no longer fit; same field on `/seating/regenerate`). One-subject rooms get a roll-number/batch/staggered-row spread, reported as `fallback_reason: SINGLE_SUBJECT_SPREAD`; **async**, `202 {job_id}`; idempotency-key required (EC-032) |
+| POST | `/exam-sessions/{id}/seating/generate` | ADMIN | body `{room_id, strategy, constraints: {...}}` (same body on `/seating/regenerate`). A room with spare seats is spread out automatically with even gaps. One-subject rooms get a roll-number/batch/staggered-row spread, reported as `fallback_reason: SINGLE_SUBJECT_SPREAD`; **async**, `202 {job_id}`; idempotency-key required (EC-032) |
 | GET | `/seating-jobs/{id}` | ADMIN | status + result summary (soft_constraint_score, violations) |
 | GET | `/seating-plans/{id}` | ADMIN, FACULTY (invigilating that room), STUDENT (own seat only, via `/students/{id}/schedule`) | full plan; student-facing view is filtered to their own row only |
 | POST | `/seating-plans/{id}/finalize` | ADMIN | `409` if HARD violations remain (BR-026) |

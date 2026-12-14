@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import type { SeatingAssignment } from '@/lib/queries/types';
+import { seatName } from '@/lib/seat-name';
 import { SeatGrid } from './SeatGrid';
 
 /** How one quiz (subject) is drawn: a light tint, its border/text colour, and a letter for colour-blind readers. */
@@ -54,7 +55,7 @@ export interface SeatPlanGridProps {
 
 /**
  * Seating review map: the room as seen from the front (a "Front / Board" bar), rows and columns numbered, each seat a
- * tile with its code and the roll number, tinted by subject with the subject's letter. Empty seats are dotted
+ * tile with the roll number and name (no seat code: the rulers give the row and seat number), tinted by subject with the subject's letter. Empty seats are dotted
  * outlines. Clicking a seat shows who sits there — read-only: there is no swap/reassign.
  */
 export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers, batchLabels }: SeatPlanGridProps) {
@@ -76,23 +77,23 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
       <SeatGrid
         seats={seats}
         size="tile"
-        frontLabel="Front / Board"
+        frontLabel="Board"
         renderSeat={(seat) => {
           if (!seat.isActive) return null;
           const a = bySeat.get(seat.id);
           const takenBy = a ? undefined : takenBySeat.get(seat.id);
+          const name = seatName(seat.rowIndex, seat.colIndex);
           const tile = 'flex h-full w-full flex-col justify-between rounded-md border px-1.5 py-1 text-left font-mono text-[12px] leading-tight';
           if (takenBy) {
             return (
               <div
                 role="img"
                 data-testid="seat-taken-by-other"
-                title={`Seat ${seat.seatLabel} — used by ${takenBy}`}
-                aria-label={`Seat ${seat.seatLabel}, used by another exam: ${takenBy}`}
-                className={`${tile} border-dashed border-neutral-400 bg-neutral-200 text-text-subtle`}
+                title={`${name} — used by ${takenBy}`}
+                aria-label={`${name}, used by another exam: ${takenBy}`}
+                className={`${tile.replace('justify-between', 'justify-center')} border-dashed border-neutral-400 bg-neutral-200 text-text-subtle`}
               >
-                <span className="font-semibold">{seat.seatLabel}</span>
-                <span className="truncate font-sans text-[11px]">{takenBy}</span>
+                <span className="line-clamp-2 font-sans text-[11px]">{takenBy}</span>
               </div>
             );
           }
@@ -100,11 +101,10 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
             return (
               <div
                 role="img"
-                aria-label={`Seat ${seat.seatLabel}, empty`}
-                title={`Seat ${seat.seatLabel}, empty`}
-                className={`${tile} border-dashed border-neutral-300 bg-surface text-text-subtle ${seat.isAccessible ? 'ring-2 ring-info-border' : ''}`}
+                aria-label={`${name}, empty`}
+                title={`${name}, empty`}
+                className={`${tile.replace('justify-between', 'justify-center')} items-center border-dashed border-neutral-300 bg-surface text-text-subtle ${seat.isAccessible ? 'ring-2 ring-info-border' : ''}`}
               >
-                <span className="font-semibold">{seat.seatLabel}</span>
                 <span className="font-sans text-[11px]">Empty</span>
               </div>
             );
@@ -114,18 +114,17 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
             <button
               type="button"
               onClick={() => setOpenSeatId(seat.id)}
-              title={`${a.student.name} · ${a.student.rollNumber} · ${a.quiz.title}${batchLabels?.get(a.student.batchId) ? ` · ${batchLabels.get(a.student.batchId)}` : ''}`}
-              aria-label={`Seat ${seat.seatLabel}, occupied by ${a.student.name} (${a.student.rollNumber}), ${a.quiz.title}`}
+              title={`${name} · ${a.student.name} · ${a.student.rollNumber} · ${a.quiz.title}${batchLabels?.get(a.student.batchId) ? ` · ${batchLabels.get(a.student.batchId)}` : ''}`}
+              aria-label={`${name}, occupied by ${a.student.name} (${a.student.rollNumber}), ${a.quiz.title}`}
               className={`${tile} cursor-pointer transition hover:-translate-y-px hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
                 openSeatId === seat.id ? 'ring-2 ring-neutral-900' : ''
               } ${seat.isAccessible ? 'outline outline-2 outline-offset-1 outline-info-border' : ''}`}
               style={{ backgroundColor: style.bg, borderColor: style.border, color: style.text }}
             >
-              <span className="flex items-center justify-between font-semibold">
-                <span>{seat.seatLabel}</span>
+              <span className="flex items-center justify-between gap-1 font-semibold">
+                <span className="truncate text-text">{a.student.rollNumber}</span>
                 <span aria-hidden="true">{style.letter}</span>
               </span>
-              <span className="truncate text-text">{a.student.rollNumber}</span>
               <span className="truncate font-sans text-[11px] text-text-muted" data-testid="seat-student-name">
                 {a.student.name}
               </span>
@@ -142,11 +141,11 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
       {openSeat && openAssignment && openStyle && (
         <div
           role="dialog"
-          aria-label={`Seat ${openSeat.seatLabel} details`}
+          aria-label={`${seatName(openSeat.rowIndex, openSeat.colIndex)} details`}
           className="w-fit min-w-56 rounded-lg border border-border bg-surface p-3 text-sm shadow-md"
         >
           <div className="mb-2 flex items-center justify-between gap-4">
-            <span className="font-mono font-semibold text-text">Seat {openSeat.seatLabel}</span>
+            <span className="font-semibold text-text">{seatName(openSeat.rowIndex, openSeat.colIndex)}</span>
             <button type="button" onClick={() => setOpenSeatId(null)} className="text-xs text-text-muted hover:text-text" aria-label="Close">
               Close
             </button>

@@ -15,6 +15,7 @@ import { useRoomSeats } from '@/lib/queries/useRoomSeats';
 import { useIncidents } from '@/lib/queries/useIncidents';
 import { mapError } from '@/lib/error-mapping';
 import type { Attendance, AttendanceOverviewRow, AttendanceStatus, ExamSessionRoom, SeatingAssignment, SeatingPlan } from '@/lib/queries/types';
+import { compareSeatLabels } from '@/lib/seat-name';
 
 /** One exam held in this room. The first one is the page's own session. */
 export interface RoomExam {
@@ -265,7 +266,7 @@ export function RoomAttendanceCard({
   const takenMap = useMemo(() => new Map(takenByOthers.map((t) => [t.seatId, t.quizTitle])), [takenByOthers]);
   const listRows = useMemo(() => {
     const rows = assignments.map((a) => ({ seatLabel: seatLabelById.get(a.seatId) ?? '—', assignment: a }));
-    rows.sort((x, y) => x.seatLabel.localeCompare(y.seatLabel, undefined, { numeric: true }));
+    rows.sort((x, y) => compareSeatLabels(x.seatLabel, y.seatLabel));
     return rows;
   }, [assignments, seatLabelById]);
 

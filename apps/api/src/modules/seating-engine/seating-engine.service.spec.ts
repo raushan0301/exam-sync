@@ -152,36 +152,6 @@ describe('SeatingEngineService — Phase 13 (generation/validation NestJS wiring
     });
   });
 
-  describe('generate — leave every second column empty (asked before generating)', () => {
-    it('409s up front, creating nothing, when the students no longer fit in the remaining columns', async () => {
-      mockSimpleCohort(); // 2 students; the 2 seats are in columns 0 and 1, so only 1 seat remains
-      examSessionsService.findById.mockResolvedValue(sessionInProgress);
-
-      await expect(
-        service.generate('s1', { room_id: 'room-1', strategy: 'SEQUENTIAL', skip_alternate_columns: true }, admin),
-      ).rejects.toThrow(/1 usable seats, but 2 students/);
-      expect(prisma.__tx.seatingPlan.create).not.toHaveBeenCalled();
-    });
-
-    it('seats students only in the kept columns when they fit', async () => {
-      mockSimpleCohort();
-      prisma.roomSeat.findMany.mockResolvedValue([
-        { id: 'seat-1', rowIndex: 0, colIndex: 0, isActive: true, isAccessible: false },
-        { id: 'seat-2', rowIndex: 0, colIndex: 1, isActive: true, isAccessible: false },
-        { id: 'seat-3', rowIndex: 0, colIndex: 2, isActive: true, isAccessible: false },
-      ]);
-      examSessionsService.findById.mockResolvedValue(sessionInProgress);
-      prisma.__tx.seatingPlan.create.mockResolvedValue({ id: 'plan-1', status: SeatingPlanStatus.DRAFT, strategy: 'SEQUENTIAL' });
-      prisma.__tx.seatingAssignment.findMany.mockResolvedValue([]);
-      prisma.__tx.seatingPlan.update.mockResolvedValue({ id: 'plan-1', status: SeatingPlanStatus.FAILED, strategy: 'SEQUENTIAL' });
-
-      await service.generate('s1', { room_id: 'room-1', strategy: 'SEQUENTIAL', skip_alternate_columns: true }, admin);
-
-      const seatedIds = prisma.__tx.seatingAssignment.createMany.mock.calls[0][0].data.map((a: any) => a.seatId).sort();
-      expect(seatedIds).toEqual(['seat-1', 'seat-3']);
-    });
-  });
-
   describe('rooms re-split after a "more rooms" request', () => {
     it('seats exactly the students recorded for the room, ignoring the derived per-quiz slicing', async () => {
       examSessionsService.findById.mockResolvedValue(sessionInProgress);
@@ -497,18 +467,6 @@ describe('SeatingEngineService — Phase 13 (generation/validation NestJS wiring
       });
       expect(result.seating_plan_id).toBe('plan-new');
       expect(result.status).toBe(SeatingPlanStatus.VALIDATED);
-    });
-
-    it('a refused regenerate (empty columns no longer fit) leaves the current plan in place', async () => {
-      mockSimpleCohort(); // 2 students, seats in columns 0 and 1 → 1 usable seat with every second column empty
-      examSessionsService.findById.mockResolvedValue(sessionInProgress);
-      prisma.seatingPlan.findFirst.mockResolvedValue({ id: 'plan-old', status: SeatingPlanStatus.VALIDATED, strategy: 'SEQUENTIAL' });
-
-      await expect(
-        service.regenerate('s1', { room_id: 'room-1', strategy: 'SEQUENTIAL', skip_alternate_columns: true }, admin),
-      ).rejects.toThrow(/1 usable seats, but 2 students/);
-      expect(prisma.__tx.seatingPlan.update).not.toHaveBeenCalled();
-      expect(prisma.__tx.seatingPlan.create).not.toHaveBeenCalled();
     });
 
     it('409s if the room\'s plan is already FINALIZED', async () => {

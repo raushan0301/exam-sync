@@ -1,3 +1,4 @@
+import { seatNameFromLabel } from '../../common/seat-name';
 import { Injectable } from '@nestjs/common';
 import { AuditAction, AuditLog } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
@@ -177,7 +178,7 @@ export class AuditLogsService {
     add('RoomSeat', async (x) =>
       (await p.roomSeat.findMany({ ...ids(x), select: { id: true, seatLabel: true, room: { select: { roomNumber: true } } } })).map((r) => ({
         id: r.id,
-        label: `Room ${r.room.roomNumber} · seat ${r.seatLabel}`,
+        label: `Room ${r.room.roomNumber} · ${seatNameFromLabel(r.seatLabel)}`,
       })),
     );
     add('RoomAvailability', async (x) =>

@@ -92,18 +92,6 @@ describe('RoomSuggestionService — building/floor rule, retired Sequential, emp
     expect(result.strategies.every((s) => s.alternative === undefined)).toBe(true);
   });
 
-  it('counts only the usable seats when empty columns are planned', async () => {
-    const full = await service.suggestForQuiz('q1', faculty, false);
-    const spaced = await service.suggestForQuiz('q1', faculty, true);
-
-    expect(full.emptyColumns).toBe(false);
-    expect(spaced.emptyColumns).toBe(true);
-    const capacityOf = (r: typeof full, id: string) => r.allRooms.find((x) => x.roomId === id)?.capacity;
-    expect(capacityOf(full, 'r1')).toBe(25);
-    expect(capacityOf(spaced, 'r1')).toBe(15); // columns 0,2,4 of 5 -> 3 of 5 columns kept
-    expect(capacityOf(spaced, 'r4')).toBe(20); // 4 of 8 columns kept
-  });
-
   it('reports a shortfall when even every room is not enough', async () => {
     quizzesService.findById.mockResolvedValue({ ...quiz, studentCount: 500 });
     expect((await service.suggestForQuiz('q1', faculty)).shortfall).toBe(true);

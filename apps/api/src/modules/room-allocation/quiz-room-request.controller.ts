@@ -27,10 +27,9 @@ export class QuizRoomRequestController {
   @Get(':id/rooms/suggest')
   suggest(
     @Param('id') id: string,
-    @Query('empty_columns') emptyColumns: string | undefined,
     @CurrentUser() actor: AuthenticatedUser,
   ) {
-    return this.roomSuggestionService.suggestForQuiz(id, actor, emptyColumns === 'true');
+    return this.roomSuggestionService.suggestForQuiz(id, actor);
   }
 
   /** FACULTY (ownership-gated, DRAFT/REJECTED) or ADMIN (unscoped, additionally while SUBMITTED — swapping an unavailable room during review) — saves the chosen room set + optional backup room onto the quiz. */

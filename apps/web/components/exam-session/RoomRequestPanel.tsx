@@ -6,8 +6,8 @@ import { AlertTriangle, Hourglass, MessageSquareWarning, Send } from 'lucide-rea
 import { Card, Button, Alert, SkeletonText, ErrorState } from '@/components/ui';
 import { HeaderChip, SectionCard } from './SectionCard';
 import { RoomPicker, unavailableRoomIds } from '@/components/rooms/RoomPicker';
-import { EmptyColumnsQuestion, RoomSuggestionCards, roomStrategyLabel } from '@/components/rooms/RoomSuggestionCards';
-import type { EmptyColumnsAnswer, LocationChoice } from '@/components/rooms/RoomSuggestionCards';
+import { RoomSuggestionCards, roomStrategyLabel } from '@/components/rooms/RoomSuggestionCards';
+import type { LocationChoice } from '@/components/rooms/RoomSuggestionCards';
 import { useRoomSuggestions } from '@/lib/queries/useRoomSuggestions';
 import { useRequestRooms, useAllocatePreApprovedRooms } from '@/lib/mutations/useRoomAllocationMutations';
 import { mapError } from '@/lib/error-mapping';
@@ -37,11 +37,9 @@ export interface RoomRequestPanelProps {
  */
 export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanelProps) {
   const canRequest = session.status === 'ASSIGNING_STUDENTS' && !readOnly;
-  const [emptyColumns, setEmptyColumns] = useState<EmptyColumnsAnswer>('unset');
   const [locationChoice, setLocationChoice] = useState<LocationChoice | null>(null);
   const hasApprovedRooms = session.quizzes.length > 0 && session.quizzes.every((q) => (q.requestedRoomIds ?? []).length > 0);
-  // The approved-room shortcut still needs the room list for display (columns do not matter there); the suggestion builder asks first.
-  const suggestionsQuery = useRoomSuggestions(session.id, canRequest && (hasApprovedRooms || emptyColumns !== 'unset'), emptyColumns === 'yes');
+  const suggestionsQuery = useRoomSuggestions(session.id, canRequest);
   const requestMutation = useRequestRooms(session.id);
   const allocatePreApprovedMutation = useAllocatePreApprovedRooms(session.id);
 
@@ -100,7 +98,6 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
       await requestMutation.mutateAsync({
         room_ids: roomIds,
         backup_room_id: backupRoomId || undefined,
-        empty_columns: emptyColumns === 'yes',
         strategy: selectedStrategy ?? undefined,
       });
     } catch {
@@ -204,16 +201,9 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
     );
   }
 
-  const emptyColumnsQuestion = <EmptyColumnsQuestion name={`session-empty-columns-${session.id}`} value={emptyColumns} onChange={setEmptyColumns} />;
-
-  if (emptyColumns === 'unset') {
-    return card(emptyColumnsQuestion);
-  }
-
   if (suggestionsQuery.isLoading) {
     return card(
       <>
-        {emptyColumnsQuestion}
         <Card padding="dense">
           <SkeletonText lines={4} />
         </Card>
@@ -225,7 +215,6 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
     const mapped = mapError(suggestionsQuery.error);
     return card(
       <>
-        {emptyColumnsQuestion}
         <ErrorState title="Couldn't load room suggestions" description={mapped.description} onRetry={() => suggestionsQuery.refetch()} />
       </>,
     );
@@ -244,7 +233,6 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
 
   return card(
     <>
-      {emptyColumnsQuestion}
 
       <p className="text-sm text-text-muted">
         {data.totalStudents} student{data.totalStudents === 1 ? '' : 's'} assigned to this session · {data.availableRoomCount} room

@@ -15,6 +15,7 @@ import { mapError } from '@/lib/error-mapping';
 import { useNow } from '@/lib/useNow';
 import { attendanceResult, detainReasonText, examHref, examKey, formatExamDate, monthLabel, splitSchedule, timeRange } from '@/lib/student-exams';
 import type { StudentScheduleEntry } from '@/lib/queries/types';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 function groupByMonth(entries: StudentScheduleEntry[]) {
   const out: { label: string; items: StudentScheduleEntry[] }[] = [];
@@ -54,7 +55,7 @@ function Summary({ entries }: { entries: StudentScheduleEntry[] }) {
 }
 
 function PastCard({ entry }: { entry: StudentScheduleEntry }) {
-  const where = entry.room && entry.seatLabel ? `${entry.room.roomNumber} · ${entry.seatLabel}` : '—';
+  const where = entry.room && entry.seatLabel ? `${entry.room.roomNumber} · ${seatNameFromLabel(entry.seatLabel)}` : '—';
   return (
     <li>
       <Link
@@ -122,7 +123,7 @@ function PastTable({ groups }: { groups: { label: string; items: StudentSchedule
                   </Link>
                 </td>
                 <td className="px-4 py-3 font-mono text-xs text-text">{e.room?.roomNumber ?? '—'}</td>
-                <td className="px-4 py-3 font-mono text-xs text-text">{e.seatLabel ?? '—'}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-xs text-text">{seatNameFromLabel(e.seatLabel) ?? '—'}</td>
                 <td className="px-4 py-3" title={e.detained ? (detainReasonText(e) ?? undefined) : undefined}>
                   <AttendanceChip status={e.attendanceStatus} detained={!!e.detained} />
                 </td>

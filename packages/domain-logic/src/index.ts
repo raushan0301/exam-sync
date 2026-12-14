@@ -15,7 +15,6 @@
 export * from './seating/types';
 export { generateSeating } from './seating/generate-seating';
 export { validateSeating } from './seating/validate-seating';
-export { keepAlternateColumns } from './seating/single-subject-spread';
 
 export * from './notifications/types';
 export { renderMessage } from './notifications/render-message';

@@ -17,6 +17,7 @@ import { mapError } from '@/lib/error-mapping';
 import { DETAIN_REASON_LABELS } from '@/lib/queries/types';
 import type { DetainReason, ExamSessionDetail, ExamSessionStatus, RosterEntry, RosterPage, RosterView } from '@/lib/queries/types';
 import { AddStudentsDrawer } from './AddStudentsDrawer';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 export interface RosterPanelProps {
   session: ExamSessionDetail;
@@ -76,7 +77,7 @@ async function exportRosterCsv(session: ExamSessionDetail, view: RosterView, q: 
       e.subjectCode ?? '',
       e.quizTitle,
       e.seat?.room ?? '',
-      e.seat?.seatLabel ?? '',
+      seatNameFromLabel(e.seat?.seatLabel) ?? '',
       e.status === 'CANCELLED' ? 'Removed' : isDetained(e) ? 'Detained' : e.status === 'WAITLISTED' ? 'Waitlisted' : 'Active',
       isDetained(e) ? detainText(e) : '',
     ]
@@ -517,7 +518,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
                       <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-primary-800">
                         {e.seat ? (
                           <>
-                            {e.seat.room} · {e.seat.seatLabel}
+                            {e.seat.room} · {seatNameFromLabel(e.seat.seatLabel)}
                             {!e.seat.finalized && <span className="ml-1.5 font-sans text-[12px] text-text-subtle">(draft)</span>}
                           </>
                         ) : (

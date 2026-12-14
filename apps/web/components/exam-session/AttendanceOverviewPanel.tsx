@@ -7,6 +7,7 @@ import { DataTable, type DataTableColumn } from '@/components/data-table/DataTab
 import { Pager } from '@/components/admin/AdminBits';
 import { useSessionAttendance } from '@/lib/queries/useSessionAttendance';
 import type { AttendanceOverviewRow, ExamSessionDetail } from '@/lib/queries/types';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 export interface AttendanceOverviewPanelProps {
   session: ExamSessionDetail;
@@ -23,6 +24,7 @@ export function attendanceRowMatches(a: AttendanceOverviewRow, q: string): boole
     s.rollNumber.toLowerCase().includes(needle) ||
     s.name.toLowerCase().includes(needle) ||
     a.seat.seatLabel.toLowerCase() === needle ||
+    seatNameFromLabel(a.seat.seatLabel).toLowerCase().includes(needle) ||
     a.quizStudentAssignment.quiz.title.toLowerCase().includes(needle)
   );
 }
@@ -58,7 +60,7 @@ export function AttendanceOverviewPanel({ session }: AttendanceOverviewPanelProp
       render: (a) => `${a.quizStudentAssignment.student.rollNumber} — ${a.quizStudentAssignment.student.name}`,
     },
     { key: 'quiz', header: 'Quiz', render: (a) => a.quizStudentAssignment.quiz.title },
-    { key: 'seat', header: 'Seat', render: (a) => a.seat.seatLabel },
+    { key: 'seat', header: 'Seat', render: (a) => seatNameFromLabel(a.seat.seatLabel) },
     { key: 'status', header: 'Status', render: (a) => <StatusBadge status={a.status} /> },
     { key: 'markedAt', header: 'Marked At', render: (a) => new Date(a.markedAt).toLocaleString() },
     { key: 'locked', header: 'Locked', render: (a) => (a.locked ? <Badge color="neutral">Locked</Badge> : '—') },

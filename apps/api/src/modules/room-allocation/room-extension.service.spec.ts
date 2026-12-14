@@ -16,7 +16,6 @@ const session = (over: object = {}) => ({
   sessionDate: DATE,
   startTime: START,
   endTime: END,
-  emptyColumnsPlanned: null,
   ...over,
 });
 
@@ -109,22 +108,13 @@ describe('RoomExtensionService.state', () => {
 
     const state = await service.state('s1', faculty);
 
-    expect(state).toMatchObject({ canRequest: true, studentsToPlace: 30, fullSeats: 20, usableSeats: 20, seatsNeeded: 10, trigger: 'TOO_MANY_STUDENTS' });
+    expect(state).toMatchObject({ canRequest: true, studentsToPlace: 30, fullSeats: 20, seatsNeeded: 10, trigger: 'TOO_MANY_STUDENTS' });
     expect(state.rooms).toEqual([
       { roomId: 'R1', label: 'B-101', allocated: 10, finalized: true },
       { roomId: 'R2', label: 'B-102', allocated: 30, finalized: false },
     ]);
     expect(state.suggestion.rooms.map((r) => r.roomId)).toEqual(['R3']); // same building first
     expect(state.allRooms.map((r) => r.roomId)).toEqual(['R3', 'R9']);
-  });
-
-  it('with empty columns the usable seats halve, so the trigger becomes "no room for empty columns"', async () => {
-    const { service, db } = build();
-    db.quizStudentAssignment.count.mockResolvedValue(25); // 15 outside the finalized room: fits 20 full seats, not 10 usable
-
-    const state = await service.state('s1', faculty, true);
-
-    expect(state).toMatchObject({ emptyColumns: true, studentsToPlace: 15, usableSeats: 10, seatsNeeded: 5, trigger: 'NO_ROOM_FOR_EMPTY_COLUMNS' });
   });
 
   it('cannot request when every room is finalized, when seating has not started, or when one is already waiting', async () => {
@@ -137,7 +127,7 @@ describe('RoomExtensionService.state', () => {
     expect((await b.service.state('s1', faculty)).blockedReason).toMatch(/only be requested during seating/);
 
     const c = build();
-    c.db.examSessionRoomRequest.findFirst.mockResolvedValue({ id: 'req-9', examSessionId: 's1', requestedByFacultyId: 'fac-1', requestedRoomIds: [], approvedRoomIds: [], status: 'PENDING', emptyColumns: null });
+    c.db.examSessionRoomRequest.findFirst.mockResolvedValue({ id: 'req-9', examSessionId: 's1', requestedByFacultyId: 'fac-1', requestedRoomIds: [], approvedRoomIds: [], status: 'PENDING' });
     const pending = await c.service.state('s1', faculty);
     expect(pending.canRequest).toBe(false);
     expect(pending.pending?.id).toBe('req-9');
@@ -198,7 +188,7 @@ describe('RoomExtensionService.create', () => {
 });
 
 describe('RoomExtensionService.cancel / reject', () => {
-  const pending = { id: 'req-1', examSessionId: 's1', requestedByFacultyId: 'fac-1', status: 'PENDING', previousStatus: 'READY_FOR_FINALIZATION', requestedRoomIds: ['R3'], approvedRoomIds: [], emptyColumns: null };
+  const pending = { id: 'req-1', examSessionId: 's1', requestedByFacultyId: 'fac-1', status: 'PENDING', previousStatus: 'READY_FOR_FINALIZATION', requestedRoomIds: ['R3'], approvedRoomIds: [] };
 
   it('cancel frees the locks and puts the session back exactly as it was', async () => {
     const { service, db, roomHolds } = build();
@@ -239,7 +229,7 @@ describe('RoomExtensionService.cancel / reject', () => {
 });
 
 describe('RoomExtensionService.approve — re-split the rooms that are not finalized', () => {
-  const pending = { id: 'req-1', examSessionId: 's1', requestedByFacultyId: 'fac-1', status: 'PENDING', previousStatus: 'SEATING_GENERATION', requestedRoomIds: ['R3'], approvedRoomIds: [], emptyColumns: true };
+  const pending = { id: 'req-1', examSessionId: 's1', requestedByFacultyId: 'fac-1', status: 'PENDING', previousStatus: 'SEATING_GENERATION', requestedRoomIds: ['R3'], approvedRoomIds: [] };
 
   function ready() {
     const ctx = build();
@@ -290,7 +280,7 @@ describe('RoomExtensionService.approve — re-split the rooms that are not final
     });
     expect(db.examSession.update).toHaveBeenCalledWith({
       where: { id: 's1' },
-      data: { status: 'SEATING_GENERATION', emptyColumnsPlanned: true, version: { increment: 1 } },
+      data: { status: 'SEATING_GENERATION', version: { increment: 1 } },
     });
     expect(roomHolds.consumeForRequest).toHaveBeenCalledWith(db, 'req-1');
     expect(db.examSessionRoomRequest.updateMany).toHaveBeenCalledWith({

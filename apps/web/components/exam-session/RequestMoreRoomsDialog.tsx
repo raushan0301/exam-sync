@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Modal, Button, Textarea, Alert, Checkbox, SearchableSelect, SkeletonText } from '@/components/ui';
-import { EmptyColumnsQuestion, type EmptyColumnsAnswer } from '@/components/rooms/RoomSuggestionCards';
 import { mapError } from '@/lib/error-mapping';
 import { useExtraRooms } from '@/lib/queries/useRoomRequests';
 import { useCreateRoomRequest } from '@/lib/mutations/useExtraRoomMutations';
@@ -20,9 +19,6 @@ export interface RequestMoreRoomsDialogProps {
 /** One line saying why more rooms are needed, in the numbers the faculty member sees on the seating screen. */
 function shortfallText(state: ExtraRoomsState): string {
   if (state.seatsNeeded <= 0) return `${state.studentsToPlace} students to place; the open rooms have enough seats for them as things stand.`;
-  if (state.emptyColumns && state.studentsToPlace <= state.fullSeats) {
-    return `${state.studentsToPlace} students to place, but with empty columns the open rooms have only ${state.usableSeats} usable seats — about ${state.seatsNeeded} more are needed.`;
-  }
   return `${state.studentsToPlace} students to place and only ${state.fullSeats} seats in the open rooms — about ${state.seatsNeeded} more are needed.`;
 }
 
@@ -31,14 +27,11 @@ function shortfallText(state: ExtraRoomsState): string {
  * they are free; an admin then approves (possibly changing the rooms) or declines. Nobody who has already been told a seat is moved.
  */
 export function RequestMoreRoomsDialog({ open, onOpenChange, session }: RequestMoreRoomsDialogProps) {
-  const [emptyColumns, setEmptyColumns] = useState<EmptyColumnsAnswer>(
-    session.emptyColumnsPlanned === true ? 'yes' : session.emptyColumnsPlanned === false ? 'no' : 'unset',
-  );
   const [roomIds, setRoomIds] = useState<string[]>([]);
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
 
-  const stateQuery = useExtraRooms(session.id, open && emptyColumns !== 'unset', emptyColumns === 'yes');
+  const stateQuery = useExtraRooms(session.id, open);
   const createMutation = useCreateRoomRequest(session.id);
   const state = stateQuery.data;
 
@@ -61,7 +54,7 @@ export function RequestMoreRoomsDialog({ open, onOpenChange, session }: RequestM
 
   async function onSend() {
     try {
-      await createMutation.mutateAsync({ room_ids: roomIds, reason: reason.trim(), empty_columns: emptyColumns === 'yes' });
+      await createMutation.mutateAsync({ room_ids: roomIds, reason: reason.trim() });
       onOpenChange(false);
       setReason('');
       setTouched(false);
@@ -98,9 +91,7 @@ export function RequestMoreRoomsDialog({ open, onOpenChange, session }: RequestM
           </Alert>
         )}
 
-        <EmptyColumnsQuestion name={`extra-empty-columns-${session.id}`} value={emptyColumns} onChange={setEmptyColumns} />
-
-        {emptyColumns !== 'unset' && stateQuery.isLoading && <SkeletonText lines={4} />}
+        {stateQuery.isLoading && <SkeletonText lines={4} />}
         {stateQuery.isError && (
           <Alert color="danger" title="Couldn't load the room options">
             {mapError(stateQuery.error).description}

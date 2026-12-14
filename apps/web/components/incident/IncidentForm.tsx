@@ -29,6 +29,7 @@ import { apiFetch } from '@/lib/api-client';
 import { mapError } from '@/lib/error-mapping';
 import { examToday } from '@/lib/attachable-quizzes';
 import type { IncidentSeverity, IncidentType, InvigilatorDuty, SeatingAssignment } from '@/lib/queries/types';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 const INCIDENT_TYPE_OPTIONS: { value: IncidentType; label: string }[] = [
   { value: 'CHEATING_SUSPICION', label: 'Suspected Cheating' },
@@ -378,7 +379,7 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
                           )}
                         </p>
                         <p className="font-mono text-xs text-text-muted">
-                          {first.student.rollNumber} · {selectedDuty.room.roomNumber} · {first.seat.seatLabel}
+                          {first.student.rollNumber} · {selectedDuty.room.roomNumber} · {seatNameFromLabel(first.seat.seatLabel)}
                         </p>
                       </>
                     ) : (
@@ -387,7 +388,7 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
                   </div>
                   {first && (
                     <span className="shrink-0 rounded bg-danger-text px-1.5 py-0.5 font-mono text-xs font-semibold text-white">
-                      {first.seat.seatLabel}
+                      {seatNameFromLabel(first.seat.seatLabel)}
                     </span>
                   )}
                 </div>
@@ -403,7 +404,7 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
                   <ul className="flex flex-wrap gap-2" aria-label="Selected students">
                     {selectedAssignments.map((a) => (
                       <li key={a.seatId} className="inline-flex items-center gap-2 rounded border border-border bg-surface px-2.5 py-1 text-xs">
-                        <span className="font-mono text-text-muted">{a.seat.seatLabel}</span>
+                        <span className="whitespace-nowrap text-text-muted">{seatNameFromLabel(a.seat.seatLabel)}</span>
                         <span className="font-medium text-text">{a.student.name}</span>
                         <span className="font-mono text-text-muted">({a.student.rollNumber})</span>
                         <button

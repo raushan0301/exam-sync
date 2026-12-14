@@ -1,9 +1,10 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { Ban, CheckCircle2, CircleDot, Clock3, DoorOpen, Hourglass, MinusCircle, XCircle } from 'lucide-react';
+import { Ban, CheckCircle2, CircleDot, Clock3, Hourglass, Smile, MinusCircle, Presentation, XCircle } from 'lucide-react';
 import { cn } from '@/components/ui/utils';
-import { attendanceResult, dateBlock, rowLetter, type StudentExamState } from '@/lib/student-exams';
+import { attendanceResult, dateBlock, type StudentExamState } from '@/lib/student-exams';
+import { seatName } from '@/lib/seat-name';
 import type { AttendanceStatus } from '@/lib/queries/types';
 
 export type ChipTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
@@ -100,76 +101,104 @@ export function DateBlock({ date, tone = 'neutral' }: { date: string; tone?: 'ne
 }
 
 /**
- * The small room map: plain seats with no names, the board at the front, the door, and only the student's own seat
- * highlighted. Big rooms are capped so the map stays readable on a phone (the row of the student's seat always shows).
+ * The small room map, seen from above: the board along the front, seat numbers across the top, row numbers down the
+ * left, one flat desk per seat. The student's row and column are tinted (a crosshair) and their desk is solid with a
+ * pin. Big rooms are capped so the map stays readable on a phone (the student's row and seat always show).
  */
 export function SeatMap({
   rows,
   columns,
   seat,
-  seatLabel,
 }: {
   rows: number;
   columns: number;
   seat: { row: number; col: number };
-  seatLabel: string;
 }) {
   const cols = Math.max(1, Math.min(columns, 12));
   const colStart = Math.min(Math.max(0, seat.col - Math.floor(cols / 2)), Math.max(0, columns - cols));
   const shownRows = Math.max(1, Math.min(rows, 10));
   const rowStart = Math.min(Math.max(0, seat.row - Math.floor(shownRows / 2)), Math.max(0, rows - shownRows));
+  const name = seatName(seat.row, seat.col);
+  const grid = { gridTemplateColumns: `1.75rem repeat(${cols}, minmax(0, 2.75rem))`, justifyContent: 'center' } as const;
   return (
-    <figure
-      className="rounded-lg border border-border bg-neutral-50 p-3 sm:p-4"
-      aria-label={`Room map — your seat is ${seatLabel}`}
-      data-testid="seat-map"
-    >
-      <div className="mb-3 flex items-center gap-2">
-        <span className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
-          <DoorOpen size={12} aria-hidden="true" /> Door
-        </span>
-        <span className="flex-1 rounded bg-neutral-200/70 py-1.5 text-center text-[11px] font-semibold uppercase tracking-[0.2em] text-text-muted">
-          Front / Board
-        </span>
+    <figure className="rounded-xl border border-border bg-surface p-3 sm:p-4" aria-label={`Room map — your seat is ${name}`} data-testid="seat-map">
+      <BoardLine />
+      <div className="mx-auto mt-3 grid w-full" style={grid}>
+        <span aria-hidden="true" />
+        {Array.from({ length: cols }).map((_, c) => {
+          const mineCol = colStart + c === seat.col;
+          return (
+            <span
+              key={`c${c}`}
+              className={cn(
+                'rounded-t-md pt-0.5 text-center text-xs tabular-nums',
+                mineCol ? 'bg-primary-50 font-semibold text-primary-800' : 'text-text-subtle',
+              )}
+              aria-hidden="true"
+            >
+              {colStart + c + 1}
+            </span>
+          );
+        })}
+        {Array.from({ length: shownRows }).flatMap((_, r) => {
+          const row = rowStart + r;
+          const myRow = row === seat.row;
+          return [
+            <span
+              key={`l${row}`}
+              className={cn(
+                'flex items-center justify-center rounded-l-md text-xs tabular-nums',
+                myRow ? 'bg-primary-50 font-semibold text-primary-800' : 'text-text-subtle',
+              )}
+              aria-hidden="true"
+            >
+              {row + 1}
+            </span>,
+            ...Array.from({ length: cols }).map((__, c) => {
+              const col = colStart + c;
+              const mine = myRow && col === seat.col;
+              const band = myRow || col === seat.col;
+              return (
+                <span key={`${row}-${col}`} className={cn('p-1', band && 'bg-primary-50')} data-testid={mine ? 'my-seat' : undefined}>
+                  {mine ? (
+                    <span className="flex h-7 items-center justify-center rounded-md bg-primary-700 text-white shadow-sm ring-2 ring-primary-300 sm:h-8" aria-hidden="true">
+                      <Smile size={15} strokeWidth={2.5} />
+                    </span>
+                  ) : (
+                    <span className="block h-7 rounded-md border border-neutral-200 bg-neutral-100 sm:h-8" aria-hidden="true" />
+                  )}
+                </span>
+              );
+            }),
+          ];
+        })}
       </div>
-      <div>
-        <div
-          className="mx-auto grid w-full gap-1 sm:gap-1.5"
-          style={{ gridTemplateColumns: `1rem repeat(${cols}, minmax(0, 2.75rem))`, justifyContent: 'center' }}
-        >
-          {Array.from({ length: shownRows }).map((_, r) => {
-            const row = rowStart + r;
-            const mine = row === seat.row;
-            return [
-              <span
-                key={`l${row}`}
-                className={cn('flex items-center justify-center font-mono text-xs', mine ? 'font-bold text-primary-800' : 'text-text-subtle')}
-              >
-                {rowLetter(row)}
-              </span>,
-              ...Array.from({ length: cols }).map((__, c) => {
-                const col = colStart + c;
-                const isMine = mine && col === seat.col;
-                return isMine ? (
-                  <span
-                    key={`${row}-${col}`}
-                    className="relative flex h-8 items-center justify-center rounded bg-primary-900 text-[12px] font-semibold text-white ring-4 ring-primary-200 motion-safe:animate-pulse sm:h-9"
-                    data-testid="my-seat"
-                  >
-                    You
-                  </span>
-                ) : (
-                  <span key={`${row}-${col}`} className="h-8 rounded bg-neutral-200 sm:h-9" aria-hidden="true" />
-                );
-              }),
-            ];
-          })}
-        </div>
-      </div>
-      {(rows > shownRows || columns > cols) && (
-        <figcaption className="mt-2 text-center text-[12px] text-text-subtle">Showing the part of the room around your seat.</figcaption>
-      )}
+      <figcaption className="mt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-xs text-text-muted">
+        <span className="flex items-center gap-1.5">
+          <span className="flex h-4 w-4 items-center justify-center rounded bg-primary-700 text-white" aria-hidden="true">
+            <Smile size={10} strokeWidth={3} />
+          </span>
+          You · {name}
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="h-4 w-4 rounded border border-neutral-200 bg-neutral-100" aria-hidden="true" />
+          Other desks
+        </span>
+        {(rows > shownRows || columns > cols) && <span className="w-full text-center text-text-subtle">Showing the part of the room around your seat.</span>}
+      </figcaption>
     </figure>
+  );
+}
+
+/** The front of the room: a thin board line with a small label — shared by the seat maps. */
+export function BoardLine({ hint }: { hint?: string }) {
+  return (
+    <div className="flex flex-col items-center gap-1" aria-hidden="true">
+      <span className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-text-subtle">
+        <Presentation size={12} /> Board{hint ? <span className="normal-case tracking-normal"> · {hint}</span> : null}
+      </span>
+      <span className="h-1.5 w-full max-w-sm rounded-full bg-primary-200" />
+    </div>
   );
 }
 

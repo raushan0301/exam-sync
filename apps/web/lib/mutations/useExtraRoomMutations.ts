@@ -22,7 +22,6 @@ function useInvalidateRoomRequestData() {
 export interface CreateRoomRequestInput {
   room_ids: string[];
   reason: string;
-  empty_columns?: boolean;
 }
 
 /** POST /exam-sessions/{id}/room-requests — FACULTY. Sends the session back to the Rooms step and locks the free rooms until an admin decides. */

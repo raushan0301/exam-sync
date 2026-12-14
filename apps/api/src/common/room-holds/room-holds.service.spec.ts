@@ -14,7 +14,6 @@ const quiz = (over: Partial<QuizForHold> = {}): QuizForHold => ({
   requestedRoomIds: ['r1', 'r2'],
   backupRoomId: null,
   backupRoomLocked: false,
-  emptyColumnsPlanned: null,
   ...over,
 });
 
@@ -107,16 +106,6 @@ describe('RoomHoldsService.placeForApprovedQuiz', () => {
     expect(await service.placeForApprovedQuiz(tx, quiz({ studentCount: null }))).toEqual([]);
     expect(await service.placeForApprovedQuiz(tx, quiz({ preferredTime: null }))).toEqual([]);
     expect(tx.roomHold.create).not.toHaveBeenCalled();
-  });
-
-  it('counts only usable seats when empty columns were planned', async () => {
-    const { tx, service } = build();
-    tx.roomSeat.findMany.mockResolvedValue([
-      ...Array.from({ length: 20 }, (_, i) => ({ roomId: 'r1', colIndex: i % 4 })), // 4 columns -> columns 0 and 2 kept -> 10
-      ...Array.from({ length: 20 }, (_, i) => ({ roomId: 'r2', colIndex: i % 4 })),
-    ]);
-
-    await expect(service.placeForApprovedQuiz(tx, quiz({ studentCount: 30, emptyColumnsPlanned: true }))).rejects.toThrow(/only 20 usable seats for 30 students/);
   });
 
   it('refuses (409) when other quizzes already hold the seats, saying how many are free', async () => {

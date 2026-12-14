@@ -4,6 +4,7 @@
  */
 import { examInstant, EXAM_UTC_OFFSET_MINUTES } from './exam-clock';
 import { DETAIN_REASON_LABELS, type AttendanceStatus, type StudentScheduleEntry } from './queries/types';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 export type StudentExamState = 'NOT_PERMITTED' | 'IN_PROGRESS' | 'COMPLETED' | 'SEAT_ASSIGNED' | 'SEAT_PENDING' | 'WAITLISTED';
 
@@ -111,27 +112,16 @@ export function countdownLabel(e: StudentScheduleEntry, now: number): string | n
   return `In ${days} days`;
 }
 
-/** "B" for row 1 — the same lettering the API uses for seat labels (A…Z, then AA…). */
-export function rowLetter(rowIndex: number): string {
-  let n = rowIndex;
-  let out = '';
-  do {
-    out = String.fromCharCode(65 + (n % 26)) + out;
-    n = Math.floor(n / 26) - 1;
-  } while (n >= 0);
-  return out;
-}
-
 function ordinal(n: number): string {
   const rem100 = n % 100;
   if (rem100 >= 11 && rem100 <= 13) return `${n}th`;
   return `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;
 }
 
-/** "row B, 4th from the left when facing the board" — or null without a position. */
+/** "row 2, 4th seat from the left when facing the board" — or null without a position. */
 export function seatDirections(position: { row: number; col: number } | null | undefined): string | null {
   if (!position) return null;
-  return `row ${rowLetter(position.row)}, ${ordinal(position.col + 1)} from the left when facing the board`;
+  return `row ${position.row + 1}, ${ordinal(position.col + 1)} seat from the left when facing the board`;
 }
 
 export function detainReasonText(e: StudentScheduleEntry): string | null {
@@ -156,7 +146,7 @@ export function examIcs(e: StudentScheduleEntry): string | null {
       .replace(/[-:]/g, '')
       .replace(/\.\d{3}/, '');
   const esc = (s: string) => s.replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
-  const where = e.room ? `${e.room.roomNumber}, ${e.room.building}${e.seatLabel ? ` — seat ${e.seatLabel}` : ''}` : '';
+  const where = e.room ? `${e.room.roomNumber}, ${e.room.building}${e.seatLabel ? ` — ${seatNameFromLabel(e.seatLabel)}` : ''}` : '';
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',

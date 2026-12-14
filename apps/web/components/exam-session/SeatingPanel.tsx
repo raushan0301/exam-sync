@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { AlertOctagon, AlertTriangle, CheckCircle2, LayoutGrid, List, Lock } from 'lucide-react';
-import { Alert, Button, ConfirmationDialog, EmptyState, ErrorState, Select, SkeletonText, Switch, cn } from '@/components/ui';
+import { AlertOctagon, AlertTriangle, CheckCircle2, Info, LayoutGrid, List, Lock } from 'lucide-react';
+import { Alert, Button, ConfirmationDialog, EmptyState, ErrorState, Select, SkeletonText, cn } from '@/components/ui';
 import { SeatMap } from '@/components/seating/SeatMap';
 import { SeatPlanGrid, SubjectLegendItem, buildSubjectStyles } from '@/components/seating/SeatPlanGrid';
 import type { SubjectStyle } from '@/components/seating/SeatPlanGrid';
 import { PrintSeatingPlans } from '@/components/seating/PrintSeatingPlan';
 import { HeaderChip, SectionCard } from './SectionCard';
+import { SoftViolationSummary } from './SoftViolationSummary';
 import { apiFetch } from '@/lib/api-client';
 import { hasStoredSession } from '@/lib/token-storage';
 import { queryKeys } from '@/lib/queries/queryKeys';
@@ -29,6 +30,7 @@ import type {
   SeatingPlan,
   SeatingStrategyName,
 } from '@/lib/queries/types';
+import { compareSeatLabels, seatNameFromLabel } from '@/lib/seat-name';
 
 const STRATEGY_OPTIONS: { value: SeatingStrategyName; label: string; description: string; short: string }[] = [
   {
@@ -40,21 +42,16 @@ const STRATEGY_OPTIONS: { value: SeatingStrategyName; label: string; description
   {
     value: 'ALTERNATE_SUBJECT',
     label: 'Alternate Subject',
-    short: 'Neighbours sit different subjects.',
+    short: 'Papers apart first, batches second.',
     description:
-      'Takes one student from each subject in turn so neighbouring seats get different subjects (one subject only: spread by roll number and batch).',
+      'Neighbours sit different papers first; where that still leaves a choice, different batches too (one subject and one batch only: spread by roll number).',
   },
   {
     value: 'ALTERNATE_BATCH',
     label: 'Alternate Batch',
-    short: 'Separates sections across seats.',
-    description: 'Takes one student from each batch in turn so neighbours come from different batches (one batch only: spread by roll number).',
-  },
-  {
-    value: 'SUBJECT_BATCH_MIX',
-    label: 'Subject + Batch Mix',
-    short: 'Neighbours differ in subject and section.',
-    description: 'Takes one student from each subject-and-batch combination in turn, so neighbours differ in both where possible.',
+    short: 'Batches apart first, papers second.',
+    description:
+      'Neighbours come from different batches first; where that still leaves a choice, different papers too (one batch and one subject only: spread by roll number).',
   },
 ];
 
@@ -75,15 +72,6 @@ function StrategyHelp({ selected }: { selected: SeatingStrategyName }) {
       ))}
     </ul>
   );
-}
-
-type ColumnChoice = 'unset' | 'keep' | 'skip';
-
-/** Seats in every second column (1st, 3rd, 5th... are kept) — mirrors `keepAlternateColumns` in domain-logic. */
-function withoutAlternateColumns<T extends { colIndex: number; isActive: boolean }>(seats: T[]): T[] {
-  const columns = [...new Set(seats.filter((s) => s.isActive).map((s) => s.colIndex))].sort((a, b) => a - b);
-  const kept = new Set(columns.filter((_, i) => i % 2 === 0));
-  return seats.map((s) => (kept.has(s.colIndex) ? s : { ...s, isActive: false }));
 }
 
 // A room's plan can still be changed (regenerated with a different
@@ -115,9 +103,7 @@ const PLAN_CHIP: Record<SeatingPlan['status'] | 'NONE', { label: string; tone: '
 
 export function SeatingPanel({ session, readOnly = false, paused = false, onRequestMoreRooms, detainedCount = 0 }: SeatingPanelProps) {
   const queryClient = useQueryClient();
-  const plannedChoice: ColumnChoice = session.emptyColumnsPlanned === true ? 'skip' : session.emptyColumnsPlanned === false ? 'keep' : 'unset';
   const [bulkStrategy, setBulkStrategy] = useState<SeatingStrategyName>('SEQUENTIAL');
-  const [bulkColumnChoice, setBulkColumnChoice] = useState<ColumnChoice>(plannedChoice);
   const [bulkGenerating, setBulkGenerating] = useState(false);
   const [bulkFinalizing, setBulkFinalizing] = useState(false);
   const [finalizeAllOpen, setFinalizeAllOpen] = useState(false);
@@ -208,7 +194,6 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
             body: {
               room_id: room.id,
               strategy: bulkStrategy,
-              skip_alternate_columns: bulkColumnChoice === 'skip',
             },
           });
           generated++;
@@ -298,7 +283,7 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
 
             {nonFinalizedRoomsCount > 0 && (
               <>
-                <div role="radiogroup" aria-label="Arrangement for all rooms" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <div role="radiogroup" aria-label="Arrangement for all rooms" className="grid gap-2 sm:grid-cols-3">
                   {STRATEGY_OPTIONS.map((o) => {
                     const on = bulkStrategy === o.value;
                     return (
@@ -321,26 +306,9 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-                  {bulkColumnChoice === 'unset' ? (
-                    <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-                      <legend className="sr-only">Empty columns for all rooms</legend>
-                      <span className="font-medium text-text">Empty columns?</span>
-                      <label className="flex items-center gap-2">
-                        <input type="radio" name="bulk-columns" onChange={() => setBulkColumnChoice('keep')} />
-                        Use every column
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input type="radio" name="bulk-columns" onChange={() => setBulkColumnChoice('skip')} />
-                        Leave alternate columns empty
-                      </label>
-                    </fieldset>
-                  ) : (
-                    <Switch
-                      label="Leave alternate columns empty"
-                      checked={bulkColumnChoice === 'skip'}
-                      onChange={(e) => setBulkColumnChoice(e.target.checked ? 'skip' : 'keep')}
-                    />
-                  )}
+                  <p className="text-xs text-text-muted">
+                    Rooms with spare seats are spread out automatically — students get evenly spaced gaps.
+                  </p>
                   <div className="flex flex-wrap gap-2">
                     {validatedPlans.length > 0 && (
                       <Button variant="secondary" onClick={() => setFinalizeAllOpen(true)} disabled={bulkGenerating || bulkFinalizing}>
@@ -350,7 +318,7 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
                     <Button
                       onClick={onGenerateAll}
                       loading={bulkGenerating}
-                      disabled={bulkColumnChoice === 'unset' || bulkFinalizing}
+                      disabled={bulkFinalizing}
                       leadingIcon={<LayoutGrid size={16} aria-hidden="true" />}
                     >
                       Generate seating for all rooms
@@ -462,11 +430,6 @@ function RoomSeatingCard({
   const [newStrategy, setNewStrategy] = useState<SeatingStrategyName>('SEQUENTIAL');
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [finalizeOpen, setFinalizeOpen] = useState(false);
-  // Asked before generating: leave every second column empty? Must be answered — no silent default.
-  // The answer given when rooms were requested is pre-selected (still changeable per room); never answered = ask.
-  const plannedChoice: ColumnChoice = session.emptyColumnsPlanned === true ? 'skip' : session.emptyColumnsPlanned === false ? 'keep' : 'unset';
-  const [columnChoice, setColumnChoice] = useState<ColumnChoice>(plannedChoice);
-  const [newColumnChoice, setNewColumnChoice] = useState<ColumnChoice>(plannedChoice);
 
   const generateMutation = useGenerateSeating(session.id);
   const regenerateMutation = useRegenerateSeating(session.id);
@@ -501,7 +464,7 @@ function RoomSeatingCard({
 
   async function onGenerate() {
     try {
-      const result = await generateMutation.mutateAsync({ room_id: room.id, strategy, skip_alternate_columns: columnChoice === 'skip' });
+      const result = await generateMutation.mutateAsync({ room_id: room.id, strategy });
       setPlanId(result.seating_plan_id);
     } catch {
       // surfaced below via generateMutation.error
@@ -513,11 +476,9 @@ function RoomSeatingCard({
       const result = await regenerateMutation.mutateAsync({
         room_id: room.id,
         strategy: newStrategy,
-        skip_alternate_columns: newColumnChoice === 'skip',
       });
       setPlanId(result.seating_plan_id);
       setChangingStrategy(false);
-      setNewColumnChoice(plannedChoice);
     } catch {
       // surfaced below via regenerateMutation.error
     }
@@ -543,7 +504,12 @@ function RoomSeatingCard({
   // The "one subject — spread by roll number" notice is stored as a violation-report entry; show it as
   // information, not as a violation.
   const spreadNotice = (plan?.violationReport ?? []).some((v) => (v as { type?: string } | null)?.type === 'SINGLE_SUBJECT_FALLBACK');
-  const reportedViolations = (plan?.violationReport ?? []).filter((v) => (v as { type?: string } | null)?.type !== 'SINGLE_SUBJECT_FALLBACK');
+  const reportedViolations = (plan?.violationReport ?? []).filter((v) => {
+    const type = (v as { type?: string } | null)?.type;
+    return type !== 'SINGLE_SUBJECT_FALLBACK' && type !== 'DIAGONAL_SAME_PAPER';
+  });
+  // Same-paper students corner to corner: shown as a note, never as a violation (not part of the score).
+  const diagonalNotes = (plan?.violationReport ?? []).filter((v) => (v as { type?: string } | null)?.type === 'DIAGONAL_SAME_PAPER');
 
   const finalizeErr = finalizeMutation.error;
   const finalizeIsHardViolations = finalizeErr ? isFinalizeHardViolations409(finalizeErr) : false;
@@ -551,7 +517,7 @@ function RoomSeatingCard({
 
   const idLabels = useMemo(() => {
     const map = new Map<string, string>();
-    for (const seat of seatsQuery.data ?? []) map.set(seat.id, `Seat ${seat.seatLabel}`);
+    for (const seat of seatsQuery.data ?? []) map.set(seat.id, seatNameFromLabel(seat.seatLabel));
     for (const a of plan?.assignments ?? []) {
       map.set(a.studentId, a.student.name);
       map.set(a.quizId, a.quiz.title);
@@ -594,21 +560,12 @@ function RoomSeatingCard({
         disabled={!canGenerate}
       />
       <StrategyHelp selected={strategy} />
-      <ColumnGapQuestion
-        name={`gap-${room.id}`}
-        value={columnChoice}
-        onChange={setColumnChoice}
-        seats={seatsQuery.data ?? []}
-        students={room.allocatedCapacity}
-        disabled={!canGenerate}
-        onRequestMoreRooms={canGenerate ? onRequestMoreRooms : undefined}
-      />
       {generateMutation.isError && (
         <Alert color="danger" title="Couldn't generate seating">
           {mapError(generateMutation.error).description}
         </Alert>
       )}
-      <Button className="w-full" onClick={onGenerate} loading={generateMutation.isPending} disabled={!canGenerate || columnChoice === 'unset'}>
+      <Button className="w-full" onClick={onGenerate} loading={generateMutation.isPending} disabled={!canGenerate}>
         Generate Seating
       </Button>
     </div>
@@ -682,7 +639,6 @@ function RoomSeatingCard({
             roomLabel={`Room ${room.roomNumber}`}
             seats={seatsQuery.data ?? []}
             loading={seatsQuery.isLoading}
-            skipColumns={columnChoice === 'skip'}
           />
         )}
         {planId && planQuery.isLoading && <SkeletonText lines={4} />}
@@ -771,19 +727,42 @@ function RoomSeatingCard({
                   No soft-constraint issues
                 </ConstraintLine>
               ) : (
-                <div className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-text">
-                  <p className="mb-1 flex items-center gap-1.5 font-semibold">
-                    <AlertTriangle size={14} aria-hidden="true" />
-                    Soft constraint violations
-                  </p>
-                  <ul className="list-disc pl-4">
-                    {softViolations.map((v, i) => (
-                      <li key={i}>{describeViolation(v)}</li>
-                    ))}
-                  </ul>
-                </div>
+                <>
+                  {softViolations.some(isNeighbourViolation) && (
+                    <SoftViolationSummary
+                      violations={softViolations.filter(isNeighbourViolation)}
+                      seats={seatsQuery.data ?? []}
+                      strategy={plan.strategy}
+                    />
+                  )}
+                  {softViolations.some((v) => !isNeighbourViolation(v)) && (
+                    <div className="rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning-text">
+                      <p className="mb-1 flex items-center gap-1.5 font-semibold">
+                        <AlertTriangle size={14} aria-hidden="true" />
+                        Other notes
+                      </p>
+                      <ul className="list-disc pl-4">
+                        {softViolations.filter((v) => !isNeighbourViolation(v)).map((v, i) => (
+                          <li key={i}>{describeViolation(v)}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
               )}
             </ConstraintGroup>
+
+            {plan.status === 'VALIDATED' && diagonalNotes.length > 0 && (
+              <p className="flex items-start gap-2 rounded-md border border-border bg-neutral-50 px-3 py-2 text-xs text-text-muted" data-testid="diagonal-note">
+                <Info size={14} className="mt-px shrink-0" aria-hidden="true" />
+                <span>
+                  <span className="font-medium text-text">
+                    {diagonalNotes.length} diagonal pair{diagonalNotes.length === 1 ? '' : 's'} share a paper
+                  </span>{' '}
+                  — corner to corner, not counted in the score. Hard to avoid with only two or three papers in a fairly full room.
+                </span>
+              </p>
+            )}
 
             {changingStrategy ? (
               <div className="flex flex-col gap-2 border-t border-border pt-3">
@@ -794,14 +773,6 @@ function RoomSeatingCard({
                   options={STRATEGY_OPTIONS.map((s) => ({ value: s.value, label: s.label }))}
                 />
                 <StrategyHelp selected={newStrategy} />
-                <ColumnGapQuestion
-                  name={`regap-${room.id}`}
-                  value={newColumnChoice}
-                  onChange={setNewColumnChoice}
-                  seats={seatsQuery.data ?? []}
-                  students={room.allocatedCapacity}
-                  onRequestMoreRooms={onRequestMoreRooms}
-                />
                 {regenerateMutation.isError && (
                   <Alert color="danger" title="Couldn't regenerate seating">
                     {mapError(regenerateMutation.error).description}
@@ -811,7 +782,7 @@ function RoomSeatingCard({
                   <Button variant="secondary" size="sm" onClick={() => setChangingStrategy(false)} disabled={regenerateMutation.isPending}>
                     Cancel
                   </Button>
-                  <Button size="sm" onClick={onRegenerate} loading={regenerateMutation.isPending} disabled={newColumnChoice === 'unset'}>
+                  <Button size="sm" onClick={onRegenerate} loading={regenerateMutation.isPending}>
                     Regenerate seating
                   </Button>
                 </div>
@@ -839,7 +810,6 @@ function RoomSeatingCard({
                         setNewStrategy(
                           STRATEGY_OPTIONS.some((o) => o.value === plan.strategy) ? (plan.strategy as SeatingStrategyName) : 'SEQUENTIAL',
                         );
-                        setNewColumnChoice(plannedChoice);
                         setChangingStrategy(true);
                       }}
                     >
@@ -933,6 +903,12 @@ function ScoreRing({ percent }: { percent: number | null }) {
   );
 }
 
+/** Neighbour-pair findings (same subject / quiz / batch / close roll numbers) — summarised by SoftViolationSummary. */
+function isNeighbourViolation(v: unknown): boolean {
+  const type = (v as { type?: string } | null)?.type;
+  return type === 'SUBJECT_ADJACENCY' || type === 'QUIZ_ADJACENCY' || type === 'BATCH_ADJACENCY' || type === 'ROLL_ADJACENCY';
+}
+
 function ConstraintGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -977,81 +953,23 @@ function ScoreExplanation({ score }: { score: number | null }) {
   );
 }
 
-/** The question asked before every generation: leave an empty column between students? */
-function ColumnGapQuestion({
-  name,
-  value,
-  onChange,
-  seats,
-  students,
-  disabled,
-  onRequestMoreRooms,
-}: {
-  name: string;
-  value: ColumnChoice;
-  onChange: (next: ColumnChoice) => void;
-  seats: { colIndex: number; isActive: boolean }[];
-  students: number;
-  disabled?: boolean;
-  /** Offered when empty columns would not leave enough seats — the way out is more rooms. */
-  onRequestMoreRooms?: () => void;
-}) {
-  const usable = withoutAlternateColumns(seats).filter((s) => s.isActive).length;
-  const total = seats.filter((s) => s.isActive).length;
-  const fits = usable >= students;
-  return (
-    <fieldset className="flex flex-col gap-2 rounded border border-border p-3" disabled={disabled}>
-      <legend className="px-1 text-sm font-medium text-text">Leave an empty seat column between students?</legend>
-      <p className="text-xs text-text-muted">
-        Skipping every second column means nobody has a side neighbour, which is the strongest seating-only way to reduce copying — but it uses fewer
-        seats. This room has {total} seats for {students} students; with empty columns {usable} seats stay usable.
-      </p>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="radio" name={name} checked={value === 'keep'} onChange={() => onChange('keep')} />
-        No — use every column
-      </label>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="radio" name={name} checked={value === 'skip'} onChange={() => onChange('skip')} disabled={!fits} />
-        Yes — leave every second column empty
-        {!fits && (
-          <span className="text-xs text-text-muted">
-            (not enough seats: {usable} usable for {students} students)
-          </span>
-        )}
-      </label>
-      {!fits && onRequestMoreRooms && (
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={onRequestMoreRooms}>
-            Request more rooms
-          </Button>
-          <span className="text-xs text-text-muted">to make room for the empty-column layout</span>
-        </div>
-      )}
-      {value === 'unset' && <p className="text-xs text-warning">Choose one to continue.</p>}
-    </fieldset>
-  );
-}
-
 /** Empty-room layout shown before seating is generated: the seats that will be used, with the room's name. */
 function RoomLayoutPreview({
   roomLabel,
   seats,
   loading,
-  skipColumns,
 }: {
   roomLabel: string;
   seats: { id: string; rowIndex: number; colIndex: number; seatLabel: string; isActive: boolean; isAccessible: boolean }[];
   loading: boolean;
-  skipColumns: boolean;
 }) {
   if (loading) return <SkeletonText lines={3} />;
-  const shown = skipColumns ? withoutAlternateColumns(seats) : seats;
   return (
     <div className="flex flex-col gap-1">
       <p className="text-xs font-medium text-text">
-        {roomLabel} layout{skipColumns ? ' — blank columns stay empty' : ''}
+        {roomLabel} layout
       </p>
-      <SeatMap seats={shown} assignments={[]} coloring="subject" />
+      <SeatMap seats={seats} assignments={[]} coloring="subject" />
     </div>
   );
 }
@@ -1061,7 +979,7 @@ function SeatingListView({ assignments }: { assignments: SeatingAssignment[] }) 
   if (assignments.length === 0) {
     return <p className="text-sm text-text-muted">No seats assigned yet.</p>;
   }
-  const sorted = [...assignments].sort((a, b) => a.seat.seatLabel.localeCompare(b.seat.seatLabel, undefined, { numeric: true }));
+  const sorted = [...assignments].sort((a, b) => compareSeatLabels(a.seat.seatLabel, b.seat.seatLabel));
 
   return (
     <div className="overflow-x-auto rounded border border-border">
@@ -1076,7 +994,7 @@ function SeatingListView({ assignments }: { assignments: SeatingAssignment[] }) 
         <tbody>
           {sorted.map((a) => (
             <tr key={a.id} className="border-t border-border">
-              <td className="px-3 py-2 font-mono text-xs">{a.seat.seatLabel}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-xs">{seatNameFromLabel(a.seat.seatLabel)}</td>
               <td className="px-3 py-2 text-text">
                 {a.student.rollNumber} — {a.student.name}
               </td>

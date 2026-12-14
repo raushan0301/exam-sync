@@ -14,6 +14,7 @@ import type { ExamSessionDetail, ExamSessionLive, ExamSessionStatus, IncidentSev
 import { HeaderChip, SectionCard } from './SectionCard';
 import { SEVERITY_CHIP, STATUS_CHIP } from './SessionIncidentsPanel';
 import { roomLabel } from './SessionOverview';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 const STATUS_LABEL: Record<ExamSessionStatus, string> = {
   DRAFT: 'Draft',
@@ -286,7 +287,7 @@ export function CompletedSummaryPanel({ session, isAdmin, onShowIncidents }: Com
                         </span>
                         <span className="text-sm font-medium text-text">{typeLabel(i.type)}</span>
                         <span className="font-mono text-xs text-text-muted">
-                          {[i.studentLabel, [i.roomNumber, i.seatLabel].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}
+                          {[i.studentLabel, [i.roomNumber, seatNameFromLabel(i.seatLabel)].filter(Boolean).join(' · ')].filter(Boolean).join(' · ')}
                         </span>
                         <span className={cn('ml-auto rounded px-1.5 py-0.5 text-[12px] font-medium', STATUS_CHIP[i.status].className)}>
                           {STATUS_CHIP[i.status].label}

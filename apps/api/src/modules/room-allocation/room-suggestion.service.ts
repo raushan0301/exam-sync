@@ -79,7 +79,7 @@ export interface SavedRoomStatus {
   floor: number;
   roomNumber: string;
   state: SavedRoomState;
-  /** Usable seats with nobody else in the room (every second column only, when empty columns are planned). */
+  /** Usable seats with nobody else in the room. */
   fullSeats: number;
   /** Seats still free for this request (0 unless OK/SHARED). */
   freeSeats: number;
@@ -91,8 +91,6 @@ export interface SavedRoomStatus {
 
 export interface RoomSuggestionResponse {
   totalStudents: number;
-  /** True when room sizes count only the usable seats (every second column left empty). */
-  emptyColumns: boolean;
   /** True when even every available room together can't seat totalStudents — no strategy below can fully satisfy the request. */
   shortfall: boolean;
   availableRoomCount: number;
@@ -128,7 +126,7 @@ export class RoomSuggestionService {
     private readonly roomHolds: RoomHoldsService,
   ) {}
 
-  async suggest(examSessionId: string, actor: AuthenticatedUser, emptyColumns = false): Promise<RoomSuggestionResponse> {
+  async suggest(examSessionId: string, actor: AuthenticatedUser): Promise<RoomSuggestionResponse> {
     const session = await this.examSessionsService.findById(examSessionId);
     if (!(await this.examSessionOwnershipService.isOwnerOrCoInstructor(examSessionId, actor))) {
       throw new NotFoundException();
@@ -152,7 +150,7 @@ export class RoomSuggestionService {
     const attachedQuizIds = (
       await this.prisma.examSessionQuiz.findMany({ where: { examSessionId, isActiveAttachment: true }, select: { quizId: true } })
     ).map((a) => a.quizId);
-    return this.buildResponse(totalStudents, session.sessionDate, session.startTime, session.endTime, examSessionId, emptyColumns, attachedQuizIds, false, session.requestedRoomIds ?? []);
+    return this.buildResponse(totalStudents, session.sessionDate, session.startTime, session.endTime, examSessionId, attachedQuizIds, false, session.requestedRoomIds ?? []);
   }
 
   /**
@@ -165,7 +163,7 @@ export class RoomSuggestionService {
    * exam-session-stage suggestion faculty will see again later once real
    * students are ASSIGNED.
    */
-  async suggestForQuiz(quizId: string, actor: AuthenticatedUser, emptyColumns = false): Promise<RoomSuggestionResponse> {
+  async suggestForQuiz(quizId: string, actor: AuthenticatedUser): Promise<RoomSuggestionResponse> {
     const quiz = await this.quizzesService.findById(quizId);
     if (!(await this.quizOwnershipService.isOwnerOrCoInstructor(quiz, actor))) {
       throw new NotFoundException();
@@ -182,12 +180,12 @@ export class RoomSuggestionService {
       throw new ConflictException('Set preferred_date and preferred_time on the quiz before requesting room suggestions.');
     }
 
-    return this.buildResponse(quiz.studentCount, quiz.preferredDate, quiz.preferredTime, addMinutes(quiz.preferredTime, quiz.durationMinutes ?? 120), NIL_EXAM_SESSION_ID, emptyColumns, [quiz.id], true, quiz.requestedRoomIds ?? []);
+    return this.buildResponse(quiz.studentCount, quiz.preferredDate, quiz.preferredTime, addMinutes(quiz.preferredTime, quiz.durationMinutes ?? 120), NIL_EXAM_SESSION_ID, [quiz.id], true, quiz.requestedRoomIds ?? []);
   }
 
   /**
    * Rooms free for a window, each with the seats still free in it: active, not blocked, not booked by another session,
-   * counting only usable seats (kept columns when empty columns are planned) minus seats other quizzes hold. Shared by the
+   * counting active seats minus seats other quizzes hold. Shared by the
    * suggestions and by the "more rooms" request, so both see the same availability.
    */
   async availablePool(
@@ -195,7 +193,6 @@ export class RoomSuggestionService {
     startTime: Date,
     endTime: Date,
     excludeExamSessionId: string,
-    emptyColumns: boolean,
     ownQuizIds: string[],
     /** Quiz stage: rooms other faculty use are offered (their agreement is asked on submit). */
     allowAsking = false,
@@ -220,7 +217,7 @@ export class RoomSuggestionService {
       : new Set((await this.roomHolds.shareIssues(this.prisma, ids, window, ownQuizIds, excludeExamSessionId)).map((i) => i.roomId));
     const available = candidates.filter((r) => !blocked.has(r.id));
 
-    const seatCounts = await this.roomHolds.usableSeatCounts(this.prisma, available.map((r) => r.id), emptyColumns);
+    const seatCounts = await this.roomHolds.usableSeatCounts(this.prisma, available.map((r) => r.id));
     // Seats other exams already use (for an overlapping time) are not free to suggest.
     const heldByOthers = new Map([...occupants].map(([id, list]) => [id, list.reduce((sum, o) => sum + o.seats, 0)]));
     return available
@@ -240,13 +237,12 @@ export class RoomSuggestionService {
     startTime: Date,
     endTime: Date,
     excludeExamSessionId: string,
-    emptyColumns: boolean,
     /** Quizzes whose held seats still count as free here: the quiz being planned, or the quizzes attached to this session. */
     ownQuizIds: string[],
     allowAsking = false,
     savedRoomIds: string[] = [],
   ): Promise<RoomSuggestionResponse> {
-    const pool = await this.availablePool(sessionDate, startTime, endTime, excludeExamSessionId, emptyColumns, ownQuizIds, allowAsking);
+    const pool = await this.availablePool(sessionDate, startTime, endTime, excludeExamSessionId, ownQuizIds, allowAsking);
 
     const totalAvailableCapacity = pool.reduce((sum, r) => sum + r.capacity, 0);
     const shortfall = totalAvailableCapacity < totalStudents;
@@ -273,12 +269,11 @@ export class RoomSuggestionService {
 
     return {
       totalStudents,
-      emptyColumns,
       shortfall,
       availableRoomCount: pool.length,
       strategies,
       allRooms: allRooms.map(withShared),
-      savedRooms: await this.savedRoomStatus(savedRoomIds, pool, { date: sessionDate, start: startTime, end: endTime }, emptyColumns, ownQuizIds, excludeExamSessionId, allowAsking),
+      savedRooms: await this.savedRoomStatus(savedRoomIds, pool, { date: sessionDate, start: startTime, end: endTime }, ownQuizIds, excludeExamSessionId, allowAsking),
     };
   }
 
@@ -290,7 +285,6 @@ export class RoomSuggestionService {
     savedRoomIds: string[],
     pool: PoolRoom[],
     window: { date: Date; start: Date; end: Date },
-    emptyColumns: boolean,
     ownQuizIds: string[],
     excludeExamSessionId: string,
     allowAsking: boolean,
@@ -309,7 +303,7 @@ export class RoomSuggestionService {
       excludeSessionId: excludeExamSessionId,
       includeRequested: allowAsking,
     });
-    const usable = await this.roomHolds.usableSeatCounts(this.prisma, ids, emptyColumns);
+    const usable = await this.roomHolds.usableSeatCounts(this.prisma, ids);
     const inPool = new Map(pool.map((r) => [r.roomId, r.capacity]));
 
     return ids

@@ -64,7 +64,7 @@ describe('Student dashboard (My exams)', () => {
     expect(within(next).getByRole('heading', { name: 'DBMS Quiz' })).toBeInTheDocument();
     expect(within(next).getByText('Seat assigned')).toBeInTheDocument();
     expect(within(next).getByTestId('next-exam-room')).toHaveTextContent('A-101');
-    expect(within(next).getByTestId('next-exam-seat')).toHaveTextContent('B4');
+    expect(within(next).getByTestId('next-exam-seat')).toHaveTextContent('Row 2 · Seat 4');
     expect(within(next).getByTestId('next-exam-countdown')).toHaveTextContent('In 8 days');
     expect(within(next).getByRole('link', { name: /view room map/i })).toHaveAttribute('href', '/student/exams/sess-1');
     const upcoming = screen.getByRole('region', { name: 'Upcoming exams' });

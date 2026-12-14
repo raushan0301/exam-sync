@@ -46,6 +46,7 @@ import { mapError } from '@/lib/error-mapping';
 import { attendanceResult, splitSchedule, timeRange } from '@/lib/student-exams';
 import { useNow } from '@/lib/useNow';
 import type { Batch, Program, Student } from '@/lib/queries/types';
+import { seatNameFromLabel } from '@/lib/seat-name';
 
 const studentSchema = z.object({
   name: z.string().min(1, 'Name is required.'),
@@ -305,7 +306,7 @@ function StudentPanel({
                     <StatusChip status="DETAINED" label="Detained" />
                   ) : e.room && e.seatLabel ? (
                     <MonoTag>
-                      {e.room.roomNumber} · {e.seatLabel}
+                      {e.room.roomNumber} · {seatNameFromLabel(e.seatLabel)}
                     </MonoTag>
                   ) : (
                     <span className="text-xs text-text-muted">Seat pending</span>

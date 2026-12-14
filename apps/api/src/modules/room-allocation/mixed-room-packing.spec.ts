@@ -1,4 +1,4 @@
-import { interleaveByBatch, packMixed } from './mixed-room-packing';
+import { orderByClassAndRoll, packMixed } from './mixed-room-packing';
 
 const rooms = [
   { roomId: 'R2', capacity: 15 },
@@ -70,27 +70,25 @@ describe('packMixed — every room gets a mix of every subject', () => {
   });
 });
 
-describe('interleaveByBatch', () => {
-  const roster = (batchId: string, n: number) =>
-    Array.from({ length: n }, (_, i) => ({ studentId: `${batchId}-${String(i).padStart(3, '0')}`, batchId, rollNumber: `${batchId}${String(i).padStart(3, '0')}` }));
+describe('orderByClassAndRoll', () => {
+  const roster = (batchId: string, prefix: string, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ studentId: `${batchId}-${String(i).padStart(3, '0')}`, batchId, rollNumber: `${prefix}${i + 1}` }));
 
-  it('gives every consecutive slice (= one room) its share of each batch', () => {
-    const ordered = interleaveByBatch([...roster('A', 60), ...roster('B', 30), ...roster('C', 30)]);
-    expect(ordered).toHaveLength(120);
-    // Three rooms of 40, cut the way seating cuts a quiz's roster.
-    for (let r = 0; r < 3; r++) {
-      const room = ordered.slice(r * 40, r * 40 + 40);
-      const count = (b: string) => room.filter((s) => s.batchId === b).length;
-      expect(count('A')).toBe(20);
-      expect(count('B')).toBe(10);
-      expect(count('C')).toBe(10);
-    }
+  it('keeps each class together in roll-number order, classes one after another', () => {
+    const ordered = orderByClassAndRoll([...roster('b2', 'CS', 30), ...roster('b1', 'AI', 25)].reverse());
+    // AI1..AI25 first (the class with the lowest roll number), then CS1..CS30 — numbers compare naturally.
+    expect(ordered.map((s) => s.rollNumber)).toEqual([
+      ...Array.from({ length: 25 }, (_, i) => `AI${i + 1}`),
+      ...Array.from({ length: 30 }, (_, i) => `CS${i + 1}`),
+    ]);
+    // Cut into rooms of 40 the way allocation cuts it: room 1 = all of AI + CS1..CS15, room 2 = CS16..CS30.
+    expect(ordered.slice(40).map((s) => s.rollNumber)).toEqual(Array.from({ length: 15 }, (_, i) => `CS${i + 16}`));
   });
 
   it('is deterministic and keeps everyone exactly once', () => {
-    const input = [...roster('B', 7), ...roster('A', 5)];
-    const a = interleaveByBatch(input);
-    const b = interleaveByBatch([...input].reverse());
+    const input = [...roster('B', 'B', 7), ...roster('A', 'A', 5)];
+    const a = orderByClassAndRoll(input);
+    const b = orderByClassAndRoll([...input].reverse());
     expect(a.map((s) => s.studentId)).toEqual(b.map((s) => s.studentId));
     expect(new Set(a.map((s) => s.studentId)).size).toBe(12);
   });

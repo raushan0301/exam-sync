@@ -68,13 +68,13 @@ export async function reserveRoomSpace(
     if (physicalFree) return physicalFree;
     const session = await tx.examSession.findUniqueOrThrow({
       where: { id: examSessionId },
-      select: { sessionDate: true, startTime: true, endTime: true, emptyColumnsPlanned: true },
+      select: { sessionDate: true, startTime: true, endTime: true },
     });
     const roomIds = rooms.map((r) => r.roomId);
     const window = { date: session.sessionDate, start: session.startTime, end: session.endTime };
     const ownQuizIds = await roomHolds.sessionQuizIds(tx, examSessionId);
     const [usable, heldByOthers] = await Promise.all([
-      roomHolds.usableSeatCounts(tx, roomIds, session.emptyColumnsPlanned === true),
+      roomHolds.usableSeatCounts(tx, roomIds),
       roomHolds.heldSeatsByRoom(tx, roomIds, window, ownQuizIds, examSessionId),
     ]);
     physicalFree = new Map(

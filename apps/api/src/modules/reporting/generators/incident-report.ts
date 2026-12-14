@@ -1,3 +1,4 @@
+import { seatNameFromLabel } from '../../../common/seat-name';
 import { ReportTable } from './report-table';
 
 export interface IncidentReportInputRow {
@@ -38,7 +39,7 @@ export function buildIncidentReportTable(rows: IncidentReportInputRow[]): Report
       r.student?.rollNumber ?? '',
       r.student?.name ?? '',
       r.room ? `${r.room.building}-${r.room.roomNumber}` : '',
-      r.seat?.seatLabel ?? '',
+      seatNameFromLabel(r.seat?.seatLabel),
       r.resolution ?? '',
       r.createdAt.toISOString(),
     ]),
