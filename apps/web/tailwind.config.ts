@@ -27,10 +27,12 @@ const config: Config = {
         mono: ['var(--font-mono)', 'ui-monospace', 'monospace'],
       },
       fontSize: {
-        xs: ['0.75rem', { lineHeight: '1.4' }], // 12px
-        sm: ['0.8125rem', { lineHeight: '1.4' }], // 13px
-        base: ['0.875rem', { lineHeight: '1.4' }], // 14px — default body in a dense ops tool
-        md: ['1rem', { lineHeight: '1.4' }], // 16px
+        // One step larger than the original dense scale (12/13/14) so long sessions are comfortable to read; nothing in
+        // the app is set below 11px.
+        xs: ['0.8125rem', { lineHeight: '1.5' }], // 13px
+        sm: ['0.875rem', { lineHeight: '1.5' }], // 14px
+        base: ['0.9375rem', { lineHeight: '1.5' }], // 15px — default body
+        md: ['1rem', { lineHeight: '1.5' }], // 16px
         lg: ['1.125rem', { lineHeight: '1.3' }], // 18px
         xl: ['1.25rem', { lineHeight: '1.2' }], // 20px
         '2xl': ['1.5rem', { lineHeight: '1.2' }], // 24px
@@ -86,7 +88,7 @@ const config: Config = {
         text: {
           DEFAULT: '#181b21', // neutral-900
           muted: '#545c68', // neutral-600
-          subtle: '#717a87', // neutral-500
+          subtle: '#5f6874', // between neutral-500 and -600: 5.3:1 on white, so hints stay readable (WCAG AA)
         },
       },
       borderRadius: {

@@ -376,7 +376,7 @@ export function SessionsBoard({ role, basePath }: SessionsBoardProps) {
               >
                 {t.label}
                 {t.value === 'needs_action' && summary && summary.needsAction > 0 && (
-                  <span className="ml-1.5 rounded-full bg-warning-bg px-1.5 py-0.5 font-mono text-[11px] text-warning-text">
+                  <span className="ml-1.5 rounded-full bg-warning-bg px-1.5 py-0.5 font-mono text-[12px] text-warning-text">
                     {summary.needsAction}
                   </span>
                 )}

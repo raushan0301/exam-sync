@@ -32,7 +32,7 @@ const OPEN_STATUSES: IncidentStatus[] = ['OPEN', 'UNDER_REVIEW', 'ESCALATED'];
 const typeLabel = (type: string) => INCIDENT_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type;
 
 function Chip({ className, children }: { className: string; children: React.ReactNode }) {
-  return <span className={cn('inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold', className)}>{children}</span>;
+  return <span className={cn('inline-flex items-center rounded px-1.5 py-0.5 text-[12px] font-semibold', className)}>{children}</span>;
 }
 
 function clock(iso: string): string {
@@ -99,8 +99,8 @@ export function SessionIncidentsPanel({ session, isAdmin }: SessionIncidentsPane
       {items.length > 0 && (
         <div className={cn('grid gap-4', selected && '2xl:grid-cols-[minmax(0,1fr)_380px]')}>
           <div className="overflow-x-auto rounded-lg border border-border">
-            <table className="w-full min-w-[600px] text-left text-[13px]">
-              <thead className="bg-neutral-50 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+            <table className="w-full min-w-[600px] text-left text-sm">
+              <thead className="bg-neutral-50 text-[12px] font-semibold uppercase tracking-wide text-text-muted">
                 <tr>
                   <th className="px-3 py-2">Severity</th>
                   <th className="px-3 py-2">Type</th>
@@ -261,7 +261,7 @@ function IncidentDetail({ incident, isAdmin, onClose }: { incident: Incident; is
 
       {isAdmin && (
         <div>
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-text-muted">Status history</p>
+          <p className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-text-muted">Status history</p>
           {history.isLoading ? (
             <SkeletonText lines={2} />
           ) : (
@@ -311,7 +311,7 @@ function IncidentDetail({ incident, isAdmin, onClose }: { incident: Incident; is
               );
             })}
           </div>
-          <p className="text-[11px] text-text-subtle">
+          <p className="text-[12px] text-text-subtle">
             Review first; then resolve, dismiss or escalate. Resolve and dismiss need a note and close the incident.
           </p>
         </div>
@@ -327,7 +327,7 @@ function IncidentDetail({ incident, isAdmin, onClose }: { incident: Incident; is
         loading={update.isPending}
         onConfirm={() => confirm && run(confirm)}
       />
-      {!isAdmin && <p className="text-[11px] text-text-subtle">An admin reviews and closes incidents.</p>}
+      {!isAdmin && <p className="text-[12px] text-text-subtle">An admin reviews and closes incidents.</p>}
     </aside>
   );
 }

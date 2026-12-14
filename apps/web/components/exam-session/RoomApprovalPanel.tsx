@@ -97,11 +97,11 @@ export function RoomApprovalPanel({ session }: RoomApprovalPanelProps) {
       <div className="flex flex-col gap-4">
         <dl className="grid gap-4 text-sm sm:grid-cols-2">
           <div>
-            <dt className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Requester</dt>
+            <dt className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">Requester</dt>
             <dd className="mt-0.5 font-semibold text-text">{data.requesterName ?? 'Session faculty'}</dd>
           </div>
           <div>
-            <dt className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Capacity vs students</dt>
+            <dt className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">Capacity vs students</dt>
             <dd
               className={`mt-0.5 font-mono font-semibold ${enoughSeats ? 'text-success-text' : 'text-danger-text'}`}
               data-testid="capacity-vs-students"
@@ -110,7 +110,7 @@ export function RoomApprovalPanel({ session }: RoomApprovalPanelProps) {
             </dd>
           </div>
           <div className="sm:col-span-2">
-            <dt className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Requested rooms</dt>
+            <dt className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">Requested rooms</dt>
             <dd className="mt-0.5 font-mono text-xs text-text">
               {data.requestedRooms.map(roomText).join(', ')}
               {data.backupRoom ? ` · Backup: ${data.backupRoom.roomNumber}` : ''}

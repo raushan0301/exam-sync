@@ -122,7 +122,7 @@ export default function DevelopersPage() {
             </div>
           )}
           <div className="flex-1">
-            <span className="mb-1 inline-flex w-fit items-center rounded-md bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600 tracking-wide uppercase">
+            <span className="mb-1 inline-flex w-fit items-center rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 tracking-wide uppercase">
               {MENTOR.tag}
             </span>
             <h2 className="mt-1 text-base font-semibold text-text">{MENTOR.name}</h2>
@@ -170,7 +170,7 @@ function MemberCard({ member, isLead }: { member: TeamMember; isLead: boolean })
     >
       {/* Lead badge */}
       {isLead && (
-        <span className="absolute top-4 right-4 rounded-full bg-primary-100 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-primary-700 uppercase">
+        <span className="absolute top-4 right-4 rounded-full bg-primary-100 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-primary-700 uppercase">
           Lead
         </span>
       )}
@@ -193,7 +193,7 @@ function MemberCard({ member, isLead }: { member: TeamMember; isLead: boolean })
       )}
 
       {/* Role tag */}
-      <span className="mb-1 inline-flex w-fit items-center rounded-md bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600 tracking-wide uppercase">
+      <span className="mb-1 inline-flex w-fit items-center rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 tracking-wide uppercase">
         {member.tag}
       </span>
 

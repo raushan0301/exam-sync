@@ -47,7 +47,7 @@ function QueueCard({ quiz, selected, onSelect, now }: { quiz: Quiz; selected: bo
             {quiz.subject?.code && <CodeChip code={quiz.subject.code} />}
             <span className="truncate text-sm font-semibold text-text">{quiz.title}</span>
           </span>
-          <span className={cn('shrink-0 text-[11px] font-semibold', ageTone(quiz.updatedAt, now))}>submitted {timeAgo(quiz.updatedAt, now)}</span>
+          <span className={cn('shrink-0 text-[12px] font-semibold', ageTone(quiz.updatedAt, now))}>submitted {timeAgo(quiz.updatedAt, now)}</span>
         </span>
         <span className="truncate text-xs text-text-muted">
           {quiz.facultyName ?? 'Faculty'}

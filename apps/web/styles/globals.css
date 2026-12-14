@@ -14,6 +14,14 @@
   * {
     @apply border-border;
   }
+  /* Phones zoom the page into any text field whose text is under 16px (iOS) — keep fields at 16px there. */
+  @media (max-width: 639px) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
 }
 
 /* Seating-plan print sheet (components/seating/PrintSeatingPlan.tsx): hidden on screen; when printing, only it shows. */

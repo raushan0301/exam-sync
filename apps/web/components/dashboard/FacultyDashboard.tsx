@@ -113,7 +113,7 @@ function TodayCard({ item, primary }: { item: TodayItem; primary: boolean }) {
           primary ? 'bg-primary-900 text-white' : 'bg-primary-50 text-primary-900',
         )}
       >
-        <span className="text-[10px] font-semibold uppercase tracking-wide opacity-80">Room</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide opacity-80">Room</span>
         <span className="font-mono text-2xl font-semibold">{item.room ?? '—'}</span>
       </div>
       <div className="min-w-0 flex-1">

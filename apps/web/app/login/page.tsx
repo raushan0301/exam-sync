@@ -263,7 +263,7 @@ function BrandPanel() {
         <p className="text-4xl font-semibold leading-tight">Your exams, rooms and seats — in one place</p>
         <ul className="mt-8 flex flex-col gap-4">
           {FEATURES.map(({ Icon, text }) => (
-            <li key={text} className="flex items-center gap-3 text-[15px] text-primary-50">
+            <li key={text} className="flex items-center gap-3 text-md text-primary-50">
               <span className="flex h-9 w-9 items-center justify-center rounded-md bg-white/10" aria-hidden="true">
                 <Icon size={18} />
               </span>

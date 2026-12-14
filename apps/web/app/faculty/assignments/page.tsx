@@ -176,7 +176,7 @@ export default function FacultyAssignmentsPage() {
                 <span className="text-xs text-text-muted">Ended assignments</span>
               </header>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[640px] text-[13px]">
+                <table className="w-full min-w-[640px] text-sm">
                   <thead>
                     <tr className="border-b border-border bg-neutral-50 text-left text-xs font-semibold uppercase tracking-wide text-text-muted">
                       <th className="px-5 py-2.5">Subject</th>

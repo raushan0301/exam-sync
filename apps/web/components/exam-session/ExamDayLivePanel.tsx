@@ -180,7 +180,7 @@ function Totals({ totals }: { totals: LiveAttendanceCounts }) {
     >
       {cells.map((c) => (
         <div key={c.label}>
-          <dt className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">{c.label}</dt>
+          <dt className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">{c.label}</dt>
           <dd className={cn('font-mono text-2xl font-semibold', c.className)}>
             {c.value}
             {c.suffix && <span className="text-text">{c.suffix}</span>}
@@ -329,7 +329,7 @@ function IncidentFeed({
           {incidents.map((i) => (
             <li key={i.id} className="rounded-lg border border-border bg-neutral-50 p-3 text-sm">
               <div className="flex items-start justify-between gap-2">
-                <span className={cn('rounded px-1.5 py-0.5 text-[11px] font-semibold', SEVERITY[i.severity].className)}>
+                <span className={cn('rounded px-1.5 py-0.5 text-[12px] font-semibold', SEVERITY[i.severity].className)}>
                   {SEVERITY[i.severity].label} · {typeLabel(i.type)}
                 </span>
                 <time className="shrink-0 font-mono text-xs text-text-muted" dateTime={i.createdAt}>

@@ -25,6 +25,9 @@ const NOTIFICATIONS_HREF_BY_ROLE: Record<string, string> = {
  */
 export function NotificationsBell({ primaryRole }: { primaryRole: string | null }) {
   const [open, setOpen] = useState(false);
+  // On phones the panel is pinned to the screen edges just under the header (the bell sits mid-header, so a
+  // bell-anchored 320px panel ran off the left edge); `panelTop` is where the header ends.
+  const [panelTop, setPanelTop] = useState(64);
   const ref = useRef<HTMLDivElement>(null);
   const notificationsQuery = useNotifications({ limit: 5 });
   const unreadQuery = useUnreadNotificationCount();
@@ -47,13 +50,17 @@ export function NotificationsBell({ primaryRole }: { primaryRole: string | null 
       <IconButton
         icon={<Bell size={18} />}
         aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          const header = ref.current?.closest('header');
+          setPanelTop(Math.round((header ?? ref.current)?.getBoundingClientRect().bottom ?? 56) + 6);
+          setOpen((o) => !o);
+        }}
         className="relative"
       />
       {unreadCount > 0 && (
         <span
           aria-hidden="true"
-          className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-[10px] font-semibold leading-none text-white"
+          className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white"
         >
           {unreadCount > 9 ? '9+' : unreadCount}
         </span>
@@ -63,13 +70,14 @@ export function NotificationsBell({ primaryRole }: { primaryRole: string | null 
         <div
           role="menu"
           aria-label="Notifications"
-          className="absolute right-0 z-dropdown mt-1 w-80 rounded-md border border-border bg-surface py-1 shadow-elevated"
+          style={{ '--panel-top': `${panelTop}px` } as React.CSSProperties}
+          className="fixed inset-x-2 top-[var(--panel-top)] z-dropdown rounded-md border border-border bg-surface py-1 shadow-elevated sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-1 sm:w-80"
         >
           <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-sm font-semibold text-text">
             <Bell size={14} aria-hidden="true" />
             Notifications
             {unreadCount > 0 && (
-              <span className="rounded-full bg-danger-text px-1.5 text-[10px] font-semibold leading-4 text-white">{unreadCount}</span>
+              <span className="rounded-full bg-danger-text px-1.5 text-[11px] font-semibold leading-4 text-white">{unreadCount > 99 ? '99+' : unreadCount}</span>
             )}
           </div>
 
@@ -80,7 +88,7 @@ export function NotificationsBell({ primaryRole }: { primaryRole: string | null 
           ) : items.length === 0 ? (
             <p className="px-3 py-4 text-sm text-text-muted">You&apos;re all caught up — no notifications yet.</p>
           ) : (
-            <ul className="max-h-80 overflow-y-auto">
+            <ul className="max-h-[60vh] overflow-y-auto sm:max-h-80">
               {items.map((n) => {
                 const unread = !n.readAt;
                 const { title } = describeNotification(n.eventType, n.payload);
@@ -112,6 +120,7 @@ export function NotificationsBell({ primaryRole }: { primaryRole: string | null 
                         icon={<Check size={14} />}
                         aria-label="Mark read"
                         size="sm"
+                        className="shrink-0"
                         disabled={markRead.isPending}
                         onClick={() => markRead.mutate(n.id)}
                       />

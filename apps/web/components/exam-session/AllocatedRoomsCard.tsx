@@ -67,7 +67,7 @@ export function AllocatedRoomsCard({ session, overview, invigilators = [], onReq
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-base font-semibold text-text">{room.roomNumber}</span>
-                  <span className={cn('rounded-sm px-1.5 py-0.5 text-[11px] font-medium', chip.className)}>{chip.label}</span>
+                  <span className={cn('rounded-sm px-1.5 py-0.5 text-[12px] font-medium', chip.className)}>{chip.label}</span>
                   <span className="text-xs text-text-muted">
                     {room.building} · {floorLabel(room.floor)}
                   </span>
@@ -89,7 +89,7 @@ export function AllocatedRoomsCard({ session, overview, invigilators = [], onReq
               {lead ? (
                 <div className="flex shrink-0 items-center gap-2 text-xs text-text">
                   <span
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-700 text-[11px] font-semibold text-white"
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-700 text-[12px] font-semibold text-white"
                     aria-hidden="true"
                   >
                     {initials(lead.facultyName ?? '?')}

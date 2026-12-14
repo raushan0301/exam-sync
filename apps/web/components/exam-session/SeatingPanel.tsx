@@ -936,7 +936,7 @@ function ScoreRing({ percent }: { percent: number | null }) {
 function ConstraintGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">{title}</p>
+      <p className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">{title}</p>
       {children}
     </div>
   );

@@ -52,7 +52,8 @@ function RoomTile({ share, own, strong }: { share: RoomShare; own?: boolean; str
   return (
     <div
       className={cn(
-        'flex w-28 shrink-0 flex-col items-center rounded-lg px-3 py-2 text-center',
+        // Phones: a compact one-line strip above the details (a side tile squeezed the text to two words a line).
+        'flex shrink-0 flex-row items-baseline gap-2 self-start rounded-lg px-3 py-1.5 sm:w-28 sm:flex-col sm:items-center sm:gap-0 sm:self-auto sm:py-2 sm:text-center',
         strong
           ? 'bg-primary-900 text-white'
           : share.status === 'DECLINED' || share.status === 'CANCELLED'
@@ -60,9 +61,9 @@ function RoomTile({ share, own, strong }: { share: RoomShare; own?: boolean; str
             : 'bg-primary-50 text-primary-900',
       )}
     >
-      <span className="text-[10px] font-semibold uppercase tracking-wide opacity-80">{own ? 'Your room' : 'Room'}</span>
+      <span className="text-[11px] font-semibold uppercase tracking-wide opacity-80">{own ? 'Your room' : 'Room'}</span>
       <span className="font-mono text-xl font-semibold">{share.room.roomNumber}</span>
-      <span className="text-[11px] opacity-80">{share.room.capacity} cap</span>
+      <span className="text-[12px] opacity-80">{share.room.capacity} cap</span>
     </div>
   );
 }
@@ -83,6 +84,11 @@ function EmptyCard({ title, text }: { title: string; text: string }) {
       <p className="text-xs text-text-muted">{text}</p>
     </div>
   );
+}
+
+function NoneForFilter({ filter }: { filter: Filter }) {
+  const label = FILTERS.find((f) => f.value === filter)?.label.toLowerCase() ?? '';
+  return <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-text-muted">No {label} requests.</p>;
 }
 
 const quizLine = (q: RoomShare['requesterQuiz']) => (q.subject ? `${q.subject.code} · ${q.subject.name} — ${q.title}` : `“${q.title}”`);
@@ -212,10 +218,12 @@ export function RoomShareList() {
             title="No room share requests for your rooms"
             text="When another faculty member asks to share one of your rooms, it appears here."
           />
+        ) : filtered(incoming, inFilter).length === 0 ? (
+          <NoneForFilter filter={inFilter} />
         ) : (
           <ul className="flex flex-col gap-3" data-testid="incoming-shares">
             {filtered(incoming, inFilter).map((s) => (
-              <li key={s.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface p-4 shadow-sm">
+              <li key={s.id} className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
                 <RoomTile share={s} own strong={s.status === 'PENDING'} />
                 <div className="min-w-0 flex-1 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
@@ -234,7 +242,7 @@ export function RoomShareList() {
                   {s.status === 'DECLINED' && s.declineReason && <p className="mt-1 text-xs text-danger-text">Your reason: {s.declineReason}</p>}
                 </div>
                 {s.status === 'PENDING' ? (
-                  <div className="flex gap-2">
+                  <div className="flex gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
                     <Button
                       variant="secondary"
                       onClick={() => {
@@ -275,10 +283,12 @@ export function RoomShareList() {
             title="You haven't asked to share any rooms"
             text="If you pick a room another faculty member's quiz already uses, they are asked when you submit."
           />
+        ) : filtered(outgoing, outFilter).length === 0 ? (
+          <NoneForFilter filter={outFilter} />
         ) : (
           <ul className="flex flex-col gap-3" data-testid="outgoing-shares">
             {filtered(outgoing, outFilter).map((s) => (
-              <li key={s.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface p-4 shadow-sm">
+              <li key={s.id} className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
                 <RoomTile share={s} />
                 <div className="min-w-0 flex-1 text-sm">
                   <div className="flex flex-wrap items-center gap-2">

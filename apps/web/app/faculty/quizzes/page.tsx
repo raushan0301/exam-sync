@@ -207,7 +207,7 @@ export default function FacultyQuizzesPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[880px] text-[13px]">
+            <table className="w-full min-w-[880px] text-sm">
               <thead>
                 <tr className="border-b border-border bg-neutral-50 text-left text-xs font-semibold uppercase tracking-wide text-text-muted">
                   <th className="px-4 py-3">Title</th>

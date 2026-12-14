@@ -298,7 +298,7 @@ export default function AuditLogPage() {
                             <Avatar name={e.actorEmail} size="sm" tone="light" />
                             <span className="min-w-0 truncate">{e.actorEmail}</span>
                             {role && (
-                              <span className="shrink-0 rounded bg-neutral-100 px-1.5 py-px text-[11px] font-semibold text-text-muted">
+                              <span className="shrink-0 rounded bg-neutral-100 px-1.5 py-px text-[12px] font-semibold text-text-muted">
                                 {ROLE_LABEL[role] ?? role}
                               </span>
                             )}
@@ -370,7 +370,7 @@ function EventPanel({ entry, onClose }: { entry: AuditLogEntry; onClose: () => v
           ]}
         />
         <div>
-          <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-text-muted">Changes</h3>
+          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-[0.06em] text-text-muted">Changes</h3>
           <AuditDiff entry={entry} />
         </div>
       </div>

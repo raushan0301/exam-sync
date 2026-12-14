@@ -43,7 +43,7 @@ function Badge({ count, label, className }: { count: number; label: string; clas
       role="status"
       aria-label={`${count} ${label}`}
       className={cn(
-        'flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger-text px-1 text-[10px] font-semibold leading-none text-white',
+        'flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white',
         className,
       )}
     >
@@ -86,7 +86,7 @@ function TabLink({ item }: { item: NavLeaf }) {
       href={item.href ?? '#'}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'relative flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium',
+        'relative flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[12px] font-medium',
         active ? 'text-primary-800' : 'text-text-muted',
       )}
     >
@@ -201,7 +201,7 @@ function Logo() {
       <span className="flex h-8 w-8 items-center justify-center rounded-md bg-primary-900 text-xs font-bold text-white" aria-hidden="true">
         ES
       </span>
-      <span className="text-[15px] font-semibold text-text">Exam-Sync</span>
+      <span className="text-md font-semibold text-text">Exam-Sync</span>
     </Link>
   );
 }

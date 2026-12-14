@@ -518,7 +518,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
                         {e.seat ? (
                           <>
                             {e.seat.room} · {e.seat.seatLabel}
-                            {!e.seat.finalized && <span className="ml-1.5 font-sans text-[11px] text-text-subtle">(draft)</span>}
+                            {!e.seat.finalized && <span className="ml-1.5 font-sans text-[12px] text-text-subtle">(draft)</span>}
                           </>
                         ) : (
                           <span className="text-text-subtle">—</span>

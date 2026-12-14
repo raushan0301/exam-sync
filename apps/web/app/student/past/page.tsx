@@ -81,7 +81,7 @@ function PastCard({ entry }: { entry: StudentScheduleEntry }) {
 }
 
 function PastTable({ groups }: { groups: { label: string; items: StudentScheduleEntry[] }[] }) {
-  const th = 'px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-text-muted';
+  const th = 'px-4 py-2.5 text-left text-[12px] font-semibold uppercase tracking-wide text-text-muted';
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-surface">
       <table className="w-full text-sm">
@@ -101,7 +101,7 @@ function PastTable({ groups }: { groups: { label: string; items: StudentSchedule
               <th
                 colSpan={6}
                 scope="colgroup"
-                className="border-y border-border px-4 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wide text-text-muted"
+                className="border-y border-border px-4 py-1.5 text-left text-[12px] font-semibold uppercase tracking-wide text-text-muted"
               >
                 {g.label}
               </th>

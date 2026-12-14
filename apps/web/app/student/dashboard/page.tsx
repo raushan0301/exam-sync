@@ -66,7 +66,7 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
         {seated ? (
           <div className="grid shrink-0 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-3 lg:w-[400px]">
             <div className="min-w-0 rounded-lg border border-border bg-neutral-50 px-3 py-3 sm:px-4">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">Room</p>
+              <p className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">Room</p>
               <p
                 className="mt-1 whitespace-nowrap font-mono text-[clamp(1.375rem,8vw,2.25rem)] font-semibold leading-tight text-text"
                 data-testid="next-exam-room"
@@ -78,7 +78,7 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
               </p>
             </div>
             <div className="flex flex-col items-center justify-center rounded-lg bg-primary-900 px-4 py-3 text-white">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-primary-100">Seat</p>
+              <p className="text-[12px] font-semibold uppercase tracking-wide text-primary-100">Seat</p>
               <p className="mt-1 font-mono text-[clamp(1.75rem,11vw,3rem)] font-semibold leading-tight" data-testid="next-exam-seat">
                 {entry.seatLabel}
               </p>
@@ -204,7 +204,7 @@ function ThisWeek({ upcoming, now }: { upcoming: StudentScheduleEntry[]; now: nu
               )}
               aria-label={`${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })}${has ? ', exam' : ''}`}
             >
-              <span className="text-[10px] font-medium">{d.toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}</span>
+              <span className="text-[11px] font-medium">{d.toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}</span>
               <span className="font-mono text-sm font-semibold">{d.getUTCDate()}</span>
               <span className={cn('mt-0.5 h-1 w-1 rounded-full', has ? (i === 0 ? 'bg-white' : 'bg-primary-800') : 'bg-transparent')} />
             </li>

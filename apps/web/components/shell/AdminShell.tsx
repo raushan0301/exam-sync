@@ -67,7 +67,7 @@ function Badge({ count, label }: { count: number; label: string }) {
     <span
       role="status"
       aria-label={`${count} ${label}`}
-      className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger-text px-1 text-[10px] font-semibold leading-none text-white"
+      className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white"
     >
       {count > 99 ? '99+' : count}
     </span>
@@ -118,7 +118,7 @@ function SideGroup({ group, onNavigate }: { group: NavGroup; onNavigate?: () => 
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex min-h-[32px] w-full items-center gap-2 rounded-md px-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
+        className="flex min-h-[32px] w-full items-center gap-2 rounded-md px-3 text-left text-[12px] font-semibold uppercase tracking-[0.08em] text-text-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
       >
         {group.label}
         {!open && <Badge count={total} label={`waiting in ${group.label}`} />}
@@ -276,7 +276,7 @@ function GlobalSearch() {
             hits.map((hit, i) => (
               <div key={hit.key}>
                 {(i === 0 || hits[i - 1].group !== hit.group) && (
-                  <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-text-subtle">{hit.group}</p>
+                  <p className="px-3 pb-1 pt-2 text-[12px] font-semibold uppercase tracking-wide text-text-subtle">{hit.group}</p>
                 )}
                 <button
                   type="button"
@@ -320,7 +320,7 @@ function AccountMenu() {
         aria-label="Account menu"
         className="flex h-10 items-center gap-2 rounded-md border border-border bg-surface pl-1.5 pr-2 text-sm font-medium text-text hover:bg-neutral-50"
       >
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-900 text-[11px] font-semibold text-white" aria-hidden="true">
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-900 text-[12px] font-semibold text-white" aria-hidden="true">
           EC
         </span>
         <span className="hidden sm:inline">Exam Cell</span>
@@ -378,8 +378,8 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <span className="flex h-8 w-8 items-center justify-center rounded-md bg-primary-900 text-xs font-bold text-white" aria-hidden="true">
             ES
           </span>
-          <span className="text-[15px] font-semibold text-text">Exam-Sync</span>
-          <span className="hidden rounded bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium text-text-muted lg:inline">Exam Cell · Thapar Institute</span>
+          <span className="text-md font-semibold text-text">Exam-Sync</span>
+          <span className="hidden rounded bg-neutral-100 px-1.5 py-0.5 text-[12px] font-medium text-text-muted lg:inline">Exam Cell · Thapar Institute</span>
         </Link>
         <div className="hidden flex-1 justify-center px-4 md:flex">
           <GlobalSearch />

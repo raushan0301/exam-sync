@@ -250,7 +250,7 @@ export function SeatMap({
               {showNames && assignment ? (
                 <span className="flex min-w-0 flex-col items-center gap-0.5">
                   <span className="line-clamp-2 break-words">{assignment.student.name}</span>
-                  <span className="font-mono text-[9px] font-normal opacity-90" data-testid="seat-roll-number">
+                  <span className="font-mono text-[11px] font-normal opacity-90" data-testid="seat-roll-number">
                     {assignment.student.rollNumber}
                   </span>
                 </span>

@@ -94,7 +94,7 @@ export function DateBlock({ date, tone = 'neutral' }: { date: string; tone?: 'ne
       aria-hidden="true"
     >
       <span className="text-base font-semibold">{day}</span>
-      <span className="mt-0.5 text-[10px] font-semibold tracking-wide">{month}</span>
+      <span className="mt-0.5 text-[11px] font-semibold tracking-wide">{month}</span>
     </span>
   );
 }
@@ -125,10 +125,10 @@ export function SeatMap({
       data-testid="seat-map"
     >
       <div className="mb-3 flex items-center gap-2">
-        <span className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+        <span className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
           <DoorOpen size={12} aria-hidden="true" /> Door
         </span>
-        <span className="flex-1 rounded bg-neutral-200/70 py-1.5 text-center text-[10px] font-semibold uppercase tracking-[0.2em] text-text-muted">
+        <span className="flex-1 rounded bg-neutral-200/70 py-1.5 text-center text-[11px] font-semibold uppercase tracking-[0.2em] text-text-muted">
           Front / Board
         </span>
       </div>
@@ -153,7 +153,7 @@ export function SeatMap({
                 return isMine ? (
                   <span
                     key={`${row}-${col}`}
-                    className="relative flex h-8 items-center justify-center rounded bg-primary-900 text-[11px] font-semibold text-white ring-4 ring-primary-200 motion-safe:animate-pulse sm:h-9"
+                    className="relative flex h-8 items-center justify-center rounded bg-primary-900 text-[12px] font-semibold text-white ring-4 ring-primary-200 motion-safe:animate-pulse sm:h-9"
                     data-testid="my-seat"
                   >
                     You
@@ -167,7 +167,7 @@ export function SeatMap({
         </div>
       </div>
       {(rows > shownRows || columns > cols) && (
-        <figcaption className="mt-2 text-center text-[11px] text-text-subtle">Showing the part of the room around your seat.</figcaption>
+        <figcaption className="mt-2 text-center text-[12px] text-text-subtle">Showing the part of the room around your seat.</figcaption>
       )}
     </figure>
   );

@@ -22,8 +22,11 @@ const ROLE_CHIP: Record<InvigilatorRole, { label: string; className: string }> =
 };
 
 /** Room, capacity, then per invigilator: person, role, status, action — shared by the header and every row. */
-const ROW_GRID = 'md:grid-cols-[minmax(150px,1.1fr)_90px_minmax(0,3fr)]';
-const PERSON_GRID = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,1fr)_96px_96px_72px]';
+// The panel sits beside the app sidebar (and the session's section nav), so it is far narrower than the window: the
+// four-column table only switches on at 2xl, where the name column still has room. Below that each invigilator is one
+// wrapping line (name, role, notice, remove) — never a squeezed grid where the chips land on the avatar.
+const ROW_GRID = '2xl:grid-cols-[minmax(140px,1fr)_84px_minmax(0,3fr)]';
+const PERSON_GRID = 'flex flex-wrap items-center gap-x-3 gap-y-1 2xl:grid 2xl:grid-cols-[minmax(140px,1fr)_88px_104px_72px]';
 
 function initials(name: string): string {
   const words = name
@@ -248,7 +251,7 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
         <div className="overflow-hidden rounded-xl border border-border bg-surface">
           <div
             className={cn(
-              'hidden gap-4 border-b border-border bg-neutral-50 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-text-muted md:grid',
+              'hidden gap-4 border-b border-border bg-neutral-50 px-4 py-2.5 text-[12px] font-semibold uppercase tracking-wide text-text-muted 2xl:grid',
               ROW_GRID,
             )}
             aria-hidden="true"
@@ -257,8 +260,8 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
             <span>Capacity</span>
             <span className={PERSON_GRID}>
               <span>Assigned invigilator(s)</span>
-              <span className="hidden sm:block">Role</span>
-              <span className="hidden sm:block">Status</span>
+              <span>Role</span>
+              <span>Status</span>
               <span className="text-right">Actions</span>
             </span>
           </div>
@@ -512,7 +515,7 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
 function Avatar({ name }: { name: string }) {
   return (
     <span
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-700 text-[11px] font-semibold text-white"
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-700 text-[12px] font-semibold text-white"
       aria-hidden="true"
     >
       {initials(name)}
@@ -565,13 +568,13 @@ function RoomRow({
               <button
                 type="button"
                 onClick={onAssign}
-                className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border-strong px-3 py-2 text-sm font-medium text-text hover:border-primary-500 hover:bg-primary-50 sm:col-span-3"
+                className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-border-strong px-3 py-2 text-sm font-medium text-text hover:border-primary-500 hover:bg-primary-50 flex-1 2xl:col-span-3"
               >
                 <UserPlus size={15} aria-hidden="true" />
                 Assign invigilator to {room.roomNumber}
               </button>
             ) : (
-              <p className="text-sm text-text-muted sm:col-span-3">No invigilator yet.</p>
+              <p className="flex-1 text-sm text-text-muted 2xl:col-span-3">No invigilator yet.</p>
             )}
             <span className="text-right">
               {canEdit && (
@@ -594,7 +597,7 @@ function RoomRow({
                 const chip = ROLE_CHIP[inv.role];
                 return (
                   <li key={inv.id} className={PERSON_GRID}>
-                    <span className="flex min-w-0 items-center gap-2">
+                    <span className="flex min-w-0 basis-full items-center gap-2 2xl:basis-auto">
                       <Avatar name={nameOf(inv)} />
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium text-text">{nameOf(inv)}</span>
@@ -608,13 +611,13 @@ function RoomRow({
                         </span>
                       </span>
                     </span>
-                    <span className="hidden sm:block">
-                      <span className={cn('rounded px-2 py-0.5 text-xs font-medium', chip.className)}>{chip.label}</span>
+                    <span>
+                      <span className={cn('whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium', chip.className)}>{chip.label}</span>
                     </span>
-                    <span className="hidden sm:block">
+                    <span>
                       <NoticeChip state={inv.notification} />
                     </span>
-                    <span className="text-right">
+                    <span className="ml-auto text-right 2xl:ml-0">
                       {canEdit && (
                         <Button size="sm" variant="tertiary" className="text-danger-text" onClick={() => onRemove(inv)}>
                           Remove

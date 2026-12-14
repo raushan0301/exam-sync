@@ -69,7 +69,7 @@ function Panel({ title, aside, children, className }: { title: string; aside?: R
 function Field({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
   return (
     <div className={wide ? 'sm:col-span-3' : undefined}>
-      <dt className="text-[11px] font-semibold uppercase tracking-wide text-text-muted">{label}</dt>
+      <dt className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">{label}</dt>
       <dd className="mt-1 text-sm text-text">{children}</dd>
     </div>
   );

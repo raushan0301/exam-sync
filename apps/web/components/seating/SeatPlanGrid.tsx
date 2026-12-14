@@ -81,7 +81,7 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
           if (!seat.isActive) return null;
           const a = bySeat.get(seat.id);
           const takenBy = a ? undefined : takenBySeat.get(seat.id);
-          const tile = 'flex h-full w-full flex-col justify-between rounded-md border px-1.5 py-1 text-left font-mono text-[11px] leading-tight';
+          const tile = 'flex h-full w-full flex-col justify-between rounded-md border px-1.5 py-1 text-left font-mono text-[12px] leading-tight';
           if (takenBy) {
             return (
               <div
@@ -92,7 +92,7 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
                 className={`${tile} border-dashed border-neutral-400 bg-neutral-200 text-text-subtle`}
               >
                 <span className="font-semibold">{seat.seatLabel}</span>
-                <span className="truncate font-sans text-[10px]">{takenBy}</span>
+                <span className="truncate font-sans text-[11px]">{takenBy}</span>
               </div>
             );
           }
@@ -105,7 +105,7 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
                 className={`${tile} border-dashed border-neutral-300 bg-surface text-text-subtle ${seat.isAccessible ? 'ring-2 ring-info-border' : ''}`}
               >
                 <span className="font-semibold">{seat.seatLabel}</span>
-                <span className="font-sans text-[10px]">Empty</span>
+                <span className="font-sans text-[11px]">Empty</span>
               </div>
             );
           }
@@ -126,7 +126,7 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
                 <span aria-hidden="true">{style.letter}</span>
               </span>
               <span className="truncate text-text">{a.student.rollNumber}</span>
-              <span className="truncate font-sans text-[10px] text-text-muted" data-testid="seat-student-name">
+              <span className="truncate font-sans text-[11px] text-text-muted" data-testid="seat-student-name">
                 {a.student.name}
               </span>
             </button>
@@ -159,7 +159,7 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
             <dt className="text-text-muted">Subject</dt>
             <dd className="text-text">
               <span
-                className="mr-1 inline-flex h-4 w-4 items-center justify-center rounded-sm border font-mono text-[10px] font-semibold"
+                className="mr-1 inline-flex h-4 w-4 items-center justify-center rounded-sm border font-mono text-[11px] font-semibold"
                 style={{ backgroundColor: openStyle.bg, borderColor: openStyle.border, color: openStyle.text }}
                 aria-hidden="true"
               >
@@ -185,7 +185,7 @@ export function SubjectLegendItem({ style }: { style: SubjectStyle }) {
   return (
     <span className="flex items-center gap-1.5">
       <span
-        className="inline-flex h-4 w-4 items-center justify-center rounded-sm border font-mono text-[10px] font-semibold"
+        className="inline-flex h-4 w-4 items-center justify-center rounded-sm border font-mono text-[11px] font-semibold"
         style={{ backgroundColor: style.bg, borderColor: style.border, color: style.text }}
         aria-hidden="true"
       >

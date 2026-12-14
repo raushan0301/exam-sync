@@ -13,7 +13,7 @@ import { useIdentity } from '@/lib/identity/IdentityProvider';
 import { useLogout } from '@/lib/mutations/useLogout';
 import { useMarkNavSeen } from '@/lib/mutations/useMarkNavSeen';
 import { useNavCounts } from '@/lib/queries/useNavCounts';
-import { isNavGroup, isNavItemActive, type NavEntry, type NavLeaf } from '@/lib/navigation';
+import { dashboardPathForRole, isNavGroup, isNavItemActive, type NavEntry, type NavLeaf } from '@/lib/navigation';
 
 export interface AppShellProps {
   nav: NavEntry[];
@@ -30,7 +30,7 @@ function CountBadge({ count, label }: { count: number; label: string }) {
     <span
       role="status"
       aria-label={`${count} ${label}`}
-      className="ml-auto flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-[10px] font-semibold leading-none text-white"
+      className="ml-auto flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white"
     >
       {count > 99 ? '99+' : count}
     </span>
@@ -189,7 +189,12 @@ function TopBar({
             className="hidden md:inline-flex"
           />
         )}
-        <span className="text-sm font-semibold text-text">Exam-Sync</span>
+        <Link
+          href={dashboardPathForRole(primaryRole)}
+          className="flex min-h-[44px] items-center rounded-md px-1 text-sm font-semibold text-text hover:text-primary-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
+        >
+          Exam-Sync
+        </Link>
       </div>
 
       <div className="flex items-center gap-2">
@@ -202,12 +207,22 @@ function TopBar({
             aria-haspopup="menu"
             aria-expanded={menuOpen}
           >
-            <span className="max-w-[160px] truncate">{user?.email ?? '—'}</span>
+            {/* Phones: initials only — a full email crowded the bell and title off the header. */}
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-900 text-xs font-semibold uppercase text-white sm:hidden"
+            >
+              {emailInitials(user?.email)}
+            </span>
+            <span className="sr-only sm:not-sr-only sm:max-w-[200px] sm:truncate">{user?.email ?? '—'}</span>
             <ChevronDown size={14} aria-hidden="true" />
           </button>
           {menuOpen && (
-            <div role="menu" className="absolute right-0 z-dropdown mt-1 w-48 rounded-md border border-border bg-surface py-1 shadow-elevated">
-              <div className="border-b border-border px-3 py-2 text-xs text-text-muted">{primaryRole ?? 'Unknown role'}</div>
+            <div role="menu" className="absolute right-0 z-dropdown mt-1 w-56 rounded-md border border-border bg-surface py-1 shadow-elevated">
+              <div className="border-b border-border px-3 py-2 text-xs text-text-muted">
+                <p className="truncate font-medium text-text sm:hidden">{user?.email ?? '—'}</p>
+                {primaryRole ?? 'Unknown role'}
+              </div>
               <button
                 type="button"
                 role="menuitem"
@@ -223,6 +238,14 @@ function TopBar({
       </div>
     </header>
   );
+}
+
+/** "jaskirat.singh@x" → "JS"; "rao@x" → "RA". */
+function emailInitials(email: string | undefined): string {
+  const local = (email ?? '').split('@')[0];
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  if (parts.length >= 2) return parts[0][0] + parts[1][0];
+  return local.slice(0, 2) || '?';
 }
 
 function BottomBarLink({ entry }: { entry: NavLeaf }) {
@@ -245,7 +268,7 @@ function BottomBarLink({ entry }: { entry: NavLeaf }) {
         <span
           role="status"
           aria-label={`${count} ${badgeLabel(entry)}`}
-          className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-[10px] font-semibold leading-none text-white"
+          className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white"
         >
           {count > 99 ? '99+' : count}
         </span>

@@ -33,7 +33,7 @@ function usage(room: Room, ranges: RoomBookedRange[]): { tone: 'busy' | 'off' | 
 function Usage({ u }: { u: ReturnType<typeof usage> }) {
   if (u.tone === 'busy')
     return (
-      <span className="inline-flex max-w-[280px] items-center gap-1 truncate rounded bg-info-bg px-2 py-0.5 text-xs font-semibold text-info-text">
+      <span title={u.text} className="inline-flex max-w-[min(100%,280px)] items-center gap-1 overflow-hidden rounded bg-info-bg px-2 py-0.5 text-xs font-semibold text-info-text">
         <CalendarDays size={12} className="shrink-0" aria-hidden="true" />
         <span className="truncate">{u.text}</span>
       </span>
@@ -321,7 +321,7 @@ export default function RoomsPage() {
                     </span>
                   )}
                 </div>
-                <div className="mt-auto">
+                <div className="mt-auto min-w-0">
                   <Usage u={usage(r, rangesByRoom.get(r.id) ?? [])} />
                 </div>
               </Box>

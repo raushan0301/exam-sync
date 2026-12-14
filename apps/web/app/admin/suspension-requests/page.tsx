@@ -126,7 +126,7 @@ function ReviewPanel({ request, onClose, now }: { request: SuspensionRequest; on
       <div className="flex flex-col gap-5" data-testid="suspension-review">
         <div>
           <Label>Full reason</Label>
-          <p className="mt-2 whitespace-pre-wrap rounded-md bg-neutral-100 px-4 py-3 text-[15px] leading-relaxed text-text">{request.reason}</p>
+          <p className="mt-2 whitespace-pre-wrap rounded-md bg-neutral-100 px-4 py-3 text-md leading-relaxed text-text">{request.reason}</p>
         </div>
 
         <Box className="p-4">

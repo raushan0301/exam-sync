@@ -38,7 +38,7 @@ function SeatTile({ seat, selected, onClick }: { seat: RoomSeat; selected: boole
       aria-pressed={selected}
       aria-label={`Seat ${seat.seatLabel}${seat.isActive ? '' : ', inactive'}${seat.isAccessible ? ', accessible' : ''}`}
       className={cn(
-        'flex h-11 min-w-0 flex-col items-center justify-center rounded-md border text-[11px] font-medium transition-colors sm:h-12',
+        'flex h-11 min-w-0 flex-col items-center justify-center rounded-md border text-[12px] font-medium transition-colors sm:h-12',
         !seat.isActive
           ? 'border-border bg-neutral-100 text-text-subtle line-through'
           : seat.isAccessible
@@ -87,7 +87,7 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
           <span className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-1 text-xs font-medium text-text">
             <DoorOpen size={13} aria-hidden="true" /> Door
           </span>
-          <span className="flex-1 rounded bg-neutral-200/70 py-1.5 text-center text-[11px] font-semibold uppercase tracking-[0.2em] text-text-muted">
+          <span className="flex-1 rounded bg-neutral-200/70 py-1.5 text-center text-[12px] font-semibold uppercase tracking-[0.2em] text-text-muted">
             Front / Board
           </span>
         </div>

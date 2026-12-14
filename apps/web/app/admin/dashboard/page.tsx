@@ -281,7 +281,7 @@ function ThisWeek({ now, counts, loading }: { now: number; counts: Record<string
                 className={cn('flex flex-col items-center rounded-md py-2', isToday ? 'bg-primary-900 text-white' : 'bg-neutral-100 text-text')}
                 aria-label={`${new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' })}: ${n} exam${n === 1 ? '' : 's'}`}
               >
-                <span className={cn('text-[11px]', isToday ? 'text-white/80' : 'text-text-muted')}>
+                <span className={cn('text-[12px]', isToday ? 'text-white/80' : 'text-text-muted')}>
                   {new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}
                 </span>
                 <span className="mt-0.5 font-mono text-base font-semibold">{n}</span>

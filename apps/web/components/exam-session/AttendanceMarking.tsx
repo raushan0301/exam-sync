@@ -56,7 +56,7 @@ export interface AttendanceSeatGridProps {
  * marked), the roll number and the student's name. Tapping an occupied tile switches Present ↔ Absent. A search dims the other tiles.
  */
 export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenByOthers, search, onSeatClick }: AttendanceSeatGridProps) {
-  const tile = 'flex h-full w-full flex-col justify-between rounded-md border px-1.5 py-1 text-left font-mono text-[11px] leading-tight';
+  const tile = 'flex h-full w-full flex-col justify-between rounded-md border px-1.5 py-1 text-left font-mono text-[12px] leading-tight';
   return (
     <SeatGrid
       seats={seats}
@@ -76,7 +76,7 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
               className={`${tile} border-dashed border-neutral-400 bg-neutral-200 text-text-subtle`}
             >
               <span className="font-semibold">{seat.seatLabel}</span>
-              <span className="truncate font-sans text-[10px]">{takenBy}</span>
+              <span className="truncate font-sans text-[11px]">{takenBy}</span>
             </div>
           );
         }
@@ -88,7 +88,7 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
               className={`${tile} border-dashed border-neutral-300 bg-surface text-text-subtle`}
             >
               <span className="font-semibold">{seat.seatLabel}</span>
-              <span className="font-sans text-[10px]">Empty</span>
+              <span className="font-sans text-[11px]">Empty</span>
             </div>
           );
         }
@@ -114,7 +114,7 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
               <Icon size={13} aria-hidden="true" />
             </span>
             <span className="truncate">{a.student.rollNumber}</span>
-            <span className="truncate font-sans text-[10px] opacity-80" data-testid="seat-student-name">
+            <span className="truncate font-sans text-[11px] opacity-80" data-testid="seat-student-name">
               {a.student.name}
             </span>
           </button>
@@ -146,7 +146,7 @@ export function AttendanceList({ rows, statusOf, onSet }: AttendanceListProps) {
           <li key={a.seatId} className="flex items-center gap-3 px-3 py-2" data-testid="attendance-row">
             <span className="w-10 shrink-0 font-mono text-xs font-semibold text-text">{seatLabel}</span>
             <span
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[11px] font-semibold text-text-muted"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[12px] font-semibold text-text-muted"
               aria-hidden="true"
             >
               {initials(a.student.name)}

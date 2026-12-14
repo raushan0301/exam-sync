@@ -60,7 +60,7 @@ export function Avatar({ name, size = 'md', tone = 'dark' }: { name: string | nu
       aria-hidden="true"
       className={cn(
         'flex shrink-0 items-center justify-center rounded-full font-semibold',
-        size === 'sm' && 'h-8 w-8 text-[11px]',
+        size === 'sm' && 'h-8 w-8 text-[12px]',
         size === 'md' && 'h-9 w-9 text-xs',
         size === 'lg' && 'h-12 w-12 text-base',
         tone === 'dark' ? 'bg-primary-900 text-white' : 'bg-primary-50 text-primary-800',
@@ -73,7 +73,7 @@ export function Avatar({ name, size = 'md', tone = 'dark' }: { name: string | nu
 
 /** Uppercase field / section label. */
 export function Label({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cn('text-[11px] font-semibold uppercase tracking-[0.06em] text-text-muted', className)}>{children}</p>;
+  return <p className={cn('text-[12px] font-semibold uppercase tracking-[0.06em] text-text-muted', className)}>{children}</p>;
 }
 
 export function AdminPageHeader({
@@ -145,7 +145,7 @@ export function UnderlineTabs<T extends string>({
           >
             {t.label}
             {t.count != null && (
-              <span className={cn('rounded px-1.5 py-px text-[11px] font-semibold', CHIP_TONES[t.tone ?? 'neutral'])}>{t.count}</span>
+              <span className={cn('rounded px-1.5 py-px text-[12px] font-semibold', CHIP_TONES[t.tone ?? 'neutral'])}>{t.count}</span>
             )}
           </button>
         );
@@ -191,7 +191,7 @@ export function FilterPill({
       {count != null && (
         <span
           className={cn(
-            'flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[11px] font-semibold',
+            'flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[12px] font-semibold',
             tone === 'danger' ? 'bg-danger-text text-white' : active ? 'bg-primary-900 text-white' : CHIP_TONES[tone],
           )}
         >
@@ -379,7 +379,7 @@ export function Box({ children, className, testId }: { children: ReactNode; clas
 }
 
 /** Table header cell classes, shared so every admin table reads the same. */
-export const th = 'px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-text-muted';
+export const th = 'px-4 py-2.5 text-left text-[12px] font-semibold uppercase tracking-[0.06em] text-text-muted';
 export const td = 'px-4 py-3 align-middle text-sm text-text';
 
 type StatusMeta = { tone: ChipTone; label: string; Icon: LucideIcon };
@@ -448,7 +448,7 @@ export function Facts({ items, cols = 2 }: { items: { label: string; value: Reac
     <dl className={cn('grid gap-x-6 gap-y-4', cols === 3 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2')}>
       {items.map((it) => (
         <div key={it.label} className="min-w-0">
-          <dt className="text-[11px] font-semibold uppercase tracking-[0.06em] text-text-muted">{it.label}</dt>
+          <dt className="text-[12px] font-semibold uppercase tracking-[0.06em] text-text-muted">{it.label}</dt>
           <dd className="mt-1 break-words text-sm text-text">{it.value}</dd>
         </div>
       ))}

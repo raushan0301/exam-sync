@@ -54,7 +54,7 @@ export function SeatGrid<S extends GridSeat>({
   const letterByRow = new Map<number, string | null>();
   for (const s of seats) if (!letterByRow.has(s.rowIndex)) letterByRow.set(s.rowIndex, rowLetter(s.seatLabel));
 
-  const gutter = 'flex items-center justify-center text-[10px] font-medium tabular-nums text-text-subtle select-none';
+  const gutter = 'flex items-center justify-center text-[11px] font-medium tabular-nums text-text-subtle select-none';
 
   return (
     <div className="overflow-x-auto pb-1">
@@ -68,7 +68,7 @@ export function SeatGrid<S extends GridSeat>({
       >
         {showFront && (
           <div
-            className="flex items-center justify-center rounded border border-neutral-300 bg-neutral-200 text-[10px] font-semibold uppercase tracking-wider text-text-muted"
+            className="flex items-center justify-center rounded border border-neutral-300 bg-neutral-200 text-[11px] font-semibold uppercase tracking-wider text-text-muted"
             style={{ gridColumn: `2 / span ${colCount}`, gridRow: 1 }}
           >
             {frontLabel}
@@ -95,7 +95,7 @@ export function SeatGrid<S extends GridSeat>({
           const label = (
             <span className="flex flex-col items-center leading-none">
               <span>{rowIndex + 1}</span>
-              {letter && <span className="mt-0.5 text-[9px] font-normal text-text-subtle/80">{letter}</span>}
+              {letter && <span className="mt-0.5 text-[11px] font-normal text-text-subtle/80">{letter}</span>}
             </span>
           );
           return [
@@ -136,7 +136,7 @@ export function SeatGrid<S extends GridSeat>({
 export function seatBoxClass(size: 'sm' | 'lg' | 'name' | 'tile' = 'sm'): string {
   return [
     'flex h-full w-full items-center justify-center rounded-md border font-medium transition',
-    size === 'name' ? 'px-1 text-center text-[10px] leading-tight' : size === 'lg' ? 'font-mono text-xs' : 'font-mono text-[10px]',
+    size === 'name' ? 'px-1 text-center text-[11px] leading-tight' : size === 'lg' ? 'font-mono text-xs' : 'font-mono text-[11px]',
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-1',
   ].join(' ');
 }

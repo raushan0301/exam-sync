@@ -71,7 +71,7 @@ export function RoomAvailabilityCalendar({ date, highlightRange, roomId, roomIds
     <div className="flex flex-col gap-2 overflow-x-auto">
       <div className="flex min-w-[560px] flex-col gap-1">
         {/* Hour ruler */}
-        <div className="ml-32 flex text-[10px] text-text-subtle">
+        <div className="ml-32 flex text-[11px] text-text-subtle">
           {HOUR_MARKS.map((m) => (
             <span key={m} style={{ width: `${100 / (HOUR_MARKS.length - 1)}%` }} className="shrink-0">
               {String(Math.floor(m / 60)).padStart(2, '0')}:00

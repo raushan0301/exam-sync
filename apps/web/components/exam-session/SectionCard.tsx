@@ -22,7 +22,7 @@ export function SectionCard({ eyebrow, eyebrowTone = 'muted', title, aside, chil
         <div className="min-w-0">
           {eyebrow && (
             <p
-              className={cn('text-[11px] font-semibold uppercase tracking-wide', eyebrowTone === 'warning' ? 'text-warning-text' : 'text-text-muted')}
+              className={cn('text-[12px] font-semibold uppercase tracking-wide', eyebrowTone === 'warning' ? 'text-warning-text' : 'text-text-muted')}
             >
               {eyebrow}
             </p>

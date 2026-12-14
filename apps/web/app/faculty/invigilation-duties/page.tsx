@@ -97,7 +97,7 @@ function NextDuty({ group, now }: { group: DutyGroup; now: number }) {
       </div>
       <div className="flex flex-wrap items-center gap-6 rounded-xl border border-border bg-surface p-5 shadow-sm" data-testid="next-duty">
         <div className="flex min-w-[220px] flex-col items-center rounded-lg bg-primary-900 px-6 py-4 text-white">
-          <span className="text-[11px] font-semibold uppercase tracking-wide opacity-80">Assigned room</span>
+          <span className="text-[12px] font-semibold uppercase tracking-wide opacity-80">Assigned room</span>
           <span className="font-mono text-4xl font-semibold" data-testid="next-duty-room">
             {d.room.roomNumber}
           </span>
@@ -279,7 +279,7 @@ export default function FacultyInvigilationDutiesPage() {
                 <span className="text-xs text-text-muted">Completed and cancelled duties</span>
               </header>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px] text-[13px]">
+                <table className="w-full min-w-[760px] text-sm">
                   <thead>
                     <tr className="border-b border-border bg-neutral-50 text-left text-xs font-semibold uppercase tracking-wide text-text-muted">
                       <th className="px-5 py-2.5">Date</th>
