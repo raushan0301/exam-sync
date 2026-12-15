@@ -730,6 +730,8 @@ export interface RoomSeat {
   colIndex: number;
   isAccessible: boolean;
   isActive: boolean;
+  /** Why an inactive seat is out of use (null while active, or for seats switched off before reasons existed). */
+  inactiveReason?: import('../seat-out-of-use').SeatInactiveReason | null;
   createdAt: string;
   updatedAt: string;
 }

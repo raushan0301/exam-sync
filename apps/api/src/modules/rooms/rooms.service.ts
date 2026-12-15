@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { ExamSessionStatus, Prisma, Room, RoomAvailability, RoomSeat, RoomStatus, SeatingPlanStatus, ImportJob } from '@exam-sync/db';
+import { ExamSessionStatus, Prisma, Room, RoomAvailability, RoomSeat, RoomStatus, SeatingPlanStatus, SeatInactiveReason, ImportJob } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
@@ -326,10 +326,17 @@ export class RoomsService {
       }
     }
 
+    const willBeActive = dto.is_active ?? existing.isActive;
+    if (dto.inactive_reason && willBeActive) {
+      throw new BadRequestException('A reason can only be given for a seat that is out of use.');
+    }
+    // Back in use: the reason goes. Taken out of use: the reason given, else "other".
+    const inactiveReason = willBeActive ? null : (dto.inactive_reason ?? existing.inactiveReason ?? SeatInactiveReason.OTHER);
+
     const seat = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.roomSeat.update({
         where: { id: seatId },
-        data: { isActive: dto.is_active, isAccessible: dto.is_accessible },
+        data: { isActive: dto.is_active, isAccessible: dto.is_accessible, inactiveReason },
       });
 
       let action: 'UPDATE' | 'DEACTIVATE' | 'REACTIVATE' = 'UPDATE';

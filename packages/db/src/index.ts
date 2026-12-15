@@ -16,6 +16,7 @@ export {
   QuizStudentAssignmentStatus,
   DetainReason,
   RoomStatus,
+  SeatInactiveReason,
   SeatingStrategy,
   SeatingPlanStatus,
   NotificationRecipientType,

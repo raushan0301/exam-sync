@@ -390,13 +390,13 @@ export class RoomSuggestionService {
       strategy: 'BALANCED_SPREAD',
       label: 'Balanced Spread',
       description:
-        'Uses the same rooms as "Fewest Classes" (one building, floor by floor) but spreads students evenly across them instead of filling each to the brim — more empty seats between students, so less chance to copy from a neighbour.',
+        'Uses the same rooms as "Fewest Classes" (one building, floor by floor) but fills every room to about the same share of its seats instead of filling each to the brim — the spare seats are shared out, so no room is packed while another is half empty.',
       ...this.figures(together),
       alternative: this.alternativeFor(
         together,
         fewest,
         'Fewest rooms overall',
-        'Spreads students evenly over the fewest possible rooms, wherever they are — fewer rooms, but they may be in different buildings or floors.',
+        'Fills the fewest possible rooms, wherever they are, each to about the same share of its seats — fewer rooms, but they may be in different buildings or floors.',
       ),
     };
   }

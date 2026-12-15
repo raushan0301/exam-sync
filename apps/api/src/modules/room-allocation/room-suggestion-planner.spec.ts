@@ -55,8 +55,9 @@ describe('togetherPlan — stay in one building, fill each floor before the next
     const plan = togetherPlan(pool, 90);
 
     expect(plan.spansBuildings).toBe(true);
-    expect(ids(plan)).toEqual(['B-B-1', 'B-B-2', 'A-A-1']);
-    expect(plan.location).toBe('Building B · floors 0–1 + Building A · floor 0');
+    // The 20 left over go to C's 25-seat room rather than A's 30-seat one: still two buildings, fewer empty seats booked.
+    expect(ids(plan)).toEqual(['B-B-1', 'B-B-2', 'C-C-1']);
+    expect(plan.location).toBe('Building B · floors 0–1 + Building C · floor 0');
   });
 
   it('places everyone it can and returns every room when even all rooms together fall short', () => {
@@ -90,18 +91,52 @@ describe('fewestRoomsPlan — biggest rooms first, wherever they are', () => {
 });
 
 describe('spreadEvenly', () => {
-  it('spreads students across the same rooms, capped at each room\'s size', () => {
+  it('fills every room to about the same share of its seats, never above its size', () => {
     const plan = togetherPlan([room('B', 0, 'B-1', 40), room('B', 0, 'B-2', 10)], 45);
 
     const spread = spreadEvenly(plan, 45);
 
-    expect(spread.rooms.map((r) => r.allocated)).toEqual([35, 10]);
+    expect(spread.rooms.map((r) => r.allocated)).toEqual([36, 9]); // both 90% full, not 35 + a packed 10-seat room
     expect(spread.rooms.reduce((s, r) => s + r.allocated, 0)).toBe(45);
+  });
+
+  it('splits exactly as the real allocation will (60 + 20 seats, 70 students: 53 + 17)', () => {
+    const plan = togetherPlan([room('B', 0, 'B-1', 60), room('B', 0, 'B-2', 20)], 70);
+    expect(spreadEvenly(plan, 70).rooms.map((r) => r.allocated)).toEqual([53, 17]);
   });
 
   it('gives an equal share when every room is big enough', () => {
     const plan = togetherPlan([room('B', 0, 'B-1', 40), room('B', 0, 'B-2', 40)], 60);
     expect(spreadEvenly(plan, 60).rooms.map((r) => r.allocated)).toEqual([30, 30]);
+  });
+});
+
+describe('the last few students get the smallest room that holds them', () => {
+  it('stay together: 5 students left on a floor with a 40- and a 10-seat room use the 10-seat room', () => {
+    const plan = togetherPlan([room('A', 0, '101', 40), room('A', 0, '102', 40), room('A', 0, '103', 10)], 45);
+    expect(plan.rooms.map((r) => `${r.roomId}:${r.allocated}`)).toEqual(['A-101:40', 'A-103:5']);
+  });
+
+  it('never jumps to another floor just to find a smaller room', () => {
+    const plan = togetherPlan([room('A', 0, '101', 40), room('A', 0, '102', 40), room('A', 1, '201', 10)], 45);
+    expect(ids(plan)).toEqual(['A-101', 'A-102']);
+  });
+
+  it('across buildings: the last few take a small room in another building instead of a big hall (still two buildings)', () => {
+    const plan = togetherPlan([room('A', 0, '101', 70), room('A', 1, '201', 70), room('B', 0, '1', 100), room('C', 0, '1', 20)], 150);
+    expect(plan.rooms.map((r) => `${r.roomId}:${r.allocated}`)).toEqual(['A-101:70', 'A-201:70', 'C-1:10']);
+  });
+
+  it('fewest rooms overall: the remainder goes to the smallest room that fits it, wherever it is', () => {
+    const plan = fewestRoomsPlan([room('A', 0, '1', 70), room('B', 0, '1', 100), room('C', 0, '1', 60)], 150);
+    expect(plan.rooms.map((r) => `${r.roomId}:${r.allocated}`)).toEqual(['B-1:100', 'C-1:50']);
+  });
+
+  it('still needs no more rooms than before', () => {
+    const pool = Array.from({ length: 20 }, (_, i) => room('A', Math.floor(i / 4), String(i), 30 + (i % 5) * 10));
+    for (const n of [10, 45, 99, 150, 333]) {
+      expect(fewestRoomsPlan(pool, n).rooms.reduce((s, r) => s + r.allocated, 0)).toBe(Math.min(n, pool.reduce((s, r) => s + r.capacity, 0)));
+    }
   });
 });
 

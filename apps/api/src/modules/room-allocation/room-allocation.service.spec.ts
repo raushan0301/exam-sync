@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { ExamSessionStatus, Prisma } from '@exam-sync/db';
-import { RoomAllocationService } from './room-allocation.service';
+import { isBalanced, RoomAllocationService } from './room-allocation.service';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { ConflictEngineService } from '../conflict-engine';
 import { RoomsService } from '../rooms';
@@ -642,6 +642,48 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
       expect(prisma.__tx.examSessionRoom.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ roomId: 'room-1' }) }),
       );
+    });
+  });
+
+  describe('the faculty\'s "Balanced Spread" choice is kept when the rooms are allocated', () => {
+    const faculty: AuthenticatedUser = { id: 'faculty-1', email: 'f@example.com', roles: ['FACULTY'], mustChangePassword: false };
+    const assigningSession = { ...draftLikeSession, status: ExamSessionStatus.ASSIGNING_STUDENTS };
+    const allocatedPerRoom = () =>
+      Object.fromEntries(
+        prisma.__tx.examSessionRoom.create.mock.calls.map(([{ data }]: any) => [data.roomId, data.allocatedCapacity]),
+      );
+
+    const allocate = async (strategy: string | null) => {
+      examSessionsService.findById.mockResolvedValue(assigningSession);
+      prisma.examSessionQuiz.findMany.mockResolvedValue([
+        { quiz: { id: 'quiz-1', requestedRoomIds: ['room-big', 'room-small'], roomAllocationStrategy: strategy } },
+      ]);
+      mockGroups([{ quizId: 'quiz-1', count: 70 }]);
+      mockLockedRooms(['room-big', 'room-small']);
+      mockSeatCounts({ 'room-big': 60, 'room-small': 20 });
+      prisma.__tx.examSession.update.mockResolvedValue({ ...assigningSession, status: ExamSessionStatus.SEATING_GENERATION, version: 2 });
+      await service.allocatePreApproved('s1', faculty);
+      return allocatedPerRoom();
+    };
+
+    it('Balanced Spread: both rooms end up about equally full (53/60 and 17/20), exactly as the suggestion showed', async () => {
+      expect(await allocate('BALANCED_SPREAD')).toEqual({ 'room-big': 53, 'room-small': 17 });
+    });
+
+    it('Fewest Classes: packs as before', async () => {
+      const perRoom = await allocate('FEWEST_ROOMS');
+      expect(perRoom['room-big'] + perRoom['room-small']).toBe(70);
+      expect(Math.max(perRoom['room-big'] / 60, perRoom['room-small'] / 20)).toBe(1);
+    });
+  });
+
+  describe('isBalanced', () => {
+    it('uses the session\'s own choice first, else Balanced only when every quiz that chose, chose it', () => {
+      expect(isBalanced('BALANCED_SPREAD', ['FEWEST_ROOMS'])).toBe(true);
+      expect(isBalanced('FEWEST_ROOMS', ['BALANCED_SPREAD'])).toBe(false);
+      expect(isBalanced(null, ['BALANCED_SPREAD', null])).toBe(true);
+      expect(isBalanced(null, ['BALANCED_SPREAD', 'FEWEST_ROOMS'])).toBe(false);
+      expect(isBalanced(null, [null])).toBe(false);
     });
   });
 

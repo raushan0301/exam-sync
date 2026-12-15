@@ -3,7 +3,7 @@ import type { AvailableRoomOption, RoomSuggestionStrategy, SuggestedRoom } from 
 /**
  * Splits students over rooms the person picked by hand, the same way the server's suggestion does for each strategy
  * (see `room-suggestion-planner.ts` in the API — keep the two in step): "Fewest Classes" fills each room to the brim in
- * order; "Balanced Spread" gives every room an equal share, handing the remainder out one seat at a time.
+ * order; "Balanced Spread" fills every room to about the same share of its seats (never above its size).
  */
 export interface CustomRoomPlan {
   rooms: SuggestedRoom[];
@@ -46,20 +46,19 @@ export function buildCustomPlan(
 
   const allocated = new Map<string, number>(chosen.map((r) => [r.roomId, 0]));
   if (strategy === 'BALANCED_SPREAD') {
-    let remaining = totalStudents;
-    const base = chosen.length === 0 ? 0 : Math.floor(totalStudents / chosen.length);
-    for (const r of chosen) {
-      const n = Math.min(base, r.capacity);
-      allocated.set(r.roomId, n);
-      remaining -= n;
-    }
-    while (remaining > 0 && chosen.some((r) => (allocated.get(r.roomId) ?? 0) < r.capacity)) {
-      for (const r of chosen) {
-        if (remaining <= 0) break;
-        if ((allocated.get(r.roomId) ?? 0) < r.capacity) {
-          allocated.set(r.roomId, (allocated.get(r.roomId) ?? 0) + 1);
-          remaining -= 1;
-        }
+    const seats = chosen.reduce((sum, r) => sum + r.capacity, 0);
+    const toPlace = Math.min(totalStudents, seats);
+    const exact = chosen.map((r) => (seats === 0 ? 0 : (toPlace * r.capacity) / seats));
+    chosen.forEach((r, i) => allocated.set(r.roomId, Math.floor(exact[i])));
+    let remaining = toPlace - chosen.reduce((sum, r) => sum + (allocated.get(r.roomId) ?? 0), 0);
+    // The few left over go to the largest remainders, ties to the earlier room — the same rule the server's allocation uses.
+    const byRemainder = exact.map((x, i) => ({ i, rest: x - Math.floor(x) })).sort((a, b) => b.rest - a.rest || a.i - b.i);
+    for (const { i } of byRemainder) {
+      if (remaining <= 0) break;
+      const r = chosen[i];
+      if ((allocated.get(r.roomId) ?? 0) < r.capacity) {
+        allocated.set(r.roomId, (allocated.get(r.roomId) ?? 0) + 1);
+        remaining -= 1;
       }
     }
   } else {

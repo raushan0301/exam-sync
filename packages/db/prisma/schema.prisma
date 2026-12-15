@@ -976,16 +976,25 @@ model Room {
 /// the same disclosed, consistent reason every other table in this schema
 /// has them (audit-relevant mutation tracking, matching this codebase's
 /// established convention — see e.g. ExamSessionQuiz's own such note).
+enum SeatInactiveReason {
+  DAMAGED
+  MAINTENANCE
+  RESERVED
+  OTHER
+}
+
 model RoomSeat {
-  id           String   @id @default(uuid()) @db.Uuid
-  roomId       String   @map("room_id") @db.Uuid
-  seatLabel    String   @map("seat_label")
-  rowIndex     Int      @map("row_index")
-  colIndex     Int      @map("col_index")
-  isAccessible Boolean  @default(false) @map("is_accessible")
-  isActive     Boolean  @default(true) @map("is_active")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id             String              @id @default(uuid()) @db.Uuid
+  roomId         String              @map("room_id") @db.Uuid
+  seatLabel      String              @map("seat_label")
+  rowIndex       Int                 @map("row_index")
+  colIndex       Int                 @map("col_index")
+  isAccessible   Boolean             @default(false) @map("is_accessible")
+  isActive       Boolean             @default(true) @map("is_active")
+  /// Why an inactive seat is out of use (shown on seat maps and printed plans); null while the seat is active.
+  inactiveReason SeatInactiveReason? @map("inactive_reason")
+  createdAt      DateTime            @default(now()) @map("created_at")
+  updatedAt      DateTime            @updatedAt @map("updated_at")
 
   room               Room                @relation(fields: [roomId], references: [id])
   seatingAssignments SeatingAssignment[]

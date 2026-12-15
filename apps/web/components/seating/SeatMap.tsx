@@ -4,10 +4,11 @@ import { useMemo, useState } from 'react';
 import type { Attendance, AttendanceStatus, SeatingAssignment } from '@/lib/queries/types';
 import { seatName } from '@/lib/seat-name';
 import { SeatGrid, seatBoxClass } from './SeatGrid';
+import { OutOfUseSeat } from './OutOfUseSeat';
 
 export interface SeatMapProps {
   /** Every seat in the room (active + inactive) — from `useRoomSeats`, same shape `app/admin/rooms/[id]` already renders. */
-  seats: { id: string; rowIndex: number; colIndex: number; seatLabel: string; isActive: boolean; isAccessible: boolean }[];
+  seats: { id: string; rowIndex: number; colIndex: number; seatLabel: string; isActive: boolean; isAccessible: boolean; inactiveReason?: string | null }[];
   /** Occupied seats for this plan, each carrying its student + quiz join. */
   assignments: SeatingAssignment[];
   /**
@@ -207,8 +208,8 @@ export function SeatMap({
         seats={seats}
         size={gridSize}
         renderSeat={(seat) => {
-          // Inactive/nonexistent seats stay a blank cell, not a colored box.
-          if (!seat.isActive) return null;
+          // Out-of-use seats are drawn hatched with their reason, so they never read as a gap or a free seat.
+          if (!seat.isActive) return <OutOfUseSeat seat={seat} compact={gridSize === 'sm'} />;
           const assignment = assignmentBySeatId.get(seat.id);
           const takenBy = assignment ? undefined : takenBySeatId.get(seat.id);
           const name = seatName(seat.rowIndex, seat.colIndex);

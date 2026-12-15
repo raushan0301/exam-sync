@@ -29,13 +29,28 @@ export interface RoomPlan {
 
 const naturalRoomNumber = (a: PoolRoom, b: PoolRoom) => a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true });
 
-/** Fills rooms in the given order until `students` are placed (each room to capacity). Stops as soon as everyone is placed. */
-export function greedyFill(ordered: PoolRoom[], students: number): PlannedRoom[] {
+/**
+ * Fills rooms in the given order until `students` are placed (each room to capacity). Stops as soon as everyone is placed.
+ * For the last few students it takes the SMALLEST room that still holds them all among the rooms `interchangeable` with
+ * the next one in order (e.g. on the same floor) — not a 40-seat room for 5 students when a 10-seat room is free.
+ */
+export function greedyFill(
+  ordered: PoolRoom[],
+  students: number,
+  interchangeable: (next: PoolRoom, other: PoolRoom, chosen: PlannedRoom[]) => boolean = () => true,
+): PlannedRoom[] {
   const rooms: PlannedRoom[] = [];
+  const left = ordered.filter((r) => r.capacity > 0);
   let remaining = students;
-  for (const r of ordered) {
-    if (remaining <= 0) break;
-    if (r.capacity <= 0) continue;
+  while (remaining > 0 && left.length > 0) {
+    let pick = 0;
+    if (left[0].capacity >= remaining) {
+      // Everyone left fits in the next room: use the smallest equivalent room that also fits them (first in order on ties).
+      for (let i = 1; i < left.length; i++) {
+        if (interchangeable(left[0], left[i], rooms) && left[i].capacity >= remaining && left[i].capacity < left[pick].capacity) pick = i;
+      }
+    }
+    const [r] = left.splice(pick, 1);
     const allocated = Math.min(remaining, r.capacity);
     rooms.push({ ...r, allocated });
     remaining -= allocated;
@@ -43,9 +58,14 @@ export function greedyFill(ordered: PoolRoom[], students: number): PlannedRoom[]
   return rooms;
 }
 
+const sameFloor = (a: PoolRoom, b: PoolRoom) => a.building === b.building && a.floor === b.floor;
+
 /** Fewest rooms possible: biggest rooms first, wherever they are. */
 export function fewestRoomsPlan(pool: PoolRoom[], students: number): RoomPlan {
-  const rooms = greedyFill([...pool].sort((a, b) => b.capacity - a.capacity || a.building.localeCompare(b.building) || a.floor - b.floor || naturalRoomNumber(a, b)), students);
+  const rooms = greedyFill(
+    [...pool].sort((a, b) => b.capacity - a.capacity || a.building.localeCompare(b.building) || a.floor - b.floor || naturalRoomNumber(a, b)),
+    students,
+  );
   return withLocation(rooms);
 }
 
@@ -67,38 +87,48 @@ export function togetherPlan(pool: PoolRoom[], students: number): RoomPlan {
   const fitting = [...byBuilding.entries()]
     .filter(([, rooms]) => capacityOf(rooms) >= students)
     .map(([building, rooms]) => {
-      const planned = greedyFill(buildingOrder(rooms), students);
+      const planned = greedyFill(buildingOrder(rooms), students, sameFloor);
       return { building, planned, floors: new Set(planned.map((r) => r.floor)).size };
     })
     .sort((a, b) => a.planned.length - b.planned.length || a.floors - b.floors || a.building.localeCompare(b.building));
 
   if (fitting.length > 0) return withLocation(fitting[0].planned);
 
-  // No single building is big enough: take the biggest building first, then the next, each filled floor by floor.
+  // No single building is big enough: take the biggest building first, then the next, each filled floor by floor. The last
+  // few students may go to a smaller room in ANOTHER not-yet-used building (same number of buildings, less waste).
   const buildingsBySize = [...byBuilding.entries()].sort(
     ([nameA, a], [nameB, b]) => capacityOf(b) - capacityOf(a) || nameA.localeCompare(nameB),
   );
-  return withLocation(greedyFill(buildingsBySize.flatMap(([, rooms]) => buildingOrder(rooms)), students));
+  const startsNewBuilding = (next: PoolRoom, other: PoolRoom, chosen: PlannedRoom[]) =>
+    !chosen.some((r) => r.building === next.building) && !chosen.some((r) => r.building === other.building);
+  return withLocation(
+    greedyFill(
+      buildingsBySize.flatMap(([, rooms]) => buildingOrder(rooms)),
+      students,
+      (next, other, chosen) => sameFloor(next, other) || startsNewBuilding(next, other, chosen),
+    ),
+  );
 }
 
-/** Same rooms, students spread evenly instead of filling each to the brim (each room capped at its own capacity). */
+/**
+ * Same rooms, students spread so every room is filled to about the SAME SHARE of its seats (a 60-seat and a 20-seat room
+ * both end up ~75% full) instead of filling each to the brim — never above a room's capacity.
+ */
 export function spreadEvenly(plan: RoomPlan, students: number): RoomPlan {
   if (plan.rooms.length === 0) return plan;
-  let remaining = students;
-  const rooms = plan.rooms.map((r) => ({ ...r, allocated: 0 }));
-  const base = Math.floor(students / rooms.length);
-  for (const r of rooms) {
-    r.allocated = Math.min(base, r.capacity);
-    remaining -= r.allocated;
-  }
-  // Hand out the remainder one at a time, round and round, to rooms that still have a free seat.
-  while (remaining > 0 && rooms.some((r) => r.allocated < r.capacity)) {
-    for (const r of rooms) {
-      if (remaining <= 0) break;
-      if (r.allocated < r.capacity) {
-        r.allocated += 1;
-        remaining -= 1;
-      }
+  const total = plan.rooms.reduce((sum, r) => sum + r.capacity, 0);
+  const toPlace = Math.min(students, total);
+  const exact = plan.rooms.map((r) => (toPlace * r.capacity) / total);
+  const rooms = plan.rooms.map((r, i) => ({ ...r, allocated: Math.floor(exact[i]) }));
+  let remaining = toPlace - rooms.reduce((sum, r) => sum + r.allocated, 0);
+  // The few left over go to the rooms with the largest remainders, ties to the earlier room — the same rule the real
+  // allocation uses (`packMixed`), so the card shows exactly the counts the rooms will get.
+  const byRemainder = exact.map((x, i) => ({ i, rest: x - Math.floor(x) })).sort((a, b) => b.rest - a.rest || a.i - b.i);
+  for (const { i } of byRemainder) {
+    if (remaining <= 0) break;
+    if (rooms[i].allocated < rooms[i].capacity) {
+      rooms[i].allocated += 1;
+      remaining -= 1;
     }
   }
   return { ...plan, rooms };
@@ -160,5 +190,5 @@ export function nearestToExistingPlan(
       naturalRoomNumber(a, b)
     );
   });
-  return withLocation(greedyFill(ordered, Math.max(0, seatsNeeded)));
+  return withLocation(greedyFill(ordered, Math.max(0, seatsNeeded), sameFloor));
 }

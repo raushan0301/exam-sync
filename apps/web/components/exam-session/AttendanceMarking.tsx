@@ -5,6 +5,7 @@ import { cn } from '@/components/ui';
 import { SeatGrid } from '@/components/seating/SeatGrid';
 import { seatName, seatNameFromLabel } from '@/lib/seat-name';
 import type { AttendanceStatus, SeatingAssignment } from '@/lib/queries/types';
+import { OutOfUseSeat } from '@/components/seating/OutOfUseSeat';
 
 const STATUS_LABEL: Record<AttendanceStatus, string> = {
   PRESENT: 'Present',
@@ -40,6 +41,7 @@ interface Seat {
   colIndex: number;
   seatLabel: string;
   isActive: boolean;
+  inactiveReason?: string | null;
   isAccessible: boolean;
 }
 
@@ -65,7 +67,7 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
       size="tile"
       frontLabel="Board · tap a student to switch Present / Absent"
       renderSeat={(seat) => {
-        if (!seat.isActive) return null;
+        if (!seat.isActive) return <OutOfUseSeat seat={seat} />;
         const a = assignmentBySeatId.get(seat.id);
         const takenBy = a ? undefined : takenByOthers.get(seat.id);
         const name = seatName(seat.rowIndex, seat.colIndex);

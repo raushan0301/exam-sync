@@ -613,6 +613,7 @@ export interface MockRoomSeat {
   colIndex: number;
   isAccessible: boolean;
   isActive: boolean;
+  inactiveReason?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -2353,11 +2354,14 @@ export const handlers = [
   http.patch(`${API_BASE_URL}/rooms/:id/seats/:seatId`, async ({ request, params }) => {
     const idx = ROOM_SEATS.findIndex((s) => s.id === params.seatId && s.roomId === params.id);
     if (idx === -1) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
-    const body = (await request.json()) as { is_active?: boolean; is_accessible?: boolean };
+    const body = (await request.json()) as { is_active?: boolean; is_accessible?: boolean; inactive_reason?: string };
+    const isActive = body.is_active ?? ROOM_SEATS[idx].isActive;
     const updated: MockRoomSeat = {
       ...ROOM_SEATS[idx],
-      isActive: body.is_active ?? ROOM_SEATS[idx].isActive,
+      isActive,
       isAccessible: body.is_accessible ?? ROOM_SEATS[idx].isAccessible,
+      // Same rule as the API: back in use clears the reason; out of use keeps the one given, else "OTHER".
+      inactiveReason: isActive ? null : (body.inactive_reason ?? ROOM_SEATS[idx].inactiveReason ?? 'OTHER'),
       updatedAt: NOW(),
     };
     ROOM_SEATS[idx] = updated;

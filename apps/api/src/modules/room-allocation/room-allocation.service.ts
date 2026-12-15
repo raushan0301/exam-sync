@@ -549,7 +549,15 @@ export class RoomAllocationService {
       throw new BadRequestException('At least one candidate room is required.');
     }
 
-    return this.performAllocation(examSessionId, session, groups, totalStudents, candidateRoomIds, actor);
+    return this.performAllocation(
+      examSessionId,
+      session,
+      groups,
+      totalStudents,
+      candidateRoomIds,
+      actor,
+      session.roomAllocationStrategy === BALANCED_SPREAD,
+    );
   }
 
   /**
@@ -621,6 +629,8 @@ export class RoomAllocationService {
       totalStudents,
       candidateRoomIds,
       actor,
+      // The faculty chose "Balanced Spread" for every quiz that states a choice (the session has none of its own yet).
+      isBalanced(session.roomAllocationStrategy, attachments.map((a) => a.quiz.roomAllocationStrategy)),
       swaps.length > 0 ? (tx) => this.notifyBackupUsed(tx, session, swaps) : undefined,
     );
   }
@@ -632,6 +642,8 @@ export class RoomAllocationService {
     totalStudents: number,
     candidateRoomIds: string[],
     actor: AuthenticatedUser,
+    /** "Balanced Spread": every room is filled to about the same share of its seats, instead of packing rooms full. */
+    balanced: boolean,
     afterInTransaction?: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<ExamSession> {
     const updatedSession = await this.prisma
@@ -695,15 +707,16 @@ export class RoomAllocationService {
           });
         }
 
-        // Several subjects in several rooms: give every room a mix of every subject (so seating has something
-        // to mix). One subject, or a single room, keeps the Best-Fit Decreasing packer.
+        // "Balanced Spread" (as the suggestion promised): every chosen room gets the same share of its seats, each subject
+        // spread over them. Otherwise, several subjects in several rooms: give every room a mix of every subject (so seating
+        // has something to mix). One subject, or a single room, keeps the Best-Fit Decreasing packer.
+        const roomsWithSeats = candidateRoomIds.map((id) => ({ roomId: id, capacity: activeSeatCounts.get(id) ?? 0 }));
         const placements =
-          groups.length >= 2 && candidateRoomIds.length >= 2
-            ? packMixed(
-                groups,
-                candidateRoomIds.map((id) => ({ roomId: id, capacity: activeSeatCounts.get(id) ?? 0 })),
-              )
-            : this.bestFitDecreasing(groups, candidateRoomIds, activeSeatCounts);
+          balanced && candidateRoomIds.length >= 2
+            ? packMixed(groups, roomsWithSeats, { useAllRooms: true })
+            : groups.length >= 2 && candidateRoomIds.length >= 2
+              ? packMixed(groups, roomsWithSeats)
+              : this.bestFitDecreasing(groups, candidateRoomIds, activeSeatCounts);
         const perRoomTotals = new Map<string, number>();
         const placementsByRoom = new Map<string, Placement[]>();
         for (const p of placements) {
@@ -1034,4 +1047,13 @@ export class RoomAllocationService {
     }
     throw err;
   }
+}
+
+const BALANCED_SPREAD = 'BALANCED_SPREAD';
+
+/** The session's own choice if it has one; otherwise "Balanced Spread" only when every quiz that states a choice chose it. */
+export function isBalanced(sessionStrategy: string | null, quizStrategies: (string | null)[]): boolean {
+  if (sessionStrategy) return sessionStrategy === BALANCED_SPREAD;
+  const stated = quizStrategies.filter((s): s is string => !!s);
+  return stated.length > 0 && stated.every((s) => s === BALANCED_SPREAD);
 }

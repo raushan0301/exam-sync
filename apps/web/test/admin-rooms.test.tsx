@@ -122,9 +122,15 @@ describe('Room detail', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: '101' })).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('button', { name: 'Row 1 · Seat 1' }));
-    await userEvent.click(within(screen.getByTestId('seat-actions')).getByRole('button', { name: /make inactive/i }));
+    await userEvent.click(within(screen.getByTestId('seat-actions')).getByRole('button', { name: 'Damaged' }));
 
-    expect(await screen.findByRole('button', { name: 'Row 1 · Seat 1, inactive' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Row 1 · Seat 1, out of use: Damaged' })).toBeInTheDocument();
+
+    // The reason can be changed, and the seat put back in use.
+    await userEvent.click(within(screen.getByTestId('seat-actions')).getByRole('button', { name: 'Under maintenance' }));
+    expect(await screen.findByRole('button', { name: 'Row 1 · Seat 1, out of use: Maintenance' })).toBeInTheDocument();
+    await userEvent.click(within(screen.getByTestId('seat-actions')).getByRole('button', { name: 'Back in use' }));
+    expect(await screen.findByRole('button', { name: 'Row 1 · Seat 1' })).toBeInTheDocument();
   });
 
   it('creates an availability block', async () => {

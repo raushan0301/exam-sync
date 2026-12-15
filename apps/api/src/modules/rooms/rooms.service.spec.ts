@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { buildXlsxBuffer, readTemplateExampleRow } from '../../common/bulk-import/test-utils';
 import { Prisma, RoomStatus } from '@exam-sync/db';
 import { RoomsService } from './rooms.service';
@@ -240,7 +240,7 @@ describe('RoomsService — Phase 11 (rooms, seats, availability calendar)', () =
 
       expect(prisma.__tx.roomSeat.update).toHaveBeenCalledWith({
         where: { id: 'seat-1' },
-        data: { isActive: false, isAccessible: undefined },
+        data: { isActive: false, isAccessible: undefined, inactiveReason: 'OTHER' },
       });
       expect(auditHook.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'DEACTIVATE', entityType: 'RoomSeat' }), expect.anything());
     });
@@ -253,6 +253,37 @@ describe('RoomsService — Phase 11 (rooms, seats, availability calendar)', () =
       await service.updateSeat('room-1', 'seat-1', { is_active: true }, admin);
 
       expect(auditHook.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'REACTIVATE' }), expect.anything());
+    });
+
+    it('taking a seat out of use stores the reason; putting it back clears it', async () => {
+      const active = { id: 'seat-1', roomId: 'room-1', isActive: true, isAccessible: false, inactiveReason: null };
+      prisma.roomSeat.findUnique.mockResolvedValue(active);
+      prisma.seatingAssignment.findFirst.mockResolvedValue(null);
+      prisma.__tx.roomSeat.update.mockResolvedValue({ ...active, isActive: false, inactiveReason: 'DAMAGED' });
+
+      await service.updateSeat('room-1', 'seat-1', { is_active: false, inactive_reason: 'DAMAGED' }, admin);
+      expect(prisma.__tx.roomSeat.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ isActive: false, inactiveReason: 'DAMAGED' }) }),
+      );
+
+      prisma.roomSeat.findUnique.mockResolvedValue({ ...active, isActive: false, inactiveReason: 'DAMAGED' });
+      await service.updateSeat('room-1', 'seat-1', { is_active: true }, admin);
+      expect(prisma.__tx.roomSeat.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ isActive: true, inactiveReason: null }) }),
+      );
+    });
+
+    it('a seat taken out of use without a reason is "other"; a reason for an active seat is refused', async () => {
+      const active = { id: 'seat-1', roomId: 'room-1', isActive: true, isAccessible: false, inactiveReason: null };
+      prisma.roomSeat.findUnique.mockResolvedValue(active);
+      prisma.seatingAssignment.findFirst.mockResolvedValue(null);
+      prisma.__tx.roomSeat.update.mockResolvedValue({ ...active, isActive: false });
+
+      await service.updateSeat('room-1', 'seat-1', { is_active: false }, admin);
+      expect(prisma.__tx.roomSeat.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ inactiveReason: 'OTHER' }) }),
+      );
+      await expect(service.updateSeat('room-1', 'seat-1', { inactive_reason: 'MAINTENANCE' }, admin)).rejects.toThrow(BadRequestException);
     });
 
     it('marking a seat accessible (without touching is_active) is a plain UPDATE', async () => {

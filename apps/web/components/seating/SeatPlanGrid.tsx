@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react';
 import type { SeatingAssignment } from '@/lib/queries/types';
 import { seatName } from '@/lib/seat-name';
 import { SeatGrid } from './SeatGrid';
+import { OutOfUseSeat } from './OutOfUseSeat';
+import { outOfUseSummary } from '@/lib/seat-out-of-use';
 
 /** How one quiz (subject) is drawn: a light tint, its border/text colour, and a letter for colour-blind readers. */
 export interface SubjectStyle {
@@ -44,7 +46,7 @@ export function buildSubjectStyles(quizzes: { id: string; title: string }[]): Ma
 const FALLBACK_STYLE: SubjectStyle = { bg: '#f0f1f3', border: '#c9ced5', text: '#4b525c', letter: '?', label: 'Other' };
 
 export interface SeatPlanGridProps {
-  seats: { id: string; rowIndex: number; colIndex: number; seatLabel: string; isActive: boolean; isAccessible: boolean }[];
+  seats: { id: string; rowIndex: number; colIndex: number; seatLabel: string; isActive: boolean; isAccessible: boolean; inactiveReason?: string | null }[];
   assignments: SeatingAssignment[];
   subjectStyles: Map<string, SubjectStyle>;
   /** Seats used by another exam sharing the room at this time — drawn grey with that quiz's title, never clickable. */
@@ -68,6 +70,7 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
   const active = seats.filter((s) => s.isActive);
   const occupied = active.filter((s) => bySeat.has(s.id)).length;
   const taken = active.filter((s) => !bySeat.has(s.id) && takenBySeat.has(s.id)).length;
+  const outOfUse = outOfUseSummary(seats);
   const openSeat = openSeatId ? seats.find((s) => s.id === openSeatId) : undefined;
   const openAssignment = openSeatId ? bySeat.get(openSeatId) : undefined;
   const openStyle = openAssignment ? (subjectStyles.get(openAssignment.quizId) ?? FALLBACK_STYLE) : undefined;
@@ -79,7 +82,7 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
         size="tile"
         frontLabel="Board"
         renderSeat={(seat) => {
-          if (!seat.isActive) return null;
+          if (!seat.isActive) return <OutOfUseSeat seat={seat} />;
           const a = bySeat.get(seat.id);
           const takenBy = a ? undefined : takenBySeat.get(seat.id);
           const name = seatName(seat.rowIndex, seat.colIndex);
@@ -136,6 +139,7 @@ export function SeatPlanGrid({ seats, assignments, subjectStyles, takenByOthers,
       <p className="text-xs text-text-muted" data-testid="seat-summary">
         {active.length} seats · {occupied} occupied · {active.length - occupied - taken} empty
         {taken > 0 ? ` · ${taken} used by another exam` : ''}
+        {outOfUse ? ` · ${outOfUse}` : ''}
       </p>
 
       {openSeat && openAssignment && openStyle && (

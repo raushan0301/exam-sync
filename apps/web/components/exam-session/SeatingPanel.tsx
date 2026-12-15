@@ -9,6 +9,7 @@ import { SeatMap } from '@/components/seating/SeatMap';
 import { SeatPlanGrid, SubjectLegendItem, buildSubjectStyles } from '@/components/seating/SeatPlanGrid';
 import type { SubjectStyle } from '@/components/seating/SeatPlanGrid';
 import { PrintSeatingPlans } from '@/components/seating/PrintSeatingPlan';
+import { outOfUseSummary } from '@/lib/seat-out-of-use';
 import { HeaderChip, SectionCard } from './SectionCard';
 import { SoftViolationSummary } from './SoftViolationSummary';
 import { apiFetch } from '@/lib/api-client';
@@ -960,7 +961,7 @@ function RoomLayoutPreview({
   loading,
 }: {
   roomLabel: string;
-  seats: { id: string; rowIndex: number; colIndex: number; seatLabel: string; isActive: boolean; isAccessible: boolean }[];
+  seats: { id: string; rowIndex: number; colIndex: number; seatLabel: string; isActive: boolean; isAccessible: boolean; inactiveReason?: string | null }[];
   loading: boolean;
 }) {
   if (loading) return <SkeletonText lines={3} />;
@@ -970,6 +971,11 @@ function RoomLayoutPreview({
         {roomLabel} layout
       </p>
       <SeatMap seats={seats} assignments={[]} coloring="subject" />
+      {outOfUseSummary(seats) && (
+        <p className="text-xs text-text-muted" data-testid="preview-out-of-use">
+          {outOfUseSummary(seats)} — these seats are skipped when seating is generated.
+        </p>
+      )}
     </div>
   );
 }

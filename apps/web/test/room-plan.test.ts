@@ -22,14 +22,15 @@ describe('buildCustomPlan', () => {
     expect(plan.location).toBe('Building B · floors 0, 3');
   });
 
-  it('Balanced Spread gives every picked room an equal share, the remainder one by one', () => {
-    const plan = buildCustomPlan('BALANCED_SPREAD', ['a', 'b', 'c'], pool, 10);
-    expect(plan.rooms.map((r) => r.allocated)).toEqual([4, 3, 3]);
+  it('Balanced Spread fills every picked room to about the same share of its seats', () => {
+    const plan = buildCustomPlan('BALANCED_SPREAD', ['a', 'b', 'c'], pool, 42); // 21 + 31 + 32 = 84 seats, so half of each
+    expect(plan.rooms.map((r) => [r.roomNumber, r.allocated])).toEqual([['107', 11], ['208', 15], ['301', 16]]);
+    expect(plan.rooms.reduce((s, r) => s + r.allocated, 0)).toBe(42);
   });
 
-  it('caps a balanced share at the room\'s own seats and gives the rest to roomier rooms', () => {
-    const plan = buildCustomPlan('BALANCED_SPREAD', ['a', 'b'], [room('a', '1', 2), room('b', '2', 40, { floor: 1 })], 20);
-    expect(plan.rooms.map((r) => r.allocated)).toEqual([2, 18]);
+  it('never packs a small room while a big one is half empty', () => {
+    const plan = buildCustomPlan('BALANCED_SPREAD', ['a', 'b'], [room('a', '1', 10), room('b', '2', 40, { floor: 1 })], 45);
+    expect(plan.rooms.map((r) => r.allocated)).toEqual([9, 36]); // both 90% full
   });
 
   it('is empty when nothing is picked, and ignores rooms that are not in the pool', () => {

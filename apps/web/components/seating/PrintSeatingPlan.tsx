@@ -6,12 +6,13 @@ import { Button } from '@/components/ui';
 import { formatTime } from '@/lib/format-time';
 import type { AttendanceStatus, Incident, SeatingAssignment } from '@/lib/queries/types';
 import { seatName, seatNameFromLabel } from '@/lib/seat-name';
+import { outOfUseLabel, outOfUseSummary } from '@/lib/seat-out-of-use';
 
 export interface PrintSeatingPlanProps {
   session: { name: string; sessionDate: string; startTime: string; endTime: string };
   room: { building: string; roomNumber: string; floor?: number };
   /** Every seat in the room (from `useRoomSeats`). */
-  seats: { id: string; rowIndex: number; colIndex: number; seatLabel: string; isActive: boolean }[];
+  seats: { id: string; rowIndex: number; colIndex: number; seatLabel: string; isActive: boolean; inactiveReason?: string | null }[];
   assignments: SeatingAssignment[];
   /** Seats used by another exam sharing the room (`SeatingPlan.takenByOthers`). */
   takenByOthers?: { seatId: string; quizTitle: string }[];
@@ -218,6 +219,11 @@ export function SeatingPrintSheet({
       {otherTitles.length > 0 && (
         <p style={{ fontSize: 12, margin: '4px 0' }}>Room shared with: {otherTitles.join(', ')} — their seats are marked &ldquo;Other exam&rdquo;.</p>
       )}
+      {outOfUseSummary(seats) && (
+        <p style={{ fontSize: 12, margin: '4px 0' }} data-testid="print-out-of-use-summary">
+          Seats not in use: {outOfUseSummary(seats)} — marked &ldquo;✕&rdquo; on the plan; nobody sits there.
+        </p>
+      )}
 
       <table style={{ borderCollapse: 'collapse', marginTop: 10, marginBottom: 16, breakInside: 'avoid' }}>
         <thead>
@@ -242,7 +248,14 @@ export function SeatingPrintSheet({
               <th style={head}>{r + 1}</th>
               {grid.cols.map((c) => {
                 const seat = grid.at.get(`${r}:${c}`);
-                if (!seat || !seat.isActive) return <td key={c} style={{ ...cell, border: 'none' }} />;
+                if (!seat) return <td key={c} style={{ ...cell, border: 'none' }} />;
+                if (!seat.isActive)
+                  return (
+                    <td key={c} style={{ ...cell, background: '#f3f4f6', color: '#4b5563', fontStyle: 'italic' }} data-testid="print-seat-out-of-use">
+                      <div style={{ fontWeight: 600 }}>✕ {outOfUseLabel(seat.inactiveReason)}</div>
+                      <div style={{ fontSize: 8 }}>not in use</div>
+                    </td>
+                  );
                 const a = bySeat.get(seat.id);
                 const other = takenBySeat.get(seat.id);
                 return (

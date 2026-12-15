@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { SeatInactiveReason } from '@/lib/seat-out-of-use';
 import { apiFetch } from '../api-client';
 import { queryKeys } from '../queries/queryKeys';
 import { downloadBulkImportTemplate, uploadBulkImportFile } from './bulk-import-helpers';
@@ -51,14 +52,25 @@ export function useUpdateRoom(id: string) {
   });
 }
 
-/** PATCH /rooms/{id}/seats/{seatId} — ADMIN only. Disable/enable a seat or mark it accessible. */
+/** PATCH /rooms/{id}/seats/{seatId} — ADMIN only. Take a seat out of use (with a reason) or back, or mark it accessible. */
 export function useUpdateRoomSeat(roomId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ seatId, is_active, is_accessible }: { seatId: string; is_active?: boolean; is_accessible?: boolean }) =>
+    mutationFn: ({
+      seatId,
+      is_active,
+      is_accessible,
+      inactive_reason,
+    }: {
+      seatId: string;
+      is_active?: boolean;
+      is_accessible?: boolean;
+      /** Why the seat is out of use — with `is_active: false`, or alone to change an inactive seat's reason. */
+      inactive_reason?: SeatInactiveReason;
+    }) =>
       apiFetch<RoomSeat>(`/rooms/${roomId}/seats/${seatId}`, {
         method: 'PATCH',
-        body: { is_active, is_accessible },
+        body: { is_active, is_accessible, inactive_reason },
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.roomSeats(roomId) });

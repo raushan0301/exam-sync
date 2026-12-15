@@ -16,6 +16,7 @@ import { mapError } from '@/lib/error-mapping';
 import { floorLabel } from '@/lib/room-labels';
 import { examToday } from '@/lib/student-exams';
 import { seatName } from '@/lib/seat-name';
+import { outOfUseLabel, SEAT_INACTIVE_REASONS, type SeatInactiveReason } from '@/lib/seat-out-of-use';
 import { useNow } from '@/lib/useNow';
 import type { AvailabilityBlock, RoomSeat } from '@/lib/queries/types';
 
@@ -37,19 +38,27 @@ function SeatTile({ seat, selected, onClick }: { seat: RoomSeat; selected: boole
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      title={seatName(seat.rowIndex, seat.colIndex)}
-      aria-label={`${seatName(seat.rowIndex, seat.colIndex)}${seat.isActive ? '' : ', inactive'}${seat.isAccessible ? ', accessible' : ''}`}
+      title={seat.isActive ? seatName(seat.rowIndex, seat.colIndex) : `${seatName(seat.rowIndex, seat.colIndex)} — ${outOfUseLabel(seat.inactiveReason)}`}
+      style={seat.isActive ? undefined : { backgroundImage: 'repeating-linear-gradient(135deg, #f3f4f6 0 6px, #e5e7eb 6px 12px)' }}
+      aria-label={`${seatName(seat.rowIndex, seat.colIndex)}${seat.isActive ? '' : `, out of use: ${outOfUseLabel(seat.inactiveReason)}`}${seat.isAccessible ? ', accessible' : ''}`}
       className={cn(
         'flex h-11 min-w-0 flex-col items-center justify-center rounded-md border text-[12px] font-medium transition-colors sm:h-12',
         !seat.isActive
-          ? 'border-border bg-neutral-100 text-text-subtle line-through'
+          ? 'border-neutral-300 text-neutral-500'
           : seat.isAccessible
             ? 'border-primary-800 bg-primary-50 text-primary-900'
             : 'border-border bg-surface text-text hover:border-primary-500',
         selected && 'ring-2 ring-primary-500 ring-offset-1',
       )}
     >
-      {!seat.isActive ? <Ban size={14} aria-hidden="true" /> : seat.isAccessible ? <Accessibility size={14} aria-hidden="true" /> : null}
+      {!seat.isActive ? (
+        <>
+          <Ban size={13} aria-hidden="true" />
+          <span className="mt-0.5 hidden text-[10px] leading-none sm:block">{outOfUseLabel(seat.inactiveReason)}</span>
+        </>
+      ) : seat.isAccessible ? (
+        <Accessibility size={14} aria-hidden="true" />
+      ) : null}
     </button>
   );
 }
@@ -71,12 +80,22 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
     }
   }
 
+  /** Takes the seat out of use for `reason`, or changes the reason of a seat already out of use. */
+  async function setOutOfUse(reason: SeatInactiveReason) {
+    if (!seat) return;
+    try {
+      await update.mutateAsync({ seatId: seat.id, ...(seat.isActive ? { is_active: false } : {}), inactive_reason: reason });
+    } catch {
+      // shown below
+    }
+  }
+
   return (
     <Box className="min-w-0 p-4 md:p-5" testId="room-seat-map">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold text-text">Seat map</h2>
-          <p className="text-sm text-text-muted">Click a seat to make it inactive or mark it accessible</p>
+          <p className="text-sm text-text-muted">Click a seat to take it out of use (damaged, maintenance…) or mark it accessible</p>
         </div>
         <span className="rounded bg-neutral-100 px-2 py-1 font-mono text-xs text-text">
           {rows} × {columns} grid
@@ -127,10 +146,30 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
 
       {seat && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface px-3 py-2" data-testid="seat-actions">
-          <span className="text-sm font-semibold text-text">{seatName(seat.rowIndex, seat.colIndex)}</span>
-          <Button size="sm" variant="secondary" loading={update.isPending} onClick={() => toggle('is_active')}>
-            {seat.isActive ? 'Make inactive' : 'Make active'}
-          </Button>
+          <span className="text-sm font-semibold text-text">
+            {seatName(seat.rowIndex, seat.colIndex)}
+            {!seat.isActive && <span className="ml-1 font-normal text-text-muted">· out of use: {outOfUseLabel(seat.inactiveReason)}</span>}
+          </span>
+          <span className="flex flex-wrap items-center gap-1" role="group" aria-label={seat.isActive ? 'Take out of use because' : 'Reason it is out of use'}>
+            <span className="text-xs text-text-muted">{seat.isActive ? 'Take out of use:' : 'Reason:'}</span>
+            {SEAT_INACTIVE_REASONS.map((r) => (
+              <Button
+                key={r.value}
+                size="sm"
+                variant={!seat.isActive && (seat.inactiveReason ?? 'OTHER') === r.value ? 'primary' : 'secondary'}
+                disabled={update.isPending}
+                aria-pressed={!seat.isActive && (seat.inactiveReason ?? 'OTHER') === r.value}
+                onClick={() => setOutOfUse(r.value)}
+              >
+                {r.label}
+              </Button>
+            ))}
+          </span>
+          {!seat.isActive && (
+            <Button size="sm" variant="secondary" loading={update.isPending} onClick={() => toggle('is_active')}>
+              Back in use
+            </Button>
+          )}
           <Button size="sm" variant="secondary" loading={update.isPending} onClick={() => toggle('is_accessible')} disabled={!seat.isActive}>
             {seat.isAccessible ? 'Unmark accessible' : 'Mark accessible'}
           </Button>
@@ -155,10 +194,13 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
           Accessible seat
         </span>
         <span className="flex items-center gap-2">
-          <span className="flex h-5 w-5 items-center justify-center rounded border border-border bg-neutral-100 text-text-subtle">
+          <span
+            className="flex h-5 w-5 items-center justify-center rounded border border-neutral-300 text-neutral-500"
+            style={{ backgroundImage: 'repeating-linear-gradient(135deg, #f3f4f6 0 4px, #e5e7eb 4px 8px)' }}
+          >
             <Ban size={11} aria-hidden="true" />
           </span>
-          Inactive seat
+          Out of use (damaged, maintenance, reserved…)
         </span>
       </div>
     </Box>
