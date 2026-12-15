@@ -9,6 +9,8 @@ import { RoomPicker, unavailableRoomIds } from '@/components/rooms/RoomPicker';
 import { RoomSuggestionCards, roomStrategyLabel } from '@/components/rooms/RoomSuggestionCards';
 import type { LocationChoice } from '@/components/rooms/RoomSuggestionCards';
 import { useRoomSuggestions } from '@/lib/queries/useRoomSuggestions';
+import { useRoomShares } from '@/lib/queries/useRoomShares';
+import { roomLabel } from '@/lib/room-labels';
 import { useRequestRooms, useAllocatePreApprovedRooms } from '@/lib/mutations/useRoomAllocationMutations';
 import { mapError } from '@/lib/error-mapping';
 import type { ExamSessionDetail, RoomSuggestionResult, RoomSuggestionStrategy } from '@/lib/queries/types';
@@ -38,8 +40,9 @@ export interface RoomRequestPanelProps {
 export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanelProps) {
   const canRequest = session.status === 'ASSIGNING_STUDENTS' && !readOnly;
   const [locationChoice, setLocationChoice] = useState<LocationChoice | null>(null);
-  const hasApprovedRooms = session.quizzes.length > 0 && session.quizzes.every((q) => (q.requestedRoomIds ?? []).length > 0);
   const suggestionsQuery = useRoomSuggestions(session.id, canRequest);
+  // While the request waits: which other teachers still have to agree to share a room with one of this session's quizzes.
+  const sharesQuery = useRoomShares(session.status === 'ROOM_ALLOCATION' && !readOnly);
   const requestMutation = useRequestRooms(session.id);
   const allocatePreApprovedMutation = useAllocatePreApprovedRooms(session.id);
 
@@ -51,7 +54,13 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
   // the full suggestion builder below.
   const approvedRoomIds = [...new Set(session.quizzes.flatMap((q) => q.requestedRoomIds ?? []))];
   const approvedBackupRoomIds = [...new Set(session.quizzes.map((q) => q.backupRoomId).filter((id): id is string => !!id))];
-  const hasPreApprovedRooms = session.quizzes.length > 0 && session.quizzes.every((q) => (q.requestedRoomIds ?? []).length > 0);
+  // …unless such a room can't be used any more (say, another teacher's exam is in it now) and no backup can stand in:
+  // then the full builder is shown, with the reason. The faculty may also choose other rooms by themselves.
+  const [chooseOther, setChooseOther] = useState(false);
+  const approvedIssues = suggestionsQuery.data?.approvedRoomIssues ?? [];
+  const allQuizzesHaveRooms = session.quizzes.length > 0 && session.quizzes.every((q) => (q.requestedRoomIds ?? []).length > 0);
+  const approvedRoomsBlocked = allQuizzesHaveRooms && approvedIssues.length > 0 && approvedBackupRoomIds.length === 0;
+  const hasPreApprovedRooms = allQuizzesHaveRooms && !approvedRoomsBlocked && !chooseOther;
 
   const [selectedStrategy, setSelectedStrategy] = useState<RoomSuggestionStrategy | null>(null);
   const [roomIds, setRoomIds] = useState<string[]>([]);
@@ -114,9 +123,25 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
   }
 
   if (session.status === 'ROOM_ALLOCATION') {
+    const quizIds = new Set(session.quizzes.map((q) => q.id));
+    const outgoing = (sharesQuery.data ?? []).filter((s) => s.direction === 'OUTGOING' && quizIds.has(s.requesterQuiz.id));
+    const waitingFor = outgoing.filter((s) => s.status === 'PENDING');
+    const agreed = outgoing.filter((s) => s.status === 'ACCEPTED');
+    if (waitingFor.length > 0) {
+      return (
+        <StatusBanner
+          tone="warning"
+          icon={<Hourglass size={18} aria-hidden="true" />}
+          title={`Waiting for ${[...new Set(waitingFor.map((s) => s.ownerName))].join(' and ')} to agree to share ${waitingFor.map((s) => roomLabel(s.room)).join(', ')}`}
+        >
+          They have been told. Once they agree, an admin can approve your rooms. If they decline, you can choose another room here.
+        </StatusBanner>
+      );
+    }
     return (
       <StatusBanner tone="info" icon={<Hourglass size={18} aria-hidden="true" />} title="Room request pending admin approval">
         {session.roomAllocationStrategy && <>Strategy used: {roomStrategyLabel(session.roomAllocationStrategy)}. </>}
+        {agreed.length > 0 && <>{agreed.map((s) => `${s.ownerName} agreed to share ${roomLabel(s.room)}.`).join(' ')} </>}
         Waiting for an admin to review live availability and approve or send back this request.
       </StatusBanner>
     );
@@ -129,10 +154,10 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
     <StatusBanner
       tone="warning"
       icon={<MessageSquareWarning size={18} aria-hidden="true" />}
-      title="Room request sent back by admin:"
+      title={/ declined to share /.test(session.roomRejectionReason ?? '') ? 'Choose another room:' : 'Room request sent back by admin:'}
       inlineTitle
       action={
-        !editing && !hasPreApprovedRooms ? (
+        !editing && !hasPreApprovedRooms && !chooseOther ? (
           <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
             Edit and resend
           </Button>
@@ -152,7 +177,7 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
     </SectionCard>
   );
 
-  if (sentBack && !editing && !hasPreApprovedRooms) return rejectionBanner;
+  if (sentBack && !editing && !hasPreApprovedRooms && !chooseOther) return rejectionBanner;
 
   if (hasPreApprovedRooms) {
     const roomsById = new Map((suggestionsQuery.data?.allRooms ?? []).map((r) => [r.roomId, r]));
@@ -187,12 +212,20 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
             </ul>
           </div>
         )}
+        {approvedIssues.length > 0 && (
+          <Alert color="warning" title="The backup room will be used">
+            {approvedIssues.map((i) => i.message).join(' ')}
+          </Alert>
+        )}
         {allocatePreApprovedMutation.isError && (
           <Alert color="danger" title="Couldn't allocate the approved room">
             {mapError(allocatePreApprovedMutation.error).description}
           </Alert>
         )}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="secondary" onClick={() => setChooseOther(true)} disabled={allocatePreApprovedMutation.isPending}>
+            Choose different rooms
+          </Button>
           <Button onClick={onAllocatePreApproved} loading={allocatePreApprovedMutation.isPending}>
             Allocate Approved Room
           </Button>
@@ -225,6 +258,15 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
   // A room in the request that can't be used at all any more — saving is blocked until it is removed.
   const deadRooms = unavailableRoomIds(data.allRooms, roomIds);
 
+  // Teachers who will be asked to agree to share a room in this request (the backup included).
+  const asksToShare = [
+    ...new Set(
+      data.allRooms
+        .filter((r) => roomIds.includes(r.roomId) || r.roomId === backupRoomId)
+        .flatMap((r) => (r.sharedWith ?? []).filter((h) => h.needsAgreement).map((h) => h.ownerName || 'the other teacher')),
+    ),
+  ];
+
   // The chosen plan's rooms, shown as unticked cards beside the request's own rooms.
   const plan = data.strategies.find((st) => st.strategy === selectedStrategy);
   const planRooms = plan ? (locationChoice === 'alternative' && plan.alternative ? plan.alternative.rooms : plan.rooms) : [];
@@ -233,6 +275,21 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
 
   return card(
     <>
+      {approvedRoomsBlocked && (
+        <Alert color="warning" title="The room approved with this quiz can't be used as it is">
+          <ul className="flex flex-col gap-1">
+            {approvedIssues.map((i) => (
+              <li key={i.roomId}>{i.message}</li>
+            ))}
+          </ul>
+          <p className="mt-1">Pick another room below, or ask to share this one.</p>
+        </Alert>
+      )}
+      {chooseOther && !approvedRoomsBlocked && (
+        <button type="button" className="self-start text-xs font-semibold text-primary-800 hover:underline" onClick={() => setChooseOther(false)}>
+          Use the room already approved instead
+        </button>
+      )}
 
       <p className="text-sm text-text-muted">
         {data.totalStudents} student{data.totalStudents === 1 ? '' : 's'} assigned to this session · {data.availableRoomCount} room
@@ -269,6 +326,7 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
       <RoomPicker
         allRooms={data.allRooms}
         savedRooms={data.savedRooms}
+        closedRooms={data.closedRooms}
         totalStudents={data.totalStudents}
         roomIds={roomIds}
         onChangeRoomIds={setRoomIds}
@@ -310,7 +368,7 @@ export function RoomRequestPanel({ session, readOnly = false }: RoomRequestPanel
           disabled={roomIds.length === 0 || deadRooms.length > 0}
           leadingIcon={<Send size={16} aria-hidden="true" />}
         >
-          {sentBack ? 'Resend request to admin' : 'Send request to admin'}
+          {asksToShare.length > 0 ? `Send request and ask ${asksToShare.join(' and ')}` : sentBack ? 'Resend request to admin' : 'Send request to admin'}
         </Button>
       </div>
     </>,

@@ -5,6 +5,7 @@ import {
   NotificationRecipientType,
   Prisma,
   QuizStatus,
+  QuizStudentAssignmentStatus,
   RoomHold,
   RoomHoldKind,
   RoomHoldStatus,
@@ -42,12 +43,24 @@ export interface SharedHold {
   seats: number;
   /** The other quiz's faculty member. */
   ownerName?: string;
+  /** What that exam is and when it runs ("HH:MM"), so the person asking sees whom they would sit with. */
+  subjectCode?: string;
+  startTime?: string;
+  endTime?: string;
   /** How far the other quiz has got: only requested (waiting for approval), approved (seats held), or allocated to a session. */
   stage?: OccupantStage;
   /** True when that quiz's faculty still has to agree before this quiz can share the room. */
   needsAgreement?: boolean;
   /** The latest share request between the two quizzes for this room, if any. */
   agreement?: RoomShareStatus | null;
+  /** That exam's faculty asked US to share and waits for our answer. */
+  waitingForYou?: boolean;
+}
+
+/** Where a share request between two quizzes stands, and who asked. */
+interface ShareState {
+  status: RoomShareStatus;
+  theyAsked: boolean;
 }
 
 export type OccupantStage = 'REQUESTED' | 'APPROVED' | 'ALLOCATED';
@@ -58,7 +71,10 @@ export interface RoomOccupant {
   stage: OccupantStage;
   examSessionId?: string;
   seats: number;
-  quizzes: { quizId: string; title: string; facultyId: string; facultyName: string; seats: number }[];
+  /** When this exam runs (it only has to overlap). */
+  start?: Date;
+  end?: Date;
+  quizzes: { quizId: string; title: string; subjectCode?: string; facultyId: string; facultyName: string; seats: number }[];
 }
 
 /** At most this many different exams may use one room at the same time. */
@@ -67,6 +83,8 @@ export const MAX_EXAMS_PER_ROOM = 2;
 export interface RoomIssue {
   roomId: string;
   message: string;
+  /** NEEDS_AGREEMENT: usable once the other exam's faculty agrees to share; TWO_EXAMS: the room is at its limit. */
+  code?: 'NEEDS_AGREEMENT' | 'TWO_EXAMS';
 }
 
 const DEFAULT_DURATION_MINUTES = 120;
@@ -172,7 +190,14 @@ export class RoomHoldsService {
           { roomId: { in: roomIds }, holdDate: window.date, startTime: { lt: window.end }, endTime: { gt: window.start }, quizId: { notIn: [...own] } },
         ],
       },
-      select: { roomId: true, quizId: true, seatsHeld: true, quiz: { select: { title: true, createdByFacultyId: true } } },
+      select: {
+        roomId: true,
+        quizId: true,
+        seatsHeld: true,
+        startTime: true,
+        endTime: true,
+        quiz: { select: { title: true, createdByFacultyId: true, subject: { select: { code: true } } } },
+      },
       orderBy: { createdAt: 'asc' },
     });
     await nameOf(holds.map((h) => h.quiz.createdByFacultyId));
@@ -189,7 +214,9 @@ export class RoomHoldsService {
         key: `quiz:${hold.quizId}`,
         stage: 'APPROVED',
         seats: hold.seatsHeld,
-        quizzes: [{ quizId: hold.quizId, title: hold.quiz.title, facultyId: hold.quiz.createdByFacultyId, facultyName: facultyNames.get(hold.quiz.createdByFacultyId) ?? '', seats: hold.seatsHeld }],
+        start: hold.startTime,
+        end: hold.endTime,
+        quizzes: [{ quizId: hold.quizId, title: hold.quiz.title, subjectCode: hold.quiz.subject?.code, facultyId: hold.quiz.createdByFacultyId, facultyName: facultyNames.get(hold.quiz.createdByFacultyId) ?? '', seats: hold.seatsHeld }],
       };
       holdOccupants.set(key, occupant);
       push(hold.roomId, occupant);
@@ -209,7 +236,11 @@ export class RoomHoldsService {
         roomId: true,
         examSessionId: true,
         allocatedCapacity: true,
-        quizBreakdown: { select: { quizId: true, studentCount: true, quiz: { select: { title: true, createdByFacultyId: true } } } },
+        startTime: true,
+        endTime: true,
+        quizBreakdown: {
+          select: { quizId: true, studentCount: true, quiz: { select: { title: true, createdByFacultyId: true, subject: { select: { code: true } } } } },
+        },
         examSession: { select: { quizzes: { where: { isActiveAttachment: true }, select: { quizId: true } } } },
       },
       orderBy: { createdAt: 'asc' },
@@ -223,9 +254,12 @@ export class RoomHoldsService {
         stage: 'ALLOCATED',
         examSessionId: allocation.examSessionId,
         seats: allocation.allocatedCapacity,
+        start: allocation.startTime,
+        end: allocation.endTime,
         quizzes: allocation.quizBreakdown.map((q) => ({
           quizId: q.quizId,
           title: q.quiz.title,
+          subjectCode: q.quiz.subject?.code,
           facultyId: q.quiz.createdByFacultyId,
           facultyName: facultyNames.get(q.quiz.createdByFacultyId) ?? '',
           seats: q.studentCount,
@@ -236,7 +270,7 @@ export class RoomHoldsService {
     if (options.includeRequested) {
       const requested = await client.quiz.findMany({
         where: { status: QuizStatus.SUBMITTED, preferredDate: window.date, requestedRoomIds: { hasSome: roomIds }, id: { notIn: [...own] } },
-        select: { id: true, title: true, createdByFacultyId: true, studentCount: true, preferredDate: true, preferredTime: true, durationMinutes: true, requestedRoomIds: true },
+        select: { id: true, title: true, createdByFacultyId: true, studentCount: true, preferredDate: true, preferredTime: true, durationMinutes: true, requestedRoomIds: true, subject: { select: { code: true } } },
         orderBy: { updatedAt: 'asc' },
       });
       const overlapping = requested.filter((q) => {
@@ -250,6 +284,7 @@ export class RoomHoldsService {
         );
         for (const quiz of overlapping) {
           const shares = apportion(quiz.studentCount ?? 0, quiz.requestedRoomIds.map((id) => sizes.get(id) ?? 0));
+          const slot = quizWindow(quiz);
           quiz.requestedRoomIds.forEach((roomId, i) => {
             if (!roomIds.includes(roomId)) return;
             if ((result.get(roomId) ?? []).some((o) => o.quizzes.some((q) => q.quizId === quiz.id))) return;
@@ -257,13 +292,95 @@ export class RoomHoldsService {
               key: `quiz:${quiz.id}`,
               stage: 'REQUESTED',
               seats: shares[i],
-              quizzes: [{ quizId: quiz.id, title: quiz.title, facultyId: quiz.createdByFacultyId, facultyName: facultyNames.get(quiz.createdByFacultyId) ?? '', seats: shares[i] }],
+              start: slot?.start,
+              end: slot?.end,
+              quizzes: [{ quizId: quiz.id, title: quiz.title, subjectCode: quiz.subject?.code, facultyId: quiz.createdByFacultyId, facultyName: facultyNames.get(quiz.createdByFacultyId) ?? '', seats: shares[i] }],
             });
           });
         }
       }
+      await this.addRequestingSessions(client, roomIds, window, own, options.excludeSessionId, result, push, nameOf, facultyNames);
     }
     return result;
+  }
+
+  /**
+   * Exam sessions waiting for an admin to approve the rooms they asked for: like submitted quizzes, their seats are an
+   * estimate (assigned students split over the requested rooms by size).
+   */
+  private async addRequestingSessions(
+    client: Client,
+    roomIds: string[],
+    window: HoldWindow,
+    own: Set<string>,
+    excludeSessionId: string | undefined,
+    result: Map<string, RoomOccupant[]>,
+    push: (roomId: string, occupant: RoomOccupant) => void,
+    nameOf: (facultyIds: string[]) => Promise<void>,
+    facultyNames: Map<string, string>,
+  ): Promise<void> {
+    const sessions = await client.examSession.findMany({
+      where: {
+        status: ExamSessionStatus.ROOM_ALLOCATION,
+        sessionDate: window.date,
+        startTime: { lt: window.end },
+        endTime: { gt: window.start },
+        requestedRoomIds: { hasSome: roomIds },
+        ...(excludeSessionId ? { id: { not: excludeSessionId } } : {}),
+      },
+      select: {
+        id: true,
+        startTime: true,
+        endTime: true,
+        requestedRoomIds: true,
+        quizzes: {
+          where: { isActiveAttachment: true },
+          select: { quizId: true, quiz: { select: { title: true, createdByFacultyId: true, subject: { select: { code: true } } } } },
+        },
+      },
+      orderBy: { updatedAt: 'asc' },
+    });
+    const others = sessions.filter((s) => s.quizzes.length > 0 && !s.quizzes.some((q) => own.has(q.quizId)));
+    if (others.length === 0) return;
+    await nameOf(others.flatMap((s) => s.quizzes.map((q) => q.quiz.createdByFacultyId)));
+    const [rooms, counts] = await Promise.all([
+      client.room.findMany({ where: { id: { in: [...new Set(others.flatMap((s) => s.requestedRoomIds))] } }, select: { id: true, capacity: true } }),
+      client.quizStudentAssignment.groupBy({
+        by: ['examSessionId', 'quizId'],
+        where: { examSessionId: { in: others.map((s) => s.id) }, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
+        _count: { _all: true },
+      }),
+    ]);
+    const sizes = new Map(rooms.map((r) => [r.id, r.capacity]));
+    for (const session of others) {
+      const perQuiz = session.quizzes.map((q) => counts.find((c) => c.examSessionId === session.id && c.quizId === q.quizId)?._count._all ?? 0);
+      const shares = apportion(
+        perQuiz.reduce((sum, n) => sum + n, 0),
+        session.requestedRoomIds.map((id) => sizes.get(id) ?? 0),
+      );
+      session.requestedRoomIds.forEach((roomId, i) => {
+        if (!roomIds.includes(roomId)) return;
+        // Seats still held for one of its quizzes already stand for this session here.
+        if ((result.get(roomId) ?? []).some((o) => o.quizzes.some((q) => session.quizzes.some((x) => x.quizId === q.quizId)))) return;
+        const split = apportion(shares[i], perQuiz);
+        push(roomId, {
+          key: `session:${session.id}`,
+          stage: 'REQUESTED',
+          examSessionId: session.id,
+          seats: shares[i],
+          start: session.startTime,
+          end: session.endTime,
+          quizzes: session.quizzes.map((q, j) => ({
+            quizId: q.quizId,
+            title: q.quiz.title,
+            subjectCode: q.quiz.subject?.code,
+            facultyId: q.quiz.createdByFacultyId,
+            facultyName: facultyNames.get(q.quiz.createdByFacultyId) ?? '',
+            seats: split[j],
+          })),
+        });
+      });
+    }
   }
 
   /**
@@ -281,22 +398,28 @@ export class RoomHoldsService {
     const occupants = await this.occupantsByRoom(client, roomIds, window, excludeQuizIds, options);
     if (occupants.size === 0) return shared;
     const ownFaculty = await this.facultyIdsOf(client, excludeQuizIds);
-    const agreements = await this.latestShares(client, [...occupants.keys()], excludeQuizIds);
+    const agreements = await this.latestShares(client, [...occupants.keys()], excludeQuizIds, window);
     for (const [roomId, list] of occupants) {
       const accepted = list.some((o) => this.agreed(o, roomId, ownFaculty, agreements));
       shared.set(
         roomId,
         list.flatMap((o) =>
           o.quizzes.map((q) => {
-            const agreement = agreements.get(`${roomId}|${q.quizId}`) ?? null;
+            const share = agreements.get(`${roomId}|${q.quizId}`);
+            // They asked us and wait for our answer: there is nothing for us to ask.
+            const theyWait = !!share?.theyAsked && share.status === RoomShareStatus.PENDING;
             return {
               quizId: q.quizId,
               quizTitle: q.title,
               seats: q.seats,
               ownerName: q.facultyName,
+              subjectCode: q.subjectCode,
+              startTime: o.start?.toISOString().slice(11, 16),
+              endTime: o.end?.toISOString().slice(11, 16),
               stage: o.stage,
-              needsAgreement: excludeQuizIds.length > 0 && !ownFaculty.has(q.facultyId) && !accepted,
-              agreement,
+              needsAgreement: excludeQuizIds.length > 0 && !ownFaculty.has(q.facultyId) && !accepted && !theyWait,
+              agreement: share?.status ?? null,
+              ...(theyWait ? { waitingForYou: true } : {}),
             };
           }),
         ),
@@ -312,28 +435,39 @@ export class RoomHoldsService {
     return new Set(rows.map((r) => r.createdByFacultyId));
   }
 
-  /** Latest share request status between `ownQuizIds` and any other quiz, per `roomId|otherQuizId` (either direction). */
-  private async latestShares(client: Client, roomIds: string[], ownQuizIds: string[]): Promise<Map<string, RoomShareStatus>> {
-    const map = new Map<string, RoomShareStatus>();
+  /**
+   * Latest share request status between `ownQuizIds` and any other quiz, per `roomId|otherQuizId` (either direction).
+   * An agreement we asked for only counts for the time it was given for: an exam moved outside it has to ask again.
+   */
+  private async latestShares(client: Client, roomIds: string[], ownQuizIds: string[], window: HoldWindow): Promise<Map<string, ShareState>> {
+    const map = new Map<string, ShareState>();
     if (ownQuizIds.length === 0 || roomIds.length === 0) return map;
     const rows = await client.roomShareRequest.findMany({
       where: { roomId: { in: roomIds }, OR: [{ requesterQuizId: { in: ownQuizIds } }, { ownerQuizId: { in: ownQuizIds } }] },
-      select: { roomId: true, requesterQuizId: true, ownerQuizId: true, status: true },
+      select: { roomId: true, requesterQuizId: true, ownerQuizId: true, status: true, shareDate: true, startTime: true, endTime: true },
       orderBy: { createdAt: 'asc' },
     });
     const own = new Set(ownQuizIds);
     for (const row of rows) {
-      const other = own.has(row.requesterQuizId) ? row.ownerQuizId : row.requesterQuizId;
-      const key = `${row.roomId}|${other}`;
+      const asked = own.has(row.requesterQuizId);
+      const key = `${row.roomId}|${asked ? row.ownerQuizId : row.requesterQuizId}`;
+      const covered =
+        row.shareDate.getTime() === window.date.getTime() &&
+        row.startTime.getTime() <= window.start.getTime() &&
+        row.endTime.getTime() >= window.end.getTime();
+      if (asked && row.status === RoomShareStatus.ACCEPTED && !covered) {
+        map.delete(key);
+        continue;
+      }
       // An ACCEPTED agreement stays the answer unless a later request replaced it.
-      map.set(key, row.status);
+      map.set(key, { status: row.status, theyAsked: !asked });
     }
     return map;
   }
 
   /** True when sharing with `occupant` needs no (more) agreement: same faculty, or an accepted share either way. */
-  private agreed(occupant: RoomOccupant, roomId: string, ownFaculty: Set<string>, agreements: Map<string, RoomShareStatus>): boolean {
-    return occupant.quizzes.every((q) => ownFaculty.has(q.facultyId)) || occupant.quizzes.some((q) => agreements.get(`${roomId}|${q.quizId}`) === RoomShareStatus.ACCEPTED);
+  private agreed(occupant: RoomOccupant, roomId: string, ownFaculty: Set<string>, agreements: Map<string, ShareState>): boolean {
+    return occupant.quizzes.every((q) => ownFaculty.has(q.facultyId)) || occupant.quizzes.some((q) => agreements.get(`${roomId}|${q.quizId}`)?.status === RoomShareStatus.ACCEPTED);
   }
 
   /**
@@ -345,7 +479,7 @@ export class RoomHoldsService {
     const occupants = await this.occupantsByRoom(client, roomIds, window, ownQuizIds, { excludeSessionId });
     if (occupants.size === 0) return [];
     const ownFaculty = await this.facultyIdsOf(client, ownQuizIds);
-    const agreements = await this.latestShares(client, [...occupants.keys()], ownQuizIds);
+    const agreements = await this.latestShares(client, [...occupants.keys()], ownQuizIds, window);
     const rooms = await client.room.findMany({ where: { id: { in: [...occupants.keys()] } }, select: { id: true, building: true, roomNumber: true } });
     const label = (id: string) => {
       const r = rooms.find((room) => room.id === id);
@@ -354,15 +488,17 @@ export class RoomHoldsService {
     const issues: RoomIssue[] = [];
     for (const [roomId, list] of occupants) {
       if (list.length >= MAX_EXAMS_PER_ROOM) {
-        issues.push({ roomId, message: `Room "${label(roomId)}" is already shared by ${list.length} exams at this time.` });
+        issues.push({ roomId, code: 'TWO_EXAMS', message: `Room "${label(roomId)}" is already shared by ${list.length} exams at this time.` });
         continue;
       }
       for (const occupant of list) {
         if (this.agreed(occupant, roomId, ownFaculty, agreements)) continue;
         const first = occupant.quizzes[0];
+        const waiting = occupant.quizzes.some((q) => agreements.get(`${roomId}|${q.quizId}`)?.status === RoomShareStatus.PENDING);
         issues.push({
           roomId,
-          message: `Room "${label(roomId)}" is used by "${first?.title ?? 'another exam'}"${first?.facultyName ? ` (${first.facultyName})` : ''} at this time — ${first?.facultyName || 'its faculty'} has to agree to share it.`,
+          code: 'NEEDS_AGREEMENT',
+          message: `Room "${label(roomId)}" is used by "${first?.title ?? 'another exam'}"${first?.facultyName ? ` (${first.facultyName})` : ''} at this time — ${waiting ? `waiting for ${first?.facultyName || 'its faculty'} to agree to share it` : `${first?.facultyName || 'its faculty'} has to agree to share it`}.`,
         });
       }
     }

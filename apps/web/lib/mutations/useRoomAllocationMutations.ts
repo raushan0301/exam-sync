@@ -26,6 +26,7 @@ export function useRequestRooms(examSessionId: string) {
     mutationFn: (input: RequestRoomsInput) =>
       apiFetch<ExamSession>(`/exam-sessions/${examSessionId}/rooms/request`, { method: 'POST', body: input }),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.roomShares }); // the request may have asked someone to share
       queryClient.invalidateQueries({ queryKey: queryKeys.examSession(examSessionId) });
       // Sibling list key, not covered by invalidating the detail key —
       // see useExamSessionMutations.ts's own comment on this.

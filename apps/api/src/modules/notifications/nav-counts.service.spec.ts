@@ -82,7 +82,7 @@ describe('NavCountsService', () => {
     expect(prisma.facultySubjectBatchAssignment.count).toHaveBeenCalledWith({
       where: { facultyId: 'f1', endedAt: null, createdAt: { gt: seen } },
     });
-    expect(prisma.quiz.count).toHaveBeenCalledWith({ where: { createdByFacultyId: 'f1', status: { in: ['REJECTED', 'SUSPENDED'] } } });
+    expect(prisma.quiz.count).toHaveBeenCalledWith({ where: { createdByFacultyId: 'f1', status: 'REJECTED', archivedAt: null } });
     expect(prisma.userNavSeen.createMany).not.toHaveBeenCalled();
   });
 

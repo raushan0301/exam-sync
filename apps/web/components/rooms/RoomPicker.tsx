@@ -2,10 +2,11 @@
 
 import type { ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { ShareRoomSection } from './ShareRoomSection';
 import { SharedRoomNote } from './SharedRoomNote';
 import { Button, Checkbox, SearchableSelect } from '@/components/ui';
 import { roomLabel } from '@/lib/room-labels';
-import type { AvailableRoomOption, SavedRoomStatus } from '@/lib/queries/types';
+import type { AvailableRoomOption, ClosedRoom, SavedRoomStatus } from '@/lib/queries/types';
 
 export interface RoomPickerProps {
   /** Every room available for this date/time window — the full pool, not just what a strategy happened to pick. */
@@ -19,6 +20,8 @@ export interface RoomPickerProps {
   savedRooms?: SavedRoomStatus[];
   /** Rooms the chosen plan suggests — shown as unticked cards next to the request's own rooms. */
   suggestedRoomIds?: string[];
+  /** Rooms other exams use at this time that can't be shared any more — listed with the reason. */
+  closedRooms?: ClosedRoom[];
 }
 
 /** Rooms in the request that can no longer be used at all at this time — the request can't be saved until they're removed. */
@@ -96,6 +99,7 @@ export function RoomPicker({
   onChangeBackupRoomId,
   savedRooms = [],
   suggestedRoomIds = [],
+  closedRooms = [],
 }: RoomPickerProps) {
   const savedById = new Map(savedRooms.map((r) => [r.roomId, r]));
   // A 0-capacity "room" (no active seats) can't hold anyone — exclude it from every picker so it never shows up as a dead-end choice.
@@ -126,7 +130,9 @@ export function RoomPicker({
     .map((r) => savedById.get(r.roomId))
     .filter((saved): saved is SavedRoomStatus => !!saved && saved.freeSeats < saved.fullSeats && saved.heldBy.length > 0);
   const anchor = shrunk[0] ?? selectedRooms[0] ?? savedRooms[0];
-  const suggestion = remaining > 0 ? nearestFreeRoom(unselectedRooms, anchor, remaining) : undefined;
+  // A room nobody has to agree to first; a shared one only when there is no other.
+  const unshared = unselectedRooms.filter((r) => !(r.sharedWith ?? []).some((h) => h.needsAgreement));
+  const suggestion = remaining > 0 ? nearestFreeRoom(unshared.length > 0 ? unshared : unselectedRooms, anchor, remaining) : undefined;
   const backupOptions = usableRooms.filter((r) => !roomIds.includes(r.roomId));
 
   function toggleRoom(roomId: string) {
@@ -136,6 +142,21 @@ export function RoomPicker({
   function addRoom(roomId: string) {
     if (!roomId || roomIds.includes(roomId)) return;
     onChangeRoomIds([...roomIds, roomId]);
+    if (backupRoomId === roomId) onChangeBackupRoomId('');
+  }
+
+  /** Use a shared room for the students it can seat: rooms that are then not needed any more leave the request. */
+  function shareRoom(roomId: string) {
+    const byId = new Map(usableRooms.map((r) => [r.roomId, r]));
+    let seats = byId.get(roomId)?.capacity ?? 0;
+    const kept = roomIds.filter((id) => {
+      const capacity = byId.get(id)?.capacity;
+      if (capacity === undefined) return true; // unavailable: stays visible until the person unticks it
+      const needed = totalStudents === 0 || seats < totalStudents;
+      if (needed) seats += capacity;
+      return needed;
+    });
+    onChangeRoomIds([...kept, roomId]);
     if (backupRoomId === roomId) onChangeBackupRoomId('');
   }
 
@@ -230,6 +251,12 @@ export function RoomPicker({
           />
         )}
       </div>
+
+      <ShareRoomSection
+        rooms={searchableRooms.filter((r) => (r.sharedWith ?? []).length > 0)}
+        closedRooms={closedRooms.filter((r) => !roomIds.includes(r.roomId))}
+        onAdd={shareRoom}
+      />
 
       <SearchableSelect
         label="Backup room (optional)"

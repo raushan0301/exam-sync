@@ -72,9 +72,12 @@ function build() {
       count: jest.fn(),
     },
     faculty: { findFirst: jest.fn() },
+    examSessionQuiz: { findFirst: jest.fn().mockResolvedValue(null) },
+    examSession: { findUnique: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    quizStudentAssignment: { count: jest.fn().mockResolvedValue(25) },
   };
   tx.$transaction = jest.fn((cb: any) => cb(tx));
-  const roomHolds = { occupantsByRoom: jest.fn().mockResolvedValue(new Map()) };
+  const roomHolds = { occupantsByRoom: jest.fn().mockResolvedValue(new Map()), usableSeatCounts: jest.fn().mockResolvedValue(new Map([['r1', 60], ['r2', 40]])) };
   const outbox = { queue: jest.fn() };
   const audit = { record: jest.fn() };
   const service = new RoomSharesService(tx, roomHolds as any, outbox as any, audit as any);
@@ -112,7 +115,7 @@ describe('RoomSharesService.syncForQuiz — asking the first faculty', () => {
     const { tx, roomHolds, service } = build();
     roomHolds.occupantsByRoom.mockResolvedValue(new Map([['r1', [occupantA('REQUESTED')]]]));
     tx.roomShareRequest.findMany.mockImplementation(({ where }: any) =>
-      Promise.resolve(where.ownerQuizId === 'qB' ? [{ roomId: 'r1', requesterQuizId: 'qA' }] : []),
+      Promise.resolve(where.ownerQuizId?.in?.includes('qB') ? [{ roomId: 'r1', requesterQuizId: 'qA' }] : []),
     );
 
     await service.syncForQuiz(tx, 'qB');
@@ -125,7 +128,7 @@ describe('RoomSharesService.syncForQuiz — asking the first faculty', () => {
     tx.quiz.findUnique.mockResolvedValue(quizB({ studentCount: 20 }));
     roomHolds.occupantsByRoom.mockResolvedValue(new Map([['r1', [occupantA()]]]));
     tx.roomShareRequest.findMany.mockImplementation(({ where }: any) =>
-      Promise.resolve(where.requesterQuizId === 'qB' && where.status?.in ? [shareRow({ status: 'ACCEPTED', seatsRequested: 25 })] : []),
+      Promise.resolve(where.requesterQuizId?.in?.includes('qB') && where.status?.in ? [shareRow({ status: 'ACCEPTED', seatsRequested: 25 })] : []),
     );
 
     await service.syncForQuiz(tx, 'qB');
@@ -140,7 +143,7 @@ describe('RoomSharesService.syncForQuiz — asking the first faculty', () => {
     tx.quiz.findUnique.mockResolvedValue(quizB({ preferredTime: new Date('1970-01-01T10:00:00Z') }));
     roomHolds.occupantsByRoom.mockResolvedValue(new Map([['r1', [occupantA()]]]));
     tx.roomShareRequest.findMany.mockImplementation(({ where }: any) =>
-      Promise.resolve(where.requesterQuizId === 'qB' && where.status?.in ? [shareRow({ id: 'old', status: 'ACCEPTED' })] : []),
+      Promise.resolve(where.requesterQuizId?.in?.includes('qB') && where.status?.in ? [shareRow({ id: 'old', status: 'ACCEPTED' })] : []),
     );
 
     await service.syncForQuiz(tx, 'qB');
@@ -155,7 +158,7 @@ describe('RoomSharesService.syncForQuiz — asking the first faculty', () => {
     tx.quiz.findUnique.mockResolvedValue(quizB({ studentCount: 40 }));
     roomHolds.occupantsByRoom.mockResolvedValue(new Map([['r1', [occupantA()]]]));
     tx.roomShareRequest.findMany.mockImplementation(({ where }: any) =>
-      Promise.resolve(where.requesterQuizId === 'qB' && where.status?.in ? [shareRow({ id: 'old', status: 'ACCEPTED', seatsRequested: 25 })] : []),
+      Promise.resolve(where.requesterQuizId?.in?.includes('qB') && where.status?.in ? [shareRow({ id: 'old', status: 'ACCEPTED', seatsRequested: 25 })] : []),
     );
 
     await service.syncForQuiz(tx, 'qB');
@@ -167,7 +170,7 @@ describe('RoomSharesService.syncForQuiz — asking the first faculty', () => {
     const { tx, roomHolds, outbox, service } = build();
     roomHolds.occupantsByRoom.mockResolvedValue(new Map()); // nobody else in the room at the new time
     tx.roomShareRequest.findMany.mockImplementation(({ where }: any) =>
-      Promise.resolve(where.requesterQuizId === 'qB' && where.status?.in ? [shareRow({ id: 'old', status: 'ACCEPTED' })] : []),
+      Promise.resolve(where.requesterQuizId?.in?.includes('qB') && where.status?.in ? [shareRow({ id: 'old', status: 'ACCEPTED' })] : []),
     );
 
     await service.syncForQuiz(tx, 'qB');
@@ -185,6 +188,102 @@ describe('RoomSharesService.syncForQuiz — asking the first faculty', () => {
 
     expect(tx.roomShareRequest.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['p1'] } }, data: expect.objectContaining({ status: 'CANCELLED' }) });
     expect(outbox.queue).not.toHaveBeenCalled();
+  });
+});
+
+/** Faculty B's exam session (one OS quiz) asking for room r1. */
+const sessionB = (over: Record<string, unknown> = {}) => ({
+  status: 'ROOM_ALLOCATION',
+  sessionDate: DATE,
+  startTime: T0930,
+  endTime: T1100,
+  requestedRoomIds: ['r1'],
+  backupRoomId: null,
+  createdByAdminId: 'uB',
+  quizzes: [{ quizId: 'qB', quiz: { createdByFacultyId: 'facB', createdByFaculty: { userId: 'uB' } } }],
+  ...over,
+});
+
+describe('RoomSharesService.syncForSession — an exam session asks to share a room', () => {
+  it('asks the faculty of the exam already in the room, in the name of the session\'s quiz, for the session\'s time', async () => {
+    const { tx, roomHolds, outbox, service } = build();
+    tx.examSession.findUnique.mockResolvedValue(sessionB());
+    roomHolds.occupantsByRoom.mockResolvedValue(new Map([['r1', [occupantA('ALLOCATED')]]]));
+
+    await service.syncForSession(tx, 'sB');
+
+    expect(roomHolds.occupantsByRoom).toHaveBeenCalledWith(tx, ['r1'], { date: DATE, start: T0930, end: T1100 }, ['qB'], { includeRequested: true, excludeSessionId: 'sB' });
+    expect(tx.roomShareRequest.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ roomId: 'r1', requesterQuizId: 'qB', ownerQuizId: 'qA', ownerFacultyId: 'facA', seatsRequested: 25, startTime: T0930, endTime: T1100 }),
+    });
+    expect(outbox.queue).toHaveBeenCalledWith(tx, expect.objectContaining({ recipientId: 'uA', eventType: 'ROOM_SHARE_REQUESTED' }));
+  });
+
+  it('never asks for more seats than the room has left', async () => {
+    const { tx, roomHolds, service } = build();
+    tx.examSession.findUnique.mockResolvedValue(sessionB());
+    tx.quizStudentAssignment.count.mockResolvedValue(50);
+    roomHolds.occupantsByRoom.mockResolvedValue(new Map([['r1', [occupantA()]]])); // 30 of 60 used
+
+    await service.syncForSession(tx, 'sB');
+
+    expect(tx.roomShareRequest.create).toHaveBeenCalledWith({ data: expect.objectContaining({ seatsRequested: 30 }) });
+  });
+
+  it('asks nobody when the other exam belongs to one of the session\'s own faculty', async () => {
+    const { tx, roomHolds, service } = build();
+    tx.examSession.findUnique.mockResolvedValue(
+      sessionB({ quizzes: [...sessionB().quizzes, { quizId: 'qA2', quiz: { createdByFacultyId: 'facA', createdByFaculty: { userId: 'uA' } } }] }),
+    );
+    roomHolds.occupantsByRoom.mockResolvedValue(new Map([['r1', [occupantA()]]]));
+
+    await service.syncForSession(tx, 'sB');
+
+    expect(tx.roomShareRequest.create).not.toHaveBeenCalled();
+  });
+
+  it('withdraws waiting requests when the session is not asking for rooms any more', async () => {
+    const { tx, service } = build();
+    tx.examSession.findUnique.mockResolvedValue(sessionB({ status: 'ASSIGNING_STUDENTS', requestedRoomIds: [] }));
+    tx.roomShareRequest.findMany.mockResolvedValue([shareRow({ id: 'p1' })]);
+
+    expect(await service.syncForSession(tx, 'sB')).toEqual([]);
+    expect(tx.roomShareRequest.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['p1'] } }, data: expect.objectContaining({ status: 'CANCELLED' }) });
+  });
+
+  it('re-checking an approved quiz whose session is asking for rooms keeps that request instead of withdrawing it', async () => {
+    const { tx, roomHolds, service } = build();
+    tx.quiz.findUnique.mockResolvedValue(quizB({ status: 'APPROVED' }));
+    tx.examSessionQuiz.findFirst.mockResolvedValue({ examSessionId: 'sB' });
+    tx.examSession.findUnique.mockResolvedValue(sessionB());
+    roomHolds.occupantsByRoom.mockResolvedValue(new Map([['r1', [occupantA()]]]));
+    tx.roomShareRequest.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.requesterQuizId?.in?.includes('qB') ? [shareRow({ id: 'p1' })] : []));
+
+    await service.syncForQuiz(tx, 'qB');
+
+    expect(tx.roomShareRequest.create).not.toHaveBeenCalled();
+    expect(tx.roomShareRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('decline: the session goes back to choosing rooms with the reason', async () => {
+    const { tx, outbox, service } = build();
+    tx.roomShareRequest.findUnique.mockResolvedValue(withRelations(shareRow()));
+    tx.quiz.findUniqueOrThrow.mockResolvedValue(quizB({ status: 'APPROVED' }));
+    tx.examSessionQuiz.findFirst.mockResolvedValue({ examSessionId: 'sB' });
+    tx.examSession.findUnique.mockResolvedValue(sessionB({ status: 'ASSIGNING_STUDENTS', requestedRoomIds: [] }));
+
+    await service.decline('share-1', 'My students need the whole room.', faculty('uA') as any);
+
+    expect(tx.quiz.update).not.toHaveBeenCalled(); // the approved quiz itself is untouched
+    expect(tx.examSession.updateMany).toHaveBeenCalledWith({
+      where: { id: 'sB', status: 'ROOM_ALLOCATION' },
+      data: expect.objectContaining({
+        status: 'ASSIGNING_STUDENTS',
+        requestedRoomIds: [],
+        roomRejectionReason: expect.stringContaining('Dr A declined to share B-107: My students need the whole room.'),
+      }),
+    });
+    expect(outbox.queue).toHaveBeenCalledWith(tx, expect.objectContaining({ recipientId: 'uB', eventType: 'ROOM_SHARE_DECLINED' }));
   });
 });
 

@@ -779,7 +779,8 @@ export class ExamSessionsService {
       }
       const cancelled = await tx.examSession.findUniqueOrThrow({ where: { id } });
 
-      // Anyone waiting for this session's faculty to agree to share a room no longer needs to.
+      // This session no longer needs the rooms it asked to share, and anyone waiting for its faculty to agree no longer needs to.
+      await this.roomShares.cancelPendingFor(tx, attachedQuizIds);
       await this.roomShares.resyncRequestersOf(tx, attachedQuizIds);
 
       const recipientUserIds = await this.resolveAssignedStudentUserIds(id, tx);

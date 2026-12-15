@@ -256,6 +256,12 @@ export function describeNotification(eventType: string, payload: Record<string, 
         body: `You are now allowed to sit ${quoted(str(p.quiz_title))} (${str(p.session_name)}, ${str(p.session_date)}). Your seat will be shown once seating is finalized.`,
       };
     }
+    case 'SEATING_ARRANGED_TOGETHER': {
+      return {
+        title: 'Both classes seated together',
+        body: `${str(p.arranged_by) || 'The other faculty member'} arranged the seats of both classes in ${str(p.room_label) ? `room ${str(p.room_label)}` : 'your shared room'}: ${quoted(str(p.your_quiz_titles))} and ${quoted(str(p.other_quiz_titles))}. ${p.replaced ? 'Your earlier seating was replaced.' : 'Your seating is ready.'} Check it and finalize it when you are happy with it.`,
+      };
+    }
     case 'ROOM_SHARE_CLOSED': {
       const room = str(p.room_label);
       return {

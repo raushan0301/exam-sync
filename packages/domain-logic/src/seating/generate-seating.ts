@@ -31,8 +31,11 @@ export function generateSeating(input: GenerateSeatingInput): GenerateSeatingRes
   // A room with far more seats than students: use a spaced-out set of seats spread over the whole room, instead of
   // packing everyone into the front rows (see spread-seats.ts).
   const accessibleNeeded = input.students.filter((s) => s.requiresAccessibleSeat).length;
-  const activeSeats = spreadSeats(usableSeats, input.students.length, accessibleNeeded);
-  const accessibleSeats = rowMajor(activeSeats.filter((s) => s.isAccessible));
+  // Around students who cannot move, every seat is a candidate: the pattern has to fit theirs, not a fresh one.
+  const occupied = input.occupied ?? [];
+  const taken = new Set(occupied.map((o) => o.seatId));
+  const activeSeats = occupied.length > 0 ? rowMajor(usableSeats) : spreadSeats(usableSeats, input.students.length, accessibleNeeded);
+  const accessibleSeats = rowMajor(activeSeats.filter((s) => s.isAccessible && !taken.has(s.id)));
   const nonAccessibleSeats = rowMajor(activeSeats.filter((s) => !s.isAccessible));
 
   const accessibilityRequired = input.students.filter((s) => s.requiresAccessibleSeat);
@@ -44,14 +47,15 @@ export function generateSeating(input: GenerateSeatingInput): GenerateSeatingRes
   // A mixing strategy whose dimension has nothing to mix in this room (one subject / one batch) would do
   // nothing useful, so it uses the roll-number / batch / staggered-row spread instead. SEQUENTIAL and
   // RANDOMIZED stay exactly as asked.
-  const oneSubject = new Set(input.students.map((s) => s.subjectId)).size <= 1;
-  const oneBatch = new Set(input.students.map((s) => s.batchId)).size <= 1;
+  const everyone = [...input.students, ...occupied.map((o) => o.student)];
+  const oneSubject = new Set(everyone.map((s) => s.subjectId)).size <= 1;
+  const oneBatch = new Set(everyone.map((s) => s.batchId)).size <= 1;
   const mixingHasNothingToMix =
     // One subject but several batches: Alternate Subject still keeps the batches apart (its second rule), no fallback.
     (input.strategy === 'ALTERNATE_SUBJECT' && oneSubject && oneBatch) ||
     // One batch but several papers: Alternate Batch still keeps the papers apart (below), it does not fall back.
     (input.strategy === 'ALTERNATE_BATCH' && oneBatch && oneSubject);
-  if (mixingHasNothingToMix) {
+  if (mixingHasNothingToMix && occupied.length === 0) {
     const seed = input.seed ?? '';
     const accessibleResult = generateSingleSubjectSpread(accessibleSeats, accessibilityRequired, `${seed}:accessible`);
     assignments.push(...accessibleResult.assignments);
@@ -76,7 +80,10 @@ export function generateSeating(input: GenerateSeatingInput): GenerateSeatingRes
   // Everyone else fills the whole room around them: the accessibility seats already taken stay put but count as
   // neighbours, so nobody with the same paper is seated next to them.
   const studentById = new Map(accessibilityRequired.map((s) => [s.studentId, s]));
-  const fixed = new Map(accessiblePlacement.placed.map((a) => [a.seatId, studentById.get(a.studentId)!]));
+  const fixed = new Map([
+    ...occupied.map((o) => [o.seatId, o.student] as const),
+    ...accessiblePlacement.placed.map((a) => [a.seatId, studentById.get(a.studentId)!] as const),
+  ]);
   const restPlacement = place(everyoneElse, rowMajor(activeSeats), input.strategy, fixed, oneBatch);
   assignments.push(...restPlacement.placed);
   unseated.push(...restPlacement.leftoverStudents);

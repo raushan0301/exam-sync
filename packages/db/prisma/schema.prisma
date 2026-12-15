@@ -599,6 +599,9 @@ model Quiz {
   /// the FACULTY submits a fresh request of their own, since a new
   /// request supersedes whatever the admin last said about the old one.
   roomAdjustmentNote     String?    @map("room_adjustment_note")
+  /// Set when the faculty moves a REJECTED quiz to their History instead of fixing it: it stops counting as work
+  /// waiting on them. Cleared when they move it back or resubmit it.
+  archivedAt             DateTime?  @map("archived_at")
   /// Optimistic lock (BR-051) — every PATCH must supply the version it
   /// last read via `If-Match`; a mismatch is a 409, never a silent
   /// overwrite.
@@ -1261,6 +1264,8 @@ enum NotificationEventType {
   STUDENT_DETAINED
   /// A detained student was allowed to sit the exam again — sent to that student.
   STUDENT_DETAIN_LIFTED
+  /// The other faculty of a shared room seated both classes together, so this faculty's (not finalized) seating was made or changed — sent to that faculty.
+  SEATING_ARRANGED_TOGETHER
 }
 
 /// PUSH is pre-sized (ARCHITECTURE.md §AB's `channel` column lists

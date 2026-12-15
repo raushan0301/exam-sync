@@ -218,7 +218,12 @@ export class ConflictEngineService {
         input.examSessionId,
       );
       for (const issue of issues) {
-        hard.push({ type: 'ROOM_OVERLAP', roomId: issue.roomId, message: issue.message });
+        hard.push({
+          type: 'ROOM_OVERLAP',
+          roomId: issue.roomId,
+          message: issue.message,
+          ...(issue.code === 'NEEDS_AGREEMENT' ? { needsAgreement: true } : {}),
+        });
       }
     }
 

@@ -72,7 +72,7 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
   let quizOwnershipService: { isOwnerOrCoInstructor: jest.Mock };
   let facultyService: { findByUserId: jest.Mock };
   let roomHolds: { activeHoldsForQuiz: jest.Mock; releaseForQuizzes: jest.Mock; releaseForRequest: jest.Mock };
-  let roomShares: { resyncRequestersOf: jest.Mock };
+  let roomShares: { resyncRequestersOf: jest.Mock; cancelPendingFor: jest.Mock };
   let service: ExamSessionsService;
 
   beforeEach(() => {
@@ -88,7 +88,7 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
     examSessionOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
     quizOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
     facultyService = { findByUserId: jest.fn().mockResolvedValue({ id: 'faculty-1' }) };
-    roomShares = { resyncRequestersOf: jest.fn() };
+    roomShares = { resyncRequestersOf: jest.fn(), cancelPendingFor: jest.fn() };
     roomHolds = { activeHoldsForQuiz: jest.fn().mockResolvedValue([]), releaseForQuizzes: jest.fn().mockResolvedValue([]), releaseForRequest: jest.fn() };
 
     service = new ExamSessionsService(
@@ -653,6 +653,7 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
       expect(note[1].payload).toMatchObject({ cause: 'SESSION_CANCELLED', remaining_sessions: ['OS exam'] });
       // Nobody keeps waiting for this session's faculty to agree to share a room.
       expect(roomShares.resyncRequestersOf).toHaveBeenCalledWith(prisma.__tx, expect.any(Array));
+      expect(roomShares.cancelPendingFor).toHaveBeenCalledWith(prisma.__tx, expect.any(Array)); // its own waiting requests go too
     });
 
     it('releases the seats still held for the session\'s quizzes (not yet allocated), reason SESSION_CANCELLED, without a second notification', async () => {

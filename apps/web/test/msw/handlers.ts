@@ -107,6 +107,9 @@ export interface MockQuiz {
   roomAllocationStrategy?: string | null;
   roomAdjustmentNote?: string | null;
   rejectionReason?: string | null;
+  archivedAt?: string | null;
+  /** List rows only: the session it is in, when the test doesn't seed a whole one in EXAM_SESSIONS. */
+  examSession?: { id: string; status: string; name?: string; sessionDate?: string } | null;
   /** Room-share requests this quiz is part of (GET /quizzes/{id} only). */
   roomShares?: unknown[];
   version?: number;
@@ -1108,7 +1111,7 @@ export const handlers = [
     }
     const enriched = items.map((q) => {
       const session = EXAM_SESSIONS.find((s) => s.quizIds.includes(q.id));
-      return { ...q, examSession: session ? { id: session.id, status: session.status } : null };
+      return { ...q, examSession: session ? { id: session.id, status: session.status } : (q.examSession ?? null) };
     });
     return HttpResponse.json({ items: enriched, next_cursor: null });
   }),
@@ -1205,6 +1208,16 @@ export const handlers = [
     return HttpResponse.json(QUIZZES[idx]);
   }),
 
+  ...(['move-to-history', 'restore-from-history'] as const).map((action) =>
+    http.post(`${API_BASE_URL}/quizzes/:id/${action}`, ({ params }) => {
+      const idx = QUIZZES.findIndex((q) => q.id === params.id);
+      if (idx === -1) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
+      if (QUIZZES[idx].status !== 'REJECTED') return HttpResponse.json({ message: 'Only a rejected quiz can be moved.' }, { status: 409 });
+      QUIZZES[idx] = { ...QUIZZES[idx], archivedAt: action === 'move-to-history' ? NOW() : null };
+      return HttpResponse.json(QUIZZES[idx]);
+    }),
+  ),
+
   http.post(`${API_BASE_URL}/quizzes/:id/submit`, ({ params }) => {
     const idx = QUIZZES.findIndex((q) => q.id === params.id);
     if (idx === -1) return HttpResponse.json({ message: 'Not found' }, { status: 404 });
@@ -1222,7 +1235,7 @@ export const handlers = [
       return HttpResponse.json({ message: `Quiz is missing required fields before it can be submitted: ${missing.join(', ')}.` }, { status: 422 });
     }
     const previousStatus = quiz.status;
-    QUIZZES[idx] = { ...quiz, status: 'SUBMITTED', version: (quiz.version ?? 1) + 1, updatedAt: NOW() };
+    QUIZZES[idx] = { ...quiz, status: 'SUBMITTED', archivedAt: null, version: (quiz.version ?? 1) + 1, updatedAt: NOW() };
     QUIZ_APPROVAL_HISTORY = [
       ...QUIZ_APPROVAL_HISTORY,
       {
@@ -3029,6 +3042,8 @@ export const handlers = [
     const plan = [...SEATING_PLANS].reverse().find((p) => p.examSessionId === params.id && p.roomId === roomId && p.status !== 'SUPERSEDED');
     return HttpResponse.json({ seating_plan_id: plan?.id ?? null });
   }),
+
+  http.get(`${API_BASE_URL}/exam-sessions/:id/seating/shared`, () => HttpResponse.json({ partners: [] })),
 
   http.get(`${API_BASE_URL}/seating-plans/:id`, ({ params }) => {
     const plan = SEATING_PLANS.find((p) => p.id === params.id);

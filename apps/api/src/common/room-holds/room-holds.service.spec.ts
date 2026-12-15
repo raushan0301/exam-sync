@@ -4,6 +4,9 @@ import { RoomHoldsService, apportion, quizWindow, sameWindow, QuizForHold } from
 const DATE = new Date('2027-03-01T00:00:00Z');
 const NINE = new Date('1970-01-01T09:00:00Z');
 
+/** The time a share was agreed for: exactly the quiz's own hour. */
+const SLOT = { shareDate: DATE, startTime: NINE, endTime: new Date('1970-01-01T10:00:00Z') };
+
 const quiz = (over: Partial<QuizForHold> = {}): QuizForHold => ({
   id: 'q1',
   title: 'DBMS',
@@ -43,6 +46,8 @@ function build() {
       { id: 'r3', building: 'B', roomNumber: '201', status: 'ACTIVE', availabilityBlocks: [] },
     ]) },
     examSessionRoom: { findMany: jest.fn().mockResolvedValue([]) },
+    examSession: { findMany: jest.fn().mockResolvedValue([]) },
+    quizStudentAssignment: { groupBy: jest.fn().mockResolvedValue([]) },
     roomSeat: {
       groupBy: jest.fn().mockResolvedValue([
         { roomId: 'r1', _count: { id: 20 } },
@@ -112,8 +117,8 @@ describe('RoomHoldsService.placeForApprovedQuiz', () => {
     const { tx, service } = build();
     tx.roomHold.findMany.mockResolvedValue([hold('r1', 15), hold('r2', 15)]); // only 5 + 5 free
     tx.roomShareRequest.findMany.mockResolvedValue([
-      { roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qx', status: 'ACCEPTED' },
-      { roomId: 'r2', requesterQuizId: 'q1', ownerQuizId: 'qx', status: 'ACCEPTED' },
+      { roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qx', status: 'ACCEPTED', ...SLOT },
+      { roomId: 'r2', requesterQuizId: 'q1', ownerQuizId: 'qx', status: 'ACCEPTED', ...SLOT },
     ]);
 
     await expect(service.placeForApprovedQuiz(tx, quiz())).rejects.toThrow(/Only 10 free seats/);
@@ -123,7 +128,7 @@ describe('RoomHoldsService.placeForApprovedQuiz', () => {
   it('lets several quizzes share a room as long as the seats fit (the other quiz holds 10 of 20)', async () => {
     const { tx, service } = build();
     tx.roomHold.findMany.mockResolvedValue([hold('r1', 10)]);
-    tx.roomShareRequest.findMany.mockResolvedValue([{ roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qx', status: 'ACCEPTED' }]);
+    tx.roomShareRequest.findMany.mockResolvedValue([{ roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qx', status: 'ACCEPTED', ...SLOT }]);
 
     const holds = await service.placeForApprovedQuiz(tx, quiz({ studentCount: 20 }));
 
@@ -149,11 +154,22 @@ describe('RoomHoldsService.placeForApprovedQuiz', () => {
   it('shares a room already allocated to another session once its faculty agreed, counting that session\'s seats as taken', async () => {
     const { tx, service } = build();
     tx.examSessionRoom.findMany.mockResolvedValue([allocation('r1', 12)]);
-    tx.roomShareRequest.findMany.mockResolvedValue([{ roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qs', status: 'ACCEPTED' }]);
+    tx.roomShareRequest.findMany.mockResolvedValue([{ roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qs', status: 'ACCEPTED', ...SLOT }]);
 
     const holds = await service.placeForApprovedQuiz(tx, quiz({ studentCount: 28 }));
 
     expect(holds.map((h) => [h.roomId, h.seatsHeld])).toEqual([['r1', 8], ['r2', 20]]); // r1: 20 seats - 12 taken
+  });
+
+  it('an agreement given for another time does not count: the exam moved, so its faculty has to agree again', async () => {
+    const { tx, service } = build();
+    tx.examSessionRoom.findMany.mockResolvedValue([allocation('r1', 5)]);
+    const agreed = { roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qs', status: 'ACCEPTED', ...SLOT };
+    tx.roomShareRequest.findMany.mockResolvedValue([agreed]);
+    expect(await service.shareIssues(tx, ['r1'], quizWindow(quiz())!, ['q1'])).toEqual([]);
+
+    const later = { date: DATE, start: new Date('1970-01-01T09:30:00Z'), end: new Date('1970-01-01T10:30:00Z') };
+    expect(await service.shareIssues(tx, ['r1'], later, ['q1'])).toEqual([expect.objectContaining({ roomId: 'r1', code: 'NEEDS_AGREEMENT' })]);
   });
 
   it('needs no agreement to share with the same faculty\'s own other exam', async () => {
@@ -169,8 +185,8 @@ describe('RoomHoldsService.placeForApprovedQuiz', () => {
     const { tx, service } = build();
     tx.roomHold.findMany.mockImplementation(({ where }: any) => Promise.resolve(where.AND ? [hold('r1', 2, 'qa'), hold('r1', 2, 'qb', 'fac-3')] : []));
     tx.roomShareRequest.findMany.mockResolvedValue([
-      { roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qa', status: 'ACCEPTED' },
-      { roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qb', status: 'ACCEPTED' },
+      { roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qa', status: 'ACCEPTED', ...SLOT },
+      { roomId: 'r1', requesterQuizId: 'q1', ownerQuizId: 'qb', status: 'ACCEPTED', ...SLOT },
     ]);
 
     await expect(service.placeForApprovedQuiz(tx, quiz())).rejects.toThrow(/Some of the requested rooms cannot be held/);
@@ -283,7 +299,7 @@ describe('sharedHoldsByRoom / runningHoldsOnDay — who else is in the room', ()
     ]);
     tx.quiz.findMany.mockResolvedValue([]); // no quizzes waiting for approval, and q1's faculty lookup
     tx.quiz.findMany.mockImplementation(({ select }: any) => Promise.resolve(select?.createdByFacultyId && !select?.title ? [{ createdByFacultyId: 'fac-1' }] : []));
-    tx.roomShareRequest.findMany.mockResolvedValue([{ roomId: 'r2', requesterQuizId: 'q1', ownerQuizId: 'qc', status: 'ACCEPTED' }]);
+    tx.roomShareRequest.findMany.mockResolvedValue([{ roomId: 'r2', requesterQuizId: 'q1', ownerQuizId: 'qc', status: 'ACCEPTED', ...SLOT }]);
 
     const shared = await service.sharedHoldsByRoom(tx, ['r1', 'r2', 'r3'], quizWindow(quiz())!, ['q1']);
 
@@ -294,6 +310,28 @@ describe('sharedHoldsByRoom / runningHoldsOnDay — who else is in the room', ()
     expect(shared.get('r2')).toEqual([expect.objectContaining({ quizId: 'qc', seats: 5, needsAgreement: false, agreement: 'ACCEPTED' })]);
     expect(shared.has('r3')).toBe(false);
     expect(tx.roomHold.findMany.mock.calls[0][0].where.AND[1].quizId).toEqual({ notIn: ['q1'] });
+  });
+
+  it('counts an exam session still waiting for its rooms: students split over the rooms it asked for, with its subject and time', async () => {
+    const { tx, service } = build();
+    tx.quiz.findMany.mockImplementation(({ select }: any) => Promise.resolve(select?.title ? [] : [{ createdByFacultyId: 'fac-1' }]));
+    tx.examSession.findMany.mockResolvedValue([
+      {
+        id: 's9',
+        startTime: NINE,
+        endTime: new Date('1970-01-01T10:30:00Z'),
+        requestedRoomIds: ['r1'],
+        quizzes: [{ quizId: 'qz', quiz: { title: 'Networks', createdByFacultyId: 'fac-2', subject: { code: 'CS301' } } }],
+      },
+    ]);
+    tx.room.findMany.mockResolvedValue([{ id: 'r1', capacity: 20 }]);
+    tx.quizStudentAssignment.groupBy.mockResolvedValue([{ examSessionId: 's9', quizId: 'qz', _count: { _all: 8 } }]);
+
+    const shared = await service.sharedHoldsByRoom(tx, ['r1'], quizWindow(quiz())!, ['q1']);
+
+    expect(shared.get('r1')).toEqual([
+      expect.objectContaining({ quizId: 'qz', seats: 8, stage: 'REQUESTED', subjectCode: 'CS301', startTime: '09:00', endTime: '10:30', ownerName: 'Dr B', needsAgreement: true }),
+    ]);
   });
 
   it('timeline: merges holds with the same window in a room into one block with the total seats and all quiz titles', async () => {

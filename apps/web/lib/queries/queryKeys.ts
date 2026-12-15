@@ -58,6 +58,7 @@ export const queryKeys = {
 
   seatingPlan: (id: string) => ['seating-plans', 'detail', id] as const,
   invigilatorCandidates: (sessionId: string) => ['exam-sessions', 'invigilators', sessionId, 'candidates'] as const,
+  sharedSeating: (sessionId: string, roomId: string) => ['seating-plans', 'shared', sessionId, roomId] as const,
   currentSeatingPlan: (sessionId: string, roomId: string) => ['seating-plans', 'current', sessionId, roomId] as const,
   seatingJob: (id: string) => ['seating-jobs', 'detail', id] as const,
 

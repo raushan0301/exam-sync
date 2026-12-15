@@ -322,6 +322,29 @@ describe('Quiz Admin Approval (e2e) — Phase 7', () => {
     });
   });
 
+  describe('POST /quizzes/{id}/move-to-history and /restore-from-history', () => {
+    const post = (id: string, action: string, token: string) =>
+      request(app.getHttpServer()).post(`/quizzes/${id}/${action}`).set('Authorization', `Bearer ${token}`);
+
+    it('files a rejected quiz under History, brings it back, and clears it on resubmission', async () => {
+      const quiz = await createSubmittedQuiz(facultyAToken, 'To history');
+      await post(quiz.id, 'move-to-history', facultyAToken).expect(409); // still waiting for the admin
+      await post(quiz.id, 'reject', adminToken).send({ reason: 'Wrong batch.' }).expect(201);
+      await post(quiz.id, 'move-to-history', adminToken).expect(403);
+
+      const moved = await post(quiz.id, 'move-to-history', facultyAToken).expect(201);
+      expect(moved.body.status).toBe('REJECTED');
+      expect(moved.body.archivedAt).toEqual(expect.any(String));
+
+      const back = await post(quiz.id, 'restore-from-history', facultyAToken).expect(201);
+      expect(back.body.archivedAt).toBeNull();
+
+      await post(quiz.id, 'move-to-history', facultyAToken).expect(201);
+      const resubmitted = await post(quiz.id, 'submit', facultyAToken).expect(201);
+      expect(resubmitted.body).toMatchObject({ status: 'SUBMITTED', archivedAt: null });
+    });
+  });
+
   describe('GET /quizzes/{id}/approval-history — full lifecycle + append-only', () => {
     it('records SUBMITTED, then REJECTED, then RESUBMITTED, then APPROVED, in order, never overwriting a prior entry', async () => {
       const quiz = await createSubmittedQuiz(facultyAToken, 'Lifecycle');

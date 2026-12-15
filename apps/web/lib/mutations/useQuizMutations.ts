@@ -64,6 +64,20 @@ export function useSubmitQuiz(id: string) {
       queryClient.invalidateQueries({ queryKey: ['quizzes', 'status-counts'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.quiz(id) });
       queryClient.invalidateQueries({ queryKey: queryKeys.quizApprovalHistory(id) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.navCounts });
+    },
+  });
+}
+
+/** POST /quizzes/{id}/move-to-history | restore-from-history — FACULTY owner, REJECTED quizzes only. */
+export function useMoveQuizHistory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, toHistory }: { id: string; toHistory: boolean }) =>
+      apiFetch<Quiz>(`/quizzes/${id}/${toHistory ? 'move-to-history' : 'restore-from-history'}`, { method: 'POST' }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['quizzes'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.navCounts });
     },
   });
 }

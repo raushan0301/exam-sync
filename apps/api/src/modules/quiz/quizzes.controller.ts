@@ -113,6 +113,19 @@ export class QuizzesController {
     return this.quizzesService.submit(id, actor);
   }
 
+  /** The faculty won't fix this rejected quiz now: file it under their History. Reversible, and it can still be resubmitted. */
+  @Roles(ROLE.FACULTY)
+  @Post(':id/move-to-history')
+  moveToHistory(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.quizzesService.setArchived(id, true, actor);
+  }
+
+  @Roles(ROLE.FACULTY)
+  @Post(':id/restore-from-history')
+  restoreFromHistory(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.quizzesService.setArchived(id, false, actor);
+  }
+
   /**
    * Uses the same `If-Match` convention as PATCH (EC-047's "the approve
    * action must include the version the admin was viewing" — the

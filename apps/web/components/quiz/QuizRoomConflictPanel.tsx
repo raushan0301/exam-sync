@@ -72,7 +72,7 @@ export function QuizRoomConflictPanel({ quiz, canSwap = false, note: noteProp, o
   if (!data) return null;
 
   const hasRoomRequest = (quiz.requestedRoomIds ?? []).length > 0;
-  const anyUnavailable = data.requestedRooms.some((r) => !r.available);
+  const anyUnavailable = data.requestedRooms.some((r) => !r.available && !r.needsAgreement);
   const relevantRoomIds = [
     ...data.requestedRooms.map((r) => r.roomId),
     ...(data.backupRoom ? [data.backupRoom.roomId] : []),
@@ -218,7 +218,9 @@ export function QuizRoomConflictPanel({ quiz, canSwap = false, note: noteProp, o
               <span className="text-text">
                 {r.building} · Room {r.roomNumber} (capacity {r.capacity})
               </span>
-              <span className={r.available ? 'text-success-text' : 'text-danger-text'}>{r.available ? 'Available' : 'Unavailable'}</span>
+              <span className={r.available ? 'text-success-text' : r.needsAgreement ? 'text-warning-text' : 'text-danger-text'}>
+                {r.available ? 'Available' : r.needsAgreement ? 'Waiting for agreement' : 'Unavailable'}
+              </span>
             </div>
             <SeatsFreeLine row={r} />
             <SharedRoomNote sharedWith={r.sharedWith} />

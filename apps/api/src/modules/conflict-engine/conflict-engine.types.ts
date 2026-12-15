@@ -16,6 +16,8 @@ export interface ConflictDetail {
   facultyId?: string;
   /** Set for STUDENT_OVERLAP/ROOM_OVERLAP/FACULTY_OVERLAP — the other exam session already holding the conflicting claim. */
   conflictingExamSessionId?: string;
+  /** ROOM_OVERLAP only: the room can still be used once the other exam's faculty agrees to share it. */
+  needsAgreement?: boolean;
   message: string;
 }
 

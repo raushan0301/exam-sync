@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { SeatingEngineController } from './seating-engine.controller';
 import { SeatingEngineService } from './seating-engine.service';
+import { SharedSeatingService } from './shared-seating.service';
 import { ExamSessionModule } from '../exam-session';
 import { QuizModule } from '../quiz';
 
@@ -15,7 +16,7 @@ import { QuizModule } from '../quiz';
 @Module({
   imports: [ExamSessionModule, QuizModule],
   controllers: [SeatingEngineController],
-  providers: [SeatingEngineService],
+  providers: [SeatingEngineService, SharedSeatingService],
   exports: [SeatingEngineService],
 })
 export class SeatingEngineModule {}

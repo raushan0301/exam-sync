@@ -1,6 +1,8 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { SeatingEngineService } from './seating-engine.service';
+import { SharedSeatingService } from './shared-seating.service';
 import { GenerateSeatingDto } from './dto/generate-seating.dto';
+import { ArrangeTogetherDto } from './dto/arrange-together.dto';
 import { Roles } from '../../common/auth/roles.decorator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
@@ -16,7 +18,25 @@ import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
  */
 @Controller()
 export class SeatingEngineController {
-  constructor(private readonly seatingEngineService: SeatingEngineService) {}
+  constructor(
+    private readonly seatingEngineService: SeatingEngineService,
+    private readonly sharedSeatingService: SharedSeatingService,
+  ) {}
+
+  /** The other exams using this room at an overlapping time, and whether both classes can be seated together now. */
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
+  @Get('exam-sessions/:id/seating/shared')
+  shared(@Param('id') id: string, @Query('room_id', ParseUUIDPipe) roomId: string, @CurrentUser() actor: AuthenticatedUser) {
+    return this.sharedSeatingService.partners(id, roomId, actor);
+  }
+
+  /** FACULTY of either exam: arranges both classes of a shared room in one pattern. Each exam keeps its own plan. */
+  @Roles(ROLE.FACULTY)
+  @Post('exam-sessions/:id/seating/together')
+  @HttpCode(202)
+  together(@Param('id') id: string, @Body() dto: ArrangeTogetherDto, @CurrentUser() actor: AuthenticatedUser) {
+    return this.sharedSeatingService.arrangeTogether(id, dto, actor);
+  }
 
   /** FACULTY only, ownership-gated inside the service. */
   @Roles(ROLE.FACULTY)

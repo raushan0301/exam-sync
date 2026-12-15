@@ -77,7 +77,8 @@ export class NavCountsService {
     if (needsFaculty) {
       if (faculty && seen) {
         const [rejected, assignments, duties, incidents, roomShares, sessionsNeedingAction] = await Promise.all([
-          this.prisma.quiz.count({ where: { createdByFacultyId: faculty.id, status: { in: [QuizStatus.REJECTED, QuizStatus.SUSPENDED] } } }),
+          // Rejected and not moved to History: a suspended or archived quiz can still be resubmitted, but nothing is waiting.
+          this.prisma.quiz.count({ where: { createdByFacultyId: faculty.id, status: QuizStatus.REJECTED, archivedAt: null } }),
           this.prisma.facultySubjectBatchAssignment.count({
             where: { facultyId: faculty.id, endedAt: null, createdAt: { gt: seen.assignments } },
           }),

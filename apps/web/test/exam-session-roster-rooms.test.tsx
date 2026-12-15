@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { setTokens } from '@/lib/token-storage';
+import { API_BASE_URL } from '@/lib/api-client';
+import { server } from './msw/server';
 import { renderWithProviders } from './utils/renderWithProviders';
 import {
   setMockExamSessions,
@@ -455,6 +458,70 @@ describe('Room request + admin approval', () => {
     await userEvent.click(screen.getByRole('button', { name: /send back to faculty/i }));
 
     await waitFor(() => expect(screen.queryByText(/pending your approval/i)).not.toBeInTheDocument());
+  });
+
+  const waitingRow = {
+    roomId: 'room-1',
+    building: 'A',
+    floor: 2,
+    roomNumber: '201',
+    capacity: 60,
+    available: false,
+    reason: 'Waiting for Dr A to agree to share this room.',
+    needsAgreement: true,
+    fullSeats: 60,
+    freeSeats: 35,
+    sharedWith: [{ quizId: 'q-a', quizTitle: 'DBMS Quiz', seats: 25, ownerName: 'Dr A', needsAgreement: true, agreement: 'PENDING' }],
+    alternatives: [{ roomId: 'room-2', building: 'A', floor: 1, roomNumber: '102', capacity: 40 }],
+  };
+
+  it('admin: a room waiting for another teacher cannot be approved yet, but can be swapped', async () => {
+    signInAsAdmin();
+    setMockExamSessions([makeSession({ status: 'ROOM_ALLOCATION', requestedRoomIds: ['room-1'] })]);
+    setMockQuizzes([makeQuiz()]);
+    setMockExamSessionRooms([]);
+    setMockRooms([makeRoom()]);
+    setMockRoster(rosterFor('session-1', 20));
+    setMockStudents([]);
+    server.use(
+      http.get(`${API_BASE_URL}/exam-sessions/:id/rooms/preview`, () =>
+        HttpResponse.json({ requestedRooms: [waitingRow], backupRoom: null, studentScheduleConflicts: [], totalStudents: 30 }),
+      ),
+    );
+
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" role="ADMIN" />);
+
+    expect(await screen.findByText('Waiting for Dr A to agree to share 201')).toBeInTheDocument();
+    const approve = screen.getByRole('button', { name: /approve allocation/i });
+    expect(approve).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: /A 102 \(40\)/ }));
+    expect(approve).toBeEnabled();
+  });
+
+  it('faculty: says which teacher still has to agree, and names a decline as a decline', async () => {
+    signInAsAdmin();
+    const quiz = makeQuiz();
+    setMockExamSessions([makeSession({ status: 'ROOM_ALLOCATION', requestedRoomIds: ['room-1'] })]);
+    setMockQuizzes([quiz]);
+    setMockExamSessionRooms([]);
+    setMockRooms([makeRoom()]);
+    setMockRoster(rosterFor('session-1', 20));
+    setMockStudents([]);
+    server.use(
+      http.get(`${API_BASE_URL}/room-shares`, () =>
+        HttpResponse.json([
+          { id: 's1', status: 'PENDING', direction: 'OUTGOING', ownerName: 'Dr A', requesterName: 'Me', room: { id: 'room-1', building: 'B', roomNumber: '107' }, requesterQuiz: { id: quiz.id, title: quiz.title }, ownerQuiz: { id: 'q-a', title: 'DBMS Quiz' } },
+        ]),
+      ),
+    );
+    const first = renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+    expect(await screen.findByText('Waiting for Dr A to agree to share B-107')).toBeInTheDocument();
+    first.unmount();
+
+    setMockExamSessions([makeSession({ roomRejectionReason: 'Dr A declined to share B-107: I need the whole room. Choose another room and send the request again.' })]);
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+    expect(await screen.findByText('Choose another room:')).toBeInTheDocument();
+    expect(screen.queryByText(/sent back by admin/i)).not.toBeInTheDocument();
   });
 
   it('shows the faculty why a request was sent back, and opens the form again on "Edit and resend"', async () => {

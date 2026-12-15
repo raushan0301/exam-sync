@@ -281,7 +281,7 @@ export function RoomShareList() {
         {outgoing.length === 0 ? (
           <EmptyCard
             title="You haven't asked to share any rooms"
-            text="If you pick a room another faculty member's quiz already uses, they are asked when you submit."
+            text="If you pick a room another faculty member's quiz already uses, they are asked when you send your request."
           />
         ) : filtered(outgoing, outFilter).length === 0 ? (
           <NoneForFilter filter={outFilter} />

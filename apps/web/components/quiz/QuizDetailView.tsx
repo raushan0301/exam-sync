@@ -14,6 +14,7 @@ import {
   useSubmitQuiz,
   useApproveQuiz,
   useRejectQuiz,
+  useMoveQuizHistory,
 } from '@/lib/mutations/useQuizMutations';
 import { ApiError, apiFetch } from '@/lib/api-client';
 import { useQueryClient } from '@tanstack/react-query';
@@ -110,6 +111,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
   const submitMutation = useSubmitQuiz(quizId);
   const approveMutation = useApproveQuiz(quizId);
   const rejectMutation = useRejectQuiz(quizId);
+  const historyMove = useMoveQuizHistory();
 
   const editForm = useForm<EditQuizFormValues>({
     resolver: zodResolver(editQuizFormSchema),
@@ -262,6 +264,11 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
           <div className="flex flex-wrap items-center gap-2">
             {canFacultyEdit && (
               <>
+                {quiz.status === 'REJECTED' && (
+                  <Button variant="secondary" disabled={historyMove.isPending} onClick={() => historyMove.mutate({ id: quiz.id, toHistory: !quiz.archivedAt })}>
+                    {quiz.archivedAt ? 'Move back from History' : 'Move to History'}
+                  </Button>
+                )}
                 <Button variant="secondary" onClick={startEdit}>
                   {resubmitting ? 'Edit and resubmit' : 'Edit'}
                 </Button>
@@ -314,7 +321,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
         <div role="alert" className="flex gap-3 rounded-lg border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger-text" data-testid="rejected-banner">
           <AlertCircle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
           <div>
-            <p className="font-semibold">Rejected{lastRejection?.actorName ? ` by ${lastRejection.actorName}` : ''} · Needs changes</p>
+            <p className="font-semibold">Rejected{lastRejection?.actorName ? ` by ${lastRejection.actorName}` : ''} · {quiz.archivedAt ? 'In History' : 'Needs changes'}</p>
             {lastRejection?.reason && <p className="mt-0.5">“{lastRejection.reason}”</p>}
             {lastRejection && <p className="mt-0.5 text-xs opacity-80">{stamp(lastRejection.createdAt)}</p>}
           </div>
@@ -337,6 +344,11 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
       {conflictAlert && (
         <Alert color={conflictAlert.color} title={conflictAlert.title} dismissible>
           {conflictAlert.message}
+        </Alert>
+      )}
+      {historyMove.isError && (
+        <Alert color="danger" title="Couldn't move the quiz">
+          {mapError(historyMove.error).description}
         </Alert>
       )}
       {submitMutation.isError && (

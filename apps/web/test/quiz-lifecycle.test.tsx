@@ -123,6 +123,37 @@ describe('Quiz list', () => {
     expect(screen.getAllByTestId('quiz-row')).toHaveLength(2);
   });
 
+  it('lists current quizzes first and puts suspended and finished ones in a separate History card', async () => {
+    await loginAs('faculty@exam-sync.test');
+    seedSubjectAndBatch();
+    const at = (h: number) => `2026-12-15T${String(h).padStart(2, '0')}:00:00.000Z`;
+    const inSession = (status: 'COMPLETED' | 'IN_PROGRESS' | 'CANCELLED') => ({ id: `s-${status}`, status, name: `${status} exam`, sessionDate: '2026-12-15' });
+    setMockQuizzes([
+      makeQuiz({ id: '1', title: 'Suspended one', status: 'SUSPENDED', updatedAt: at(20) }),
+      makeQuiz({ id: '2', title: 'Finished one', status: 'APPROVED', examSession: inSession('COMPLETED'), updatedAt: at(19) }),
+      makeQuiz({ id: '3', title: 'Ongoing one', status: 'APPROVED', examSession: inSession('IN_PROGRESS'), updatedAt: at(12) }),
+      makeQuiz({ id: '4', title: 'Unscheduled one', status: 'APPROVED', examSession: null, updatedAt: at(11) }),
+      makeQuiz({ id: '5', title: 'Waiting one', status: 'SUBMITTED', updatedAt: at(10) }),
+      makeQuiz({ id: '6', title: 'Draft one', status: 'DRAFT', updatedAt: at(9) }),
+      makeQuiz({ id: '7', title: 'Rejected one', status: 'REJECTED', updatedAt: at(8) }),
+    ]);
+
+    renderWithProviders(<FacultyQuizzesPage />);
+
+    await screen.findByText('Draft one');
+    const titles = (table: string) =>
+      within(screen.getByRole('table', { name: table }))
+        .getAllByTestId('quiz-row')
+        .map((r) => within(r).getAllByRole('link')[0].textContent);
+    expect(titles('Current quizzes')).toEqual(['Ongoing one', 'Unscheduled one', 'Waiting one', 'Draft one', 'Rejected one']);
+    expect(titles('Quiz history')).toEqual(['Suspended one', 'Finished one']);
+
+    // A tab with nothing current still shows its history.
+    await userEvent.setup().click(screen.getByRole('tab', { name: /Suspended\s*1/ }));
+    expect(screen.getByTestId('quizzes-none-current')).toBeInTheDocument();
+    expect(titles('Quiz history')).toEqual(['Suspended one']);
+  });
+
   it("shows the admin's reason and a resubmit link on a rejected quiz", async () => {
     await loginAs('faculty@exam-sync.test');
     seedSubjectAndBatch();
@@ -132,6 +163,25 @@ describe('Quiz list', () => {
 
     expect(await screen.findByTestId('rejection-reason')).toHaveTextContent('Admin reason: Section B missing');
     expect(screen.getByRole('link', { name: 'Fix and resubmit' })).toHaveAttribute('href', '/faculty/quizzes/q-rejected?edit=1');
+  });
+
+  it('moves a rejected quiz to History and back; it can be resubmitted from either place', async () => {
+    await loginAs('faculty@exam-sync.test');
+    seedSubjectAndBatch();
+    setMockQuizzes([makeQuiz({ id: 'q-rejected', title: 'Rejected Quiz', status: 'REJECTED', rejectionReason: 'Section B missing' })]);
+    const user = userEvent.setup();
+
+    renderWithProviders(<FacultyQuizzesPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Move to History' }));
+    const history = await screen.findByRole('table', { name: 'Quiz history' });
+    expect(within(history).getByText('Rejected Quiz')).toBeInTheDocument();
+    expect(within(history).getByRole('link', { name: 'Fix and resubmit' })).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Current quizzes' })).not.toBeInTheDocument();
+
+    await user.click(within(history).getByRole('button', { name: 'Move back' }));
+    expect(within(await screen.findByRole('table', { name: 'Current quizzes' })).getByText('Rejected Quiz')).toBeInTheDocument();
+    expect(screen.queryByTestId('quiz-history')).not.toBeInTheDocument();
   });
 
   it('shows the first-quiz empty state', async () => {

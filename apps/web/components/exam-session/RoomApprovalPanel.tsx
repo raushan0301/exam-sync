@@ -79,15 +79,24 @@ export function RoomApprovalPanel({ session }: RoomApprovalPanelProps) {
   const data = previewQuery.data;
   if (!data) return null;
 
-  const anyUnavailable = data.requestedRooms.some((r) => !r.available);
-  const unavailableCount = data.requestedRooms.filter((r) => !r.available).length + (data.backupRoom && !data.backupRoom.available ? 1 : 0);
+  // Waiting for another teacher to agree to share is not "unavailable": nothing to swap, it just isn't decided yet.
+  const isGone = (r: (typeof data.requestedRooms)[number]) => !r.available && !r.needsAgreement;
+  const waitingRooms = [...data.requestedRooms, ...(data.backupRoom ? [data.backupRoom] : [])].filter((r) => !r.available && r.needsAgreement);
+  const waitingNames = [
+    ...new Set(waitingRooms.flatMap((r) => (r.sharedWith ?? []).filter((h) => h.needsAgreement).map((h) => h.ownerName || 'the other teacher'))),
+  ];
+  const anyUnavailable = data.requestedRooms.some(isGone);
+  const unavailableCount = data.requestedRooms.filter(isGone).length + (data.backupRoom && isGone(data.backupRoom) ? 1 : 0);
   const rowsById = new Map([...data.requestedRooms, ...(data.backupRoom ? [data.backupRoom] : [])].map((r) => [r.roomId, r]));
   // Seats the admin is about to approve: free seats when known (shared rooms), else the room's capacity.
+  const swapSeats = new Map(data.requestedRooms.flatMap((r) => (r.alternatives ?? []).map((alt) => [alt.roomId, alt.capacity] as const)));
   const approvedSeats = finalRoomIds.reduce((sum, id) => {
     const row = rowsById.get(id);
-    return sum + (row ? (row.freeSeats ?? row.capacity) : 0);
+    return sum + (row ? (row.freeSeats ?? row.capacity) : (swapSeats.get(id) ?? 0));
   }, 0);
   const students = data.totalStudents;
+  // A requested room still waits for a teacher and nothing replaced it: approving would leave students without a seat.
+  const stillWaiting = data.requestedRooms.some((r) => !r.available && r.needsAgreement) && students !== undefined && approvedSeats < students;
   const enoughSeats = students === undefined || approvedSeats >= students;
   const roomText = (r: (typeof data.requestedRooms)[number]) =>
     `${r.roomNumber} (${r.freeSeats ?? r.capacity}${r.freeSeats !== undefined && r.fullSeats !== undefined && r.freeSeats < r.fullSeats ? ' free' : ''})`;
@@ -119,13 +128,19 @@ export function RoomApprovalPanel({ session }: RoomApprovalPanelProps) {
           </div>
         </dl>
 
+        {waitingRooms.length > 0 && (
+          <Alert color="warning" title={`Waiting for ${waitingNames.join(' and ')} to agree to share ${waitingRooms.map((r) => r.roomNumber).join(', ')}`}>
+            Another exam uses {waitingRooms.length === 1 ? 'this room' : 'these rooms'} at the same time. You can approve once they agree{waitingRooms.some((r) => (r.alternatives ?? []).length > 0) ? ', or swap in another room now' : ''}.
+          </Alert>
+        )}
+
         {anyUnavailable ? (
           <p className="flex items-center gap-2 text-xs font-medium text-danger-text">
             <AlertOctagon size={14} aria-hidden="true" />
             {unavailableCount} room{unavailableCount === 1 ? ' is' : 's are'} no longer available — unticked below; swap in an alternative before
             approving.
           </p>
-        ) : (
+        ) : waitingRooms.length > 0 ? null : (
           <p className="flex items-center gap-2 text-xs font-medium text-success-text">
             <CheckCircle2 size={14} aria-hidden="true" />
             No room conflicts detected
@@ -140,16 +155,19 @@ export function RoomApprovalPanel({ session }: RoomApprovalPanelProps) {
                   label={`${r.building} · Room ${r.roomNumber} (capacity ${r.capacity})`}
                   checked={finalRoomIds.includes(r.roomId)}
                   onChange={() => toggle(r.roomId)}
+                  disabled={!r.available && !!r.needsAgreement}
                 />
-                <span className={`shrink-0 text-xs font-medium ${r.available ? 'text-success-text' : 'text-danger-text'}`}>
-                  {r.available ? 'Available' : 'Unavailable'}
+                <span
+                  className={`shrink-0 text-xs font-medium ${r.available ? 'text-success-text' : r.needsAgreement ? 'text-warning-text' : 'text-danger-text'}`}
+                >
+                  {r.available ? 'Available' : r.needsAgreement ? 'Waiting' : 'Unavailable'}
                 </span>
               </div>
               <SeatsFreeLine row={r} className="pl-7" />
               <SharedRoomNote sharedWith={r.sharedWith} className="pl-7 text-xs text-info-text" />
               {!r.available && (
                 <div className="pl-7 text-xs text-text-muted">
-                  <p>{r.reason}</p>
+                  {!r.needsAgreement && <p>{r.reason}</p>}
                   {r.alternatives && r.alternatives.length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-2">
                       <span>Swap in:</span>
@@ -157,8 +175,16 @@ export function RoomApprovalPanel({ session }: RoomApprovalPanelProps) {
                         <button
                           key={alt.roomId}
                           type="button"
-                          className="rounded border border-border px-2 py-0.5 text-text hover:border-primary-600"
-                          onClick={() => setFinalRoomIds((prev) => [...prev.filter((id) => id !== r.roomId), alt.roomId])}
+                          aria-pressed={finalRoomIds.includes(alt.roomId)}
+                          className={`rounded border px-2 py-0.5 text-text hover:border-primary-600 ${finalRoomIds.includes(alt.roomId) ? 'border-primary-600 bg-primary-50 font-semibold' : 'border-border'}`}
+                          onClick={() => {
+                            // One stand-in per room; pressing it again takes it back.
+                            const others = new Set((r.alternatives ?? []).map((a) => a.roomId));
+                            setFinalRoomIds((prev) => {
+                              const rest = prev.filter((id) => id !== r.roomId && !others.has(id));
+                              return prev.includes(alt.roomId) ? rest : [...rest, alt.roomId];
+                            });
+                          }}
                         >
                           {alt.building} {alt.roomNumber} ({alt.capacity})
                         </button>
@@ -181,8 +207,10 @@ export function RoomApprovalPanel({ session }: RoomApprovalPanelProps) {
                 onChange={() => toggle(data.backupRoom!.roomId)}
                 disabled={!data.backupRoom.available}
               />
-              <span className={`text-xs ${data.backupRoom.available ? 'text-success-text' : 'text-danger-text'}`}>
-                {data.backupRoom.available ? 'Available' : 'Unavailable'}
+              <span
+                className={`text-xs ${data.backupRoom.available ? 'text-success-text' : data.backupRoom.needsAgreement ? 'text-warning-text' : 'text-danger-text'}`}
+              >
+                {data.backupRoom.available ? 'Available' : data.backupRoom.needsAgreement ? 'Waiting' : 'Unavailable'}
               </span>
             </div>
             <p className="mt-1 text-xs text-text-muted">Uncheck above to drop the backup room from this approval entirely.</p>
@@ -199,7 +227,7 @@ export function RoomApprovalPanel({ session }: RoomApprovalPanelProps) {
           <Button variant="secondary" onClick={() => setRejectOpen(true)} disabled={allocateMutation.isPending}>
             Send back
           </Button>
-          <Button onClick={onApprove} loading={allocateMutation.isPending} disabled={finalRoomIds.length === 0}>
+          <Button onClick={onApprove} loading={allocateMutation.isPending} disabled={finalRoomIds.length === 0 || stillWaiting}>
             Approve allocation
           </Button>
         </div>

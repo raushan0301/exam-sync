@@ -43,6 +43,8 @@ export interface Quiz {
   roomAllocationStrategy: string | null;
   /** Set when an ADMIN adjusts this room request (swap, backup removed) while reviewing — shown back to the faculty. Cleared on the faculty's own next request. */
   roomAdjustmentNote: string | null;
+  /** When the faculty moved this REJECTED quiz to History instead of fixing it (absent from older API builds). */
+  archivedAt?: string | null;
   /** Optimistic-lock version (BR-051) — required as `If-Match` on PATCH/approve. */
   version: number;
   createdAt: string;
@@ -525,6 +527,12 @@ export interface SharedHold {
   seats: number;
   /** The other quiz's faculty member. */
   ownerName?: string;
+  subjectCode?: string;
+  /** When that exam runs, "HH:MM" (it only has to overlap). */
+  startTime?: string;
+  endTime?: string;
+  /** That faculty asked US to share and waits for our answer. */
+  waitingForYou?: boolean;
   /** REQUESTED: still waiting for approval; APPROVED: seats held; ALLOCATED: rooms given to its exam session. */
   stage?: 'REQUESTED' | 'APPROVED' | 'ALLOCATED';
   /** That faculty still has to agree before this quiz can share the room (asked when the quiz is submitted). */
@@ -614,6 +622,20 @@ export interface RoomSuggestionResponse {
   allRooms: AvailableRoomOption[];
   /** What happened to each room saved in the current request (still free, partly used by other exams, full, blocked…). */
   savedRooms?: SavedRoomStatus[];
+  /** Rooms other exams use at this time that can't be shared any more, with the reason. */
+  closedRooms?: ClosedRoom[];
+  /** Session stage: why rooms already approved with the quizzes can't simply be allocated now (empty: they can). */
+  approvedRoomIssues?: { roomId: string; message: string }[];
+}
+
+/** FULL: other exams use every seat; TWO_EXAMS: the room already holds two exams. */
+export interface ClosedRoom {
+  roomId: string;
+  building: string;
+  floor: number;
+  roomNumber: string;
+  reason: 'FULL' | 'TWO_EXAMS';
+  sharedWith: SharedHold[];
 }
 
 export type SavedRoomState = 'OK' | 'SHARED' | 'FULL' | 'BLOCKED' | 'INACTIVE' | 'NOT_SHARABLE';
@@ -641,6 +663,8 @@ export interface RoomAvailabilityRow {
   capacity: number;
   available: boolean;
   reason?: string;
+  /** Not available yet: only another faculty's agreement to share is missing. */
+  needsAgreement?: boolean;
   /** Other approved quizzes already holding seats in this room at this time. */
   sharedWith?: SharedHold[];
   /** Usable seats with nobody else in the room. */
@@ -941,6 +965,23 @@ export interface SeatingPlan {
   takenByOthers?: { seatId: string; quizTitle: string; examSessionId: string }[];
   /** The session's quiz ids in the same order as `ExamSessionDetail.quizzes`: the order papers get their colours in. */
   quizOrder?: string[];
+  /** Shared room: both classes were seated in one pattern, or this one around the other's finalized seats. */
+  sharedSeating?: 'TOGETHER' | 'AROUND' | null;
+}
+
+/** Another exam using the same room at an overlapping time (`GET /exam-sessions/{id}/seating/shared`). */
+export interface SharedRoomPartner {
+  examSessionId: string;
+  sessionName: string;
+  quizTitles: string[];
+  facultyNames: string[];
+  startTime: string;
+  endTime: string;
+  students: number;
+  planStatus: SeatingPlanStatus | null;
+  /** AROUND: its seating is finalized, so only this class can be arranged, around it. */
+  mode: 'TOGETHER' | 'AROUND';
+  blockedReason: string | null;
 }
 
 // -- Invigilation + Attendance (Milestone 9) -----------------------------

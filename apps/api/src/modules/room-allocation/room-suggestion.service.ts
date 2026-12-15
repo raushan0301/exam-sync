@@ -99,6 +99,20 @@ export interface RoomSuggestionResponse {
   allRooms: AvailableRoomOption[];
   /** Status of each room saved in the current request, in saved order (empty when nothing is saved). */
   savedRooms: SavedRoomStatus[];
+  /** Rooms other exams use at this time that can't be shared any more, with the reason — so they don't just vanish. */
+  closedRooms: ClosedRoom[];
+  /** Session stage: why rooms already approved with the session's quizzes can't simply be allocated now (empty: they can). */
+  approvedRoomIssues?: { roomId: string; message: string }[];
+}
+
+/** FULL: other exams use every seat; TWO_EXAMS: the room already holds as many exams as it may. */
+export interface ClosedRoom {
+  roomId: string;
+  building: string;
+  floor: number;
+  roomNumber: string;
+  reason: 'FULL' | 'TWO_EXAMS';
+  sharedWith: SharedHold[];
 }
 
 /**
@@ -147,10 +161,24 @@ export class RoomSuggestionService {
       throw new ConflictException('This session has no ASSIGNED students to size room suggestions for.');
     }
 
-    const attachedQuizIds = (
-      await this.prisma.examSessionQuiz.findMany({ where: { examSessionId, isActiveAttachment: true }, select: { quizId: true } })
-    ).map((a) => a.quizId);
-    return this.buildResponse(totalStudents, session.sessionDate, session.startTime, session.endTime, examSessionId, attachedQuizIds, false, session.requestedRoomIds ?? []);
+    const attached = await this.prisma.examSessionQuiz.findMany({
+      where: { examSessionId, isActiveAttachment: true },
+      select: { quizId: true, quiz: { select: { requestedRoomIds: true } } },
+    });
+    const attachedQuizIds = attached.map((a) => a.quizId);
+    const approvedRoomIds = [...new Set(attached.flatMap((a) => a.quiz?.requestedRoomIds ?? []))];
+    const [response, issues] = await Promise.all([
+      // Rooms another faculty uses are offered here too: sending the request asks them to agree.
+      this.buildResponse(totalStudents, session.sessionDate, session.startTime, session.endTime, examSessionId, attachedQuizIds, true, session.requestedRoomIds ?? []),
+      this.roomHolds.roomIssues(
+        this.prisma,
+        approvedRoomIds,
+        { date: session.sessionDate, start: session.startTime, end: session.endTime },
+        examSessionId,
+        attachedQuizIds,
+      ),
+    ]);
+    return { ...response, approvedRoomIssues: issues.map(({ roomId, message }) => ({ roomId, message })) };
   }
 
   /**
@@ -194,9 +222,21 @@ export class RoomSuggestionService {
     endTime: Date,
     excludeExamSessionId: string,
     ownQuizIds: string[],
-    /** Quiz stage: rooms other faculty use are offered (their agreement is asked on submit). */
+    /** Rooms other faculty use are offered too (their agreement is asked when the request is sent). Off for "more rooms". */
     allowAsking = false,
   ): Promise<PoolRoom[]> {
+    return (await this.survey(sessionDate, startTime, endTime, excludeExamSessionId, ownQuizIds, allowAsking)).pool;
+  }
+
+  /** The pool, plus the rooms left out of it only because of other exams (full, or already two exams in them). */
+  private async survey(
+    sessionDate: Date,
+    startTime: Date,
+    endTime: Date,
+    excludeExamSessionId: string,
+    ownQuizIds: string[],
+    allowAsking: boolean,
+  ): Promise<{ pool: PoolRoom[]; closed: Omit<ClosedRoom, 'sharedWith'>[] }> {
     const candidates = await this.roomsService.findAvailable({
       date: sessionDate.toISOString().slice(0, 10),
       start_time: startTime.toISOString().slice(11, 16),
@@ -206,8 +246,8 @@ export class RoomSuggestionService {
     const window = { date: sessionDate, start: startTime, end: endTime };
     const ids = candidates.map((r) => r.id);
     // Other exams in these rooms at an overlapping time (approved, allocated, or still waiting for approval). A room may
-    // be shared by at most two exams. Before the quiz is submitted (`allowAsking`) a room another faculty uses is still
-    // offered — submitting asks that faculty to agree; at the session stage there is no asking, so it must be agreed already.
+    // be shared by at most two exams. With `allowAsking` a room another faculty uses is still offered — sending the request
+    // asks that faculty to agree; without it ("more rooms" during seating) it must be agreed already.
     const occupants = await this.roomHolds.occupantsByRoom(this.prisma, ids, window, ownQuizIds, {
       excludeSessionId: excludeExamSessionId,
       includeRequested: allowAsking,
@@ -217,18 +257,30 @@ export class RoomSuggestionService {
       : new Set((await this.roomHolds.shareIssues(this.prisma, ids, window, ownQuizIds, excludeExamSessionId)).map((i) => i.roomId));
     const available = candidates.filter((r) => !blocked.has(r.id));
 
-    const seatCounts = await this.roomHolds.usableSeatCounts(this.prisma, available.map((r) => r.id));
+    const seatCounts = await this.roomHolds.usableSeatCounts(this.prisma, ids);
     // Seats other exams already use (for an overlapping time) are not free to suggest.
     const heldByOthers = new Map([...occupants].map(([id, list]) => [id, list.reduce((sum, o) => sum + o.seats, 0)]));
-    return available
+    const free = (id: string) => Math.max(0, (seatCounts.get(id) ?? 0) - (heldByOthers.get(id) ?? 0));
+    const closed = candidates
+      .filter((r) => (occupants.get(r.id) ?? []).length > 0 && (seatCounts.get(r.id) ?? 0) > 0)
+      .filter((r) => blocked.has(r.id) || free(r.id) === 0)
       .map((r) => ({
         roomId: r.id,
         building: r.building,
         floor: r.floor,
         roomNumber: r.roomNumber,
-        capacity: Math.max(0, (seatCounts.get(r.id) ?? 0) - (heldByOthers.get(r.id) ?? 0)),
+        reason: free(r.id) === 0 ? ('FULL' as const) : ('TWO_EXAMS' as const),
+      }));
+    const pool = available
+      .map((r) => ({
+        roomId: r.id,
+        building: r.building,
+        floor: r.floor,
+        roomNumber: r.roomNumber,
+        capacity: free(r.id),
       }))
       .filter((r) => r.capacity > 0);
+    return { pool, closed };
   }
 
   private async buildResponse(
@@ -242,7 +294,7 @@ export class RoomSuggestionService {
     allowAsking = false,
     savedRoomIds: string[] = [],
   ): Promise<RoomSuggestionResponse> {
-    const pool = await this.availablePool(sessionDate, startTime, endTime, excludeExamSessionId, ownQuizIds, allowAsking);
+    const { pool, closed } = await this.survey(sessionDate, startTime, endTime, excludeExamSessionId, ownQuizIds, allowAsking);
 
     const totalAvailableCapacity = pool.reduce((sum, r) => sum + r.capacity, 0);
     const shortfall = totalAvailableCapacity < totalStudents;
@@ -254,14 +306,17 @@ export class RoomSuggestionService {
     // Say which rooms are shared with another approved quiz at this time (their seats are already left out of `capacity`).
     const shared = await this.roomHolds.sharedHoldsByRoom(
       this.prisma,
-      pool.map((r) => r.roomId),
+      [...pool, ...closed].map((r) => r.roomId),
       { date: sessionDate, start: startTime, end: endTime },
       ownQuizIds,
       { includeRequested: allowAsking, excludeSessionId: excludeExamSessionId },
     );
     const withShared = <T extends { roomId: string }>(room: T): T =>
       shared.has(room.roomId) ? { ...room, sharedWith: shared.get(room.roomId) } : room;
-    const strategies = [this.fewestRooms(pool, totalStudents), this.balancedSpread(pool, totalStudents)].map((strategy) => ({
+    // Suggest rooms that need nobody's permission whenever those can seat everyone; a shared room stays one click away.
+    const ownRooms = pool.filter((r) => !shared.get(r.roomId)?.some((h) => h.needsAgreement));
+    const planPool = ownRooms.reduce((sum, r) => sum + r.capacity, 0) >= totalStudents ? ownRooms : pool;
+    const strategies = [this.fewestRooms(planPool, totalStudents), this.balancedSpread(planPool, totalStudents)].map((strategy) => ({
       ...strategy,
       rooms: strategy.rooms.map(withShared),
       alternative: strategy.alternative && { ...strategy.alternative, rooms: strategy.alternative.rooms.map(withShared) },
@@ -273,6 +328,7 @@ export class RoomSuggestionService {
       availableRoomCount: pool.length,
       strategies,
       allRooms: allRooms.map(withShared),
+      closedRooms: closed.map((r) => ({ ...r, sharedWith: shared.get(r.roomId) ?? [] })),
       savedRooms: await this.savedRoomStatus(savedRoomIds, pool, { date: sessionDate, start: startTime, end: endTime }, ownQuizIds, excludeExamSessionId, allowAsking),
     };
   }

@@ -167,6 +167,12 @@ export function renderMessage(
         body: `You are now allowed to sit ${q(str(payload.quiz_title))} (${str(payload.session_name)}, ${str(payload.session_date)}). Your seat will be shown once seating is finalized.`,
       };
     }
+    case 'SEATING_ARRANGED_TOGETHER': {
+      return {
+        title: 'Both classes seated together',
+        body: `${str(payload.arranged_by) || 'The other faculty member'} arranged the seats of both classes in ${str(payload.room_label) ? `room ${str(payload.room_label)}` : 'your shared room'}: ${q(str(payload.your_quiz_titles))} and ${q(str(payload.other_quiz_titles))}. ${payload.replaced ? 'Your earlier seating was replaced.' : 'Your seating is ready.'} Check it and finalize it when you are happy with it.`,
+      };
+    }
     case 'ROOM_SHARE_CLOSED': {
       const room = str(payload.room_label);
       return {

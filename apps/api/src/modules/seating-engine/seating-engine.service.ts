@@ -45,7 +45,10 @@ export interface SeatingGenerationSummary {
  * visible on every later read (`GET /seating-jobs/{id}`,
  * `GET /seating-plans/{id}`) without needing separate storage.
  */
-const FALLBACK_NOTICE_TYPE = 'SINGLE_SUBJECT_FALLBACK';
+export const FALLBACK_NOTICE_TYPE = 'SINGLE_SUBJECT_FALLBACK';
+/** Same idea: marks a plan made together with the other exam sharing the room (see shared-seating.service.ts). */
+export const SHARED_NOTICE_TYPE = 'SHARED_ROOM_SEATING';
+const NOTICE_TYPES = new Set([FALLBACK_NOTICE_TYPE, SHARED_NOTICE_TYPE]);
 
 /**
  * Owns `seating_plans` + `seating_assignments` (ARCHITECTURE.md §T,
@@ -363,7 +366,34 @@ export class SeatingEngineService {
       select: { quizId: true },
     });
 
-    return { ...plan, assignments, takenByOthers, quizOrder: attachments.map((a) => a.quizId) };
+    return {
+      ...plan,
+      assignments,
+      takenByOthers,
+      quizOrder: attachments.map((a) => a.quizId),
+      sharedSeating: await this.sharedSeatingOf(plan),
+    };
+  }
+
+  /**
+   * TOGETHER: both exams of the room were seated in one go and neither plan was replaced since. AROUND: this class was
+   * fitted around the other one's finalized seats. Null for a plan made for this class alone.
+   */
+  private async sharedSeatingOf(plan: SeatingPlan): Promise<'TOGETHER' | 'AROUND' | null> {
+    const notice = ((plan.violationReport as Array<Record<string, unknown>>) ?? []).find((v) => v.type === SHARED_NOTICE_TYPE);
+    if (!notice) return null;
+    if (notice.around) return 'AROUND';
+    const partner = await this.prisma.seatingPlan.findFirst({
+      where: {
+        roomId: plan.roomId,
+        examSessionId: { not: plan.examSessionId },
+        status: { in: [SeatingPlanStatus.VALIDATED, SeatingPlanStatus.FINALIZED] },
+        examSession: { status: { not: ExamSessionStatus.CANCELLED } },
+        violationReport: { array_contains: [{ together_id: notice.together_id as string }] },
+      },
+      select: { id: true },
+    });
+    return partner ? 'TOGETHER' : null;
   }
 
   /**
@@ -540,7 +570,7 @@ export class SeatingEngineService {
   }
 
   /** Seating is paused while a "more rooms" request waits for the admin: its students are about to be re-split, so nothing may be generated or finalized. */
-  private async assertSeatingNotPaused(examSessionId: string): Promise<void> {
+  async assertSeatingNotPaused(examSessionId: string): Promise<void> {
     const pending = await this.prisma.examSessionRoomRequest.findFirst({ where: { examSessionId, status: 'PENDING' }, select: { id: true } });
     if (pending) {
       throw new ConflictException('Seating is paused while a request for more rooms waits for admin approval. Cancel the request to carry on.');
@@ -561,7 +591,7 @@ export class SeatingEngineService {
    * `roomId` (+ optionally excluding nothing special — finalize path,
    * which already knows the room but not the `ExamSessionRoom` row id).
    */
-  private async resolveCohort(
+  async resolveCohort(
     examSessionId: string,
     examSessionRoomId: string | undefined,
     roomId: string,
@@ -712,7 +742,7 @@ export class SeatingEngineService {
     await this.examSessionsService.maybeAdvanceToReadyForFinalization(examSessionId);
   }
 
-  private toSummary(plan: SeatingPlan): SeatingGenerationSummary {
+  toSummary(plan: SeatingPlan): SeatingGenerationSummary {
     const stored = (plan.violationReport as Array<Record<string, unknown>>) ?? [];
     const fallbackNotice = stored.find((v) => v.type === FALLBACK_NOTICE_TYPE);
 
@@ -760,7 +790,7 @@ function toJson(value: unknown): Prisma.InputJsonValue {
 }
 
 function stripFallbackNotice(stored: Array<Record<string, unknown>>): unknown[] {
-  return stored.filter((v) => v.type !== FALLBACK_NOTICE_TYPE);
+  return stored.filter((v) => !NOTICE_TYPES.has(v.type as string));
 }
 
 // Re-exported only for the controller's return-type convenience; not part of the public module surface.

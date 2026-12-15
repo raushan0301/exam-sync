@@ -165,6 +165,8 @@ export function FacultyDashboard() {
   const today = todayIso();
   const quizItems = quizzes.data?.items ?? [];
   const quizCount = (s: QuizStatus) => quizItems.filter((q) => q.status === s).length;
+  // A rejected quiz the faculty moved to History no longer needs anything from them.
+  const toFix = quizItems.filter((q) => q.status === 'REJECTED' && !q.archivedAt);
   const openIncidents = (incidents.data?.items ?? []).filter((i) => i.status === 'OPEN' || i.status === 'UNDER_REVIEW' || i.status === 'ESCALATED');
   const dutyItems = duties.data?.items ?? [];
   const activeDuties = dutyItems.filter((d) => d.examSession.status !== 'COMPLETED' && d.examSession.status !== 'CANCELLED');
@@ -205,9 +207,7 @@ export function FacultyDashboard() {
 
   // To-do list: every row is one concrete move with a link.
   const todos: { key: string; tone: 'danger' | 'warning' | 'info'; text: string; action: string; href: string }[] = [
-    ...quizItems
-      .filter((q) => q.status === 'REJECTED')
-      .map((q) => ({ key: `q-${q.id}`, tone: 'danger' as const, text: `Resubmit ‘${q.title}’ — rejected by admin`, action: 'Fix & resubmit', href: `/faculty/quizzes/${q.id}` })),
+    ...toFix.map((q) => ({ key: `q-${q.id}`, tone: 'danger' as const, text: `Resubmit ‘${q.title}’ — rejected by admin`, action: 'Fix & resubmit', href: `/faculty/quizzes/${q.id}` })),
     ...pendingShares.map((s) => ({
       key: `s-${s.id}`,
       tone: 'warning' as const,
@@ -311,9 +311,9 @@ export function FacultyDashboard() {
         <Kpi label="Quizzes awaiting admin" value={quizzes.isLoading ? '–' : quizCount('SUBMITTED')} note="Submitted for approval" href="/faculty/quizzes?status=SUBMITTED" />
         <Kpi
           label="Quizzes needing changes"
-          value={quizzes.isLoading ? '–' : quizCount('REJECTED')}
-          note={quizCount('REJECTED') > 0 ? 'Rejected · action required' : 'Nothing rejected'}
-          tone={quizCount('REJECTED') > 0 ? 'danger' : 'neutral'}
+          value={quizzes.isLoading ? '–' : toFix.length}
+          note={toFix.length > 0 ? 'Rejected · action required' : 'Nothing rejected'}
+          tone={toFix.length > 0 ? 'danger' : 'neutral'}
           href="/faculty/quizzes?status=REJECTED"
         />
         <Kpi

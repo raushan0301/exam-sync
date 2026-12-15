@@ -114,12 +114,15 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   const overviewQuery = useExamSessionOverview(sessionId);
   const [activeSection, setActiveSection] = useState<SectionId>('overview');
   const sectionsRef = useRef<HTMLDivElement>(null);
+  // After a jump the chosen section stays highlighted until the person scrolls: the last sections can't reach the top.
+  const jumpedRef = useRef(false);
   // Highlight the section nearest the top of the screen in the left menu as the page scrolls.
   useEffect(() => {
     const root = sectionsRef.current;
     if (!root || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
+        if (jumpedRef.current) return;
         const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
         const id = visible[0]?.target.id.replace('section-', '');
         if (id) setActiveSection(id as SectionId);
@@ -127,7 +130,15 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
       { rootMargin: '0px 0px -65% 0px' },
     );
     root.querySelectorAll('section[id^="section-"]').forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
+    const release = () => {
+      jumpedRef.current = false;
+    };
+    for (const name of USER_SCROLL_EVENTS) window.addEventListener(name, release, { passive: true });
+    return () => {
+      observer.disconnect();
+      for (const name of USER_SCROLL_EVENTS) window.removeEventListener(name, release);
+      stopFollowing?.();
+    };
   }, [sessionQuery.data?.id]);
   // Links such as the list page's "Next step" arrive with #section-seating — jump there once the sections exist.
   useEffect(() => {
@@ -135,6 +146,7 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
     const hash = window.location.hash.slice(1);
     if (!hash.startsWith('section-')) return;
     const timer = setTimeout(() => {
+      jumpedRef.current = true;
       setActiveSection(hash.replace('section-', '') as SectionId);
       scrollToSection(document.getElementById(hash), 'auto');
     }, 50);
@@ -205,6 +217,7 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   }
 
   function goTo(id: SectionId) {
+    jumpedRef.current = true;
     setActiveSection(id);
     scrollToSection(document.getElementById(`section-${id}`), 'smooth');
   }
@@ -513,19 +526,50 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   );
 }
 
+/** What a person does to move the page themselves. */
+const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
+/** Ends the jump still being followed, so a new one (or leaving the page) never fights with it. */
+let stopFollowing: (() => void) | null = null;
+
 /**
  * Scrolls only the app's main content panel to a section. `scrollIntoView` would also scroll the fixed-height shell
  * around it and push the top bar off screen.
+ *
+ * Sections on the way load while the page scrolls past them and push the target down, so the target is followed
+ * until the page has been still for a moment — or the person scrolls, taps or types, which always wins.
  */
-function scrollToSection(el: HTMLElement | null, behavior: ScrollBehavior) {
+export function scrollToSection(el: HTMLElement | null, behavior: ScrollBehavior) {
+  stopFollowing?.();
   if (!el) return;
   const panel = el.closest('main');
   if (!panel || typeof panel.scrollTo !== 'function') {
     el.scrollIntoView?.({ behavior, block: 'start' });
     return;
   }
-  const top = el.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 16;
-  panel.scrollTo({ top, behavior });
+  const go = () => panel.scrollTo({ top: el.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop - 16, behavior });
+  go();
+  if (typeof ResizeObserver === 'undefined' || !el.parentElement) return;
+
+  let timer = 0;
+  const stop = () => {
+    window.clearTimeout(timer);
+    observer.disconnect();
+    for (const name of USER_SCROLL_EVENTS) window.removeEventListener(name, stop);
+    if (stopFollowing === stop) stopFollowing = null;
+  };
+  const settle = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(stop, 2500);
+  };
+  const observer = new ResizeObserver(() => {
+    go();
+    settle();
+  });
+  observer.observe(el.parentElement);
+  for (const name of USER_SCROLL_EVENTS) window.addEventListener(name, stop, { passive: true });
+  settle();
+  stopFollowing = stop;
 }
 
 type SectionId = 'overview' | 'quizzes' | 'roster' | 'rooms' | 'seating' | 'invigilators' | 'attendance' | 'incidents';

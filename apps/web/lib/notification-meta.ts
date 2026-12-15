@@ -16,6 +16,7 @@ export const CATEGORY_EVENTS: Record<Exclude<NotificationCategory, 'OTHER'>, str
     'SUSPENSION_REJECTED',
     'SUSPENSION_WITHDRAWN',
     'SEAT_ASSIGNED',
+    'SEATING_ARRANGED_TOGETHER',
     'STUDENT_DETAINED',
     'STUDENT_DETAIN_LIFTED',
   ],

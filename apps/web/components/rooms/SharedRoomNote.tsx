@@ -30,7 +30,12 @@ export function SharedRoomNote({ sharedWith, left, className }: { sharedWith?: S
         <p data-testid="shared-room-agreement" className="font-medium text-warning-text">
           {waiting
             ? `Waiting for ${owners.join(' and ')} to agree to share it.`
-            : `${owners.join(' and ')} must agree to share it — they are asked when the quiz is submitted.`}
+            : `${owners.join(' and ')} must agree to share it — they are asked automatically.`}
+        </p>
+      )}
+      {sharedWith.some((h) => h.waitingForYou) && (
+        <p data-testid="shared-room-agreement" className="font-medium text-warning-text">
+          They asked to share this room with you. Answer in Room Share Requests.
         </p>
       )}
       {owners.length === 0 && agreed && <p data-testid="shared-room-agreement">Agreed to share.</p>}

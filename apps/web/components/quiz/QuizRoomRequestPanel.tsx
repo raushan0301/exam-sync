@@ -186,6 +186,7 @@ export function QuizRoomRequestPanel({ quiz }: QuizRoomRequestPanelProps) {
       <RoomPicker
         allRooms={data.allRooms}
         savedRooms={data.savedRooms}
+        closedRooms={data.closedRooms}
         totalStudents={data.totalStudents}
         roomIds={roomIds}
         onChangeRoomIds={(ids) => {

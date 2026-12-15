@@ -40,6 +40,11 @@ export interface GenerateSeatingInput {
   students: StudentToSeatInput[];
   strategy: SeatingStrategyName;
   /**
+   * Seats already used by students who must not move (another exam in the same room whose seating is finalized). Their
+   * seats must be in `seats` as active; they are not returned, but count as neighbours, so papers alternate around them.
+   */
+  occupied?: { seatId: string; student: StudentToSeatInput }[];
+  /**
    * Seed for the roll-number spread's tie-breaking — same seed + same inputs ⇒ identical output.
    */
   seed?: string;

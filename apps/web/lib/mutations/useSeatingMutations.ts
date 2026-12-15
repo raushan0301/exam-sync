@@ -70,6 +70,19 @@ export function useRegenerateSeating(examSessionId: string) {
   });
 }
 
+/** POST /exam-sessions/{id}/seating/together — seats both classes of a shared room in one pattern (two plans, one per exam). */
+export function useArrangeTogether(examSessionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: GenerateSeatingInput & { partner_session_id: string }) =>
+      apiFetch<SeatingGenerationSummary>(`/exam-sessions/${examSessionId}/seating/together`, { method: 'POST', body: input }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.examSession(examSessionId) });
+      queryClient.invalidateQueries({ queryKey: ['seating-plans'] });
+    },
+  });
+}
+
 /**
  * POST /seating-plans/{id}/finalize — ADMIN only, no body. Re-validates
  * fresh (ADR-004) rather than trusting the plan's stale VALIDATED status,

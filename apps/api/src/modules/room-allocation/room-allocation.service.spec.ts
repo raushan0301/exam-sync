@@ -77,9 +77,9 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
   let examSessionOwnershipService: { isOwnerOrCoInstructor: jest.Mock };
   let quizzesService: { findById: jest.Mock };
   let quizOwnershipService: { isOwnerOrCoInstructor: jest.Mock };
-  let roomHolds: { heldSeatsByRoom: jest.Mock; sharedHoldsByRoom: jest.Mock; consumeForQuizzes: jest.Mock; roomIssues: jest.Mock; usableSeatCounts: jest.Mock };
+  let roomHolds: { heldSeatsByRoom: jest.Mock; sharedHoldsByRoom: jest.Mock; consumeForQuizzes: jest.Mock; sessionQuizIds: jest.Mock; roomIssues: jest.Mock; usableSeatCounts: jest.Mock };
   let notificationsOutbox: { queue: jest.Mock; queueMany: jest.Mock };
-  let roomShares: { syncForQuiz: jest.Mock };
+  let roomShares: { syncForQuiz: jest.Mock; syncForSession: jest.Mock; cancelPendingFor: jest.Mock; describe: jest.Mock };
   let service: RoomAllocationService;
 
   beforeEach(() => {
@@ -94,11 +94,12 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
     examSessionOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
     quizzesService = { findById: jest.fn() };
     quizOwnershipService = { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) };
-    roomShares = { syncForQuiz: jest.fn().mockResolvedValue([]) };
+    roomShares = { syncForQuiz: jest.fn().mockResolvedValue([]), syncForSession: jest.fn().mockResolvedValue([]), cancelPendingFor: jest.fn(), describe: jest.fn().mockResolvedValue([]) };
     roomHolds = {
       heldSeatsByRoom: jest.fn().mockResolvedValue(new Map()),
       sharedHoldsByRoom: jest.fn().mockResolvedValue(new Map()),
       consumeForQuizzes: jest.fn(),
+      sessionQuizIds: jest.fn().mockResolvedValue(['quiz-1']),
       roomIssues: jest.fn().mockResolvedValue([]),
       usableSeatCounts: jest.fn().mockResolvedValue(new Map()),
     };
@@ -581,7 +582,7 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
     it('maps a raw 23P01 exclusion-violation error to a clean ConflictException', async () => {
       examSessionsService.findById.mockResolvedValue(draftLikeSession);
       mockGroups([{ quizId: 'quiz-1', count: 10 }]);
-      prisma.$transaction.mockRejectedValue(exclusionViolation());
+      prisma.$transaction.mockResolvedValueOnce([]).mockRejectedValue(exclusionViolation());
 
       await expect(
         service.allocate('s1', { room_ids: ['room-1'] }, admin),
@@ -735,6 +736,42 @@ describe('RoomAllocationService — Phase 12 (Best-Fit Decreasing, BR-018/021/02
 
       await expect(service.request('s1', { room_ids: ['room-1'] }, faculty)).rejects.toThrow(ConflictException);
       expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    const needsDrA = { type: 'ROOM_OVERLAP', roomId: 'room-1', needsAgreement: true, message: 'Dr A has to agree to share it.' };
+
+    it('accepts a room another faculty\'s exam uses and asks that faculty to agree (in the same transaction)', async () => {
+      examSessionsService.findById.mockResolvedValue(assigningSession);
+      prisma.room.findMany.mockResolvedValue([{ id: 'room-1', building: 'B', roomNumber: '101' }]);
+      conflictEngine.checkRoomAllocation.mockResolvedValue({ hard: [needsDrA], warnings: [] });
+      roomHolds.usableSeatCounts.mockResolvedValue(new Map([['room-1', 60]]));
+      roomHolds.heldSeatsByRoom.mockResolvedValue(new Map([['room-1', 30]]));
+      prisma.__tx.examSession.update.mockResolvedValue({ ...assigningSession, status: ExamSessionStatus.ROOM_ALLOCATION });
+
+      await service.request('s1', { room_ids: ['room-1'] }, faculty);
+
+      expect(roomShares.syncForSession).toHaveBeenCalledWith(prisma.__tx, 's1');
+    });
+
+    it('409s when the other exam already uses every seat of the room — there is nothing to share', async () => {
+      examSessionsService.findById.mockResolvedValue(assigningSession);
+      prisma.room.findMany.mockResolvedValue([{ id: 'room-1', building: 'B', roomNumber: '101' }]);
+      conflictEngine.checkRoomAllocation.mockResolvedValue({ hard: [needsDrA], warnings: [] });
+      roomHolds.usableSeatCounts.mockResolvedValue(new Map([['room-1', 60]]));
+      roomHolds.heldSeatsByRoom.mockResolvedValue(new Map([['room-1', 60]]));
+
+      await expect(service.request('s1', { room_ids: ['room-1'] }, faculty)).rejects.toThrow(ConflictException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('the admin cannot approve while the other faculty has not agreed, and no room is written', async () => {
+      examSessionsService.findById.mockResolvedValue(draftLikeSession);
+      mockGroups([{ quizId: 'quiz-1', count: 10 }]);
+      roomShares.syncForSession.mockResolvedValue([{ id: 'share-1', roomId: 'room-1' }]);
+      roomShares.describe.mockResolvedValue([{ ownerName: 'Dr A', room: { id: 'room-1', building: 'B', roomNumber: '101' } }]);
+
+      await expect(service.allocate('s1', { room_ids: ['room-1'] }, admin)).rejects.toThrow(/Waiting for Dr A to agree to share/);
+      expect(prisma.__tx.examSessionRoom.create).not.toHaveBeenCalled();
     });
 
     it('moves the session to ROOM_ALLOCATION and stores the request + backup room + strategy', async () => {

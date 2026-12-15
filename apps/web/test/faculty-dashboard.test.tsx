@@ -68,6 +68,17 @@ describe('Faculty dashboard', () => {
     });
   });
 
+  it('stops asking about a rejected quiz once it is in History', async () => {
+    signInAsFaculty();
+    setMockQuizzes([{ ...quiz('q3', 'OS Quiz 2', 'REJECTED'), archivedAt: NOW }]);
+    setMockIncidents([]);
+
+    renderWithProviders(<FacultyDashboardPage />);
+
+    expect(await screen.findByText('Nothing rejected')).toBeInTheDocument();
+    expect(screen.queryByText(/Resubmit ‘OS Quiz 2’/)).not.toBeInTheDocument();
+  });
+
   it('lists rejected quizzes and room-share requests under "Needs your attention"', async () => {
     signInAsFaculty();
     setMockQuizzes([quiz('q3', 'OS Quiz 2', 'REJECTED')]);

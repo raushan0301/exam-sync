@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
-import { AlertOctagon, AlertTriangle, CheckCircle2, Info, LayoutGrid, List, Lock } from 'lucide-react';
-import { Alert, Button, ConfirmationDialog, EmptyState, ErrorState, Select, SkeletonText, cn } from '@/components/ui';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertOctagon, AlertTriangle, CheckCircle2, Info, LayoutGrid, List, Lock, Users } from 'lucide-react';
+import { Alert, Button, Checkbox, ConfirmationDialog, EmptyState, ErrorState, Select, SkeletonText, cn } from '@/components/ui';
 import { SeatMap } from '@/components/seating/SeatMap';
 import { SeatPlanGrid, SubjectLegendItem, buildSubjectStyles } from '@/components/seating/SeatPlanGrid';
 import type { SubjectStyle } from '@/components/seating/SeatPlanGrid';
@@ -12,15 +12,17 @@ import { PrintSeatingPlans } from '@/components/seating/PrintSeatingPlan';
 import { outOfUseSummary } from '@/lib/seat-out-of-use';
 import { HeaderChip, SectionCard } from './SectionCard';
 import { SoftViolationSummary } from './SoftViolationSummary';
+import { OWN_CLASS, SharedSeatingChoice, defaultSharedChoice, partnerName, strategyFor } from './SharedSeatingChoice';
 import { apiFetch } from '@/lib/api-client';
 import { hasStoredSession } from '@/lib/token-storage';
 import { queryKeys } from '@/lib/queries/queryKeys';
 import { useRoomSeats } from '@/lib/queries/useRoomSeats';
+import { sharedSeatingQuery } from '@/lib/queries/useSharedSeating';
 import { useCurrentSeatingPlan } from '@/lib/queries/useCurrentSeatingPlan';
 import { useSeatingPlan } from '@/lib/queries/useSeatingPlan';
 import { useSubjects } from '@/lib/queries/useSubjects';
 import { useBatches } from '@/lib/queries/useBatches';
-import { useGenerateSeating, useRegenerateSeating, useFinalizeSeatingPlan, isFinalizeHardViolations409 } from '@/lib/mutations/useSeatingMutations';
+import { useArrangeTogether, useGenerateSeating, useRegenerateSeating, useFinalizeSeatingPlan, isFinalizeHardViolations409 } from '@/lib/mutations/useSeatingMutations';
 import { mapError } from '@/lib/error-mapping';
 import type {
   ExamSessionDetail,
@@ -105,6 +107,7 @@ const PLAN_CHIP: Record<SeatingPlan['status'] | 'NONE', { label: string; tone: '
 export function SeatingPanel({ session, readOnly = false, paused = false, onRequestMoreRooms, detainedCount = 0 }: SeatingPanelProps) {
   const queryClient = useQueryClient();
   const [bulkStrategy, setBulkStrategy] = useState<SeatingStrategyName>('SEQUENTIAL');
+  const [bulkTogether, setBulkTogether] = useState(true);
   const [bulkGenerating, setBulkGenerating] = useState(false);
   const [bulkFinalizing, setBulkFinalizing] = useState(false);
   const [finalizeAllOpen, setFinalizeAllOpen] = useState(false);
@@ -135,6 +138,10 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
       enabled: hasStoredSession() && !!id,
       staleTime: 10_000,
     })),
+  });
+
+  const sharedQueries = useQueries({
+    queries: session.rooms.map((room) => sharedSeatingQuery(session.id, room.id, !readOnly && !paused)),
   });
 
   // Seats of every room, for "Print All Rooms" (same cache entries each room card's own `useRoomSeats` uses).
@@ -174,6 +181,14 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
       },
     ];
   });
+  // Rooms another exam uses too: both classes can be seated in one pattern.
+  const sharedRooms = session.rooms.flatMap((room, i) => {
+    if (planDetailQueries[i]?.data?.status === 'FINALIZED') return [];
+    const partner = sharedQueries[i]?.data?.partners.find((p) => !p.blockedReason);
+    return partner ? [{ room, partner }] : [];
+  });
+  const bulkChoice = bulkTogether && sharedRooms.length > 0 ? 'TOGETHER' : OWN_CLASS;
+  const bulkEffective = strategyFor(bulkChoice, bulkStrategy);
   const printSeatsLoading = roomSeatQueries.some((q) => q.isLoading);
   const subjectNames = session.quizzes.map((q) => q.title);
 
@@ -190,14 +205,16 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
         const existingPlan = planDetailQueries[i]?.data;
         if (existingPlan?.status === 'FINALIZED') continue;
 
-        const endpoint = existingPlan ? `/exam-sessions/${session.id}/seating/regenerate` : `/exam-sessions/${session.id}/seating/generate`;
+        const partner = bulkChoice === OWN_CLASS ? undefined : sharedRooms.find((s) => s.room.id === room.id)?.partner;
+        const endpoint = `/exam-sessions/${session.id}/seating/${partner ? 'together' : existingPlan ? 'regenerate' : 'generate'}`;
 
         try {
           await apiFetch<SeatingGenerationSummary>(endpoint, {
             method: 'POST',
             body: {
               room_id: room.id,
-              strategy: bulkStrategy,
+              strategy: bulkEffective,
+              ...(partner ? { partner_session_id: partner.examSessionId } : {}),
             },
           });
           generated++;
@@ -287,23 +304,49 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
 
             {nonFinalizedRoomsCount > 0 && (
               <>
+                {sharedRooms.length > 0 && (
+                  <div className="flex flex-col gap-2 rounded-lg border border-border bg-neutral-50 p-3" data-testid="bulk-shared-rooms">
+                    <p className="flex items-start gap-2 text-sm text-text">
+                      <Users size={16} className="mt-0.5 shrink-0 text-primary-800" aria-hidden="true" />
+                      <span>
+                        <span className="font-semibold">
+                          {sharedRooms.length === 1 ? `Room ${sharedRooms[0].room.roomNumber} is shared` : `${sharedRooms.length} rooms are shared`}
+                        </span>{' '}
+                        with {[...new Set(sharedRooms.map((s) => `${partnerName(s.partner)}'s ${s.partner.quizTitles.join(', ')}`))].join(' and ')}.
+                      </span>
+                    </p>
+                    <Checkbox
+                      label="Seat both classes together, so students of the two exams alternate"
+                      checked={bulkTogether}
+                      onChange={() => setBulkTogether((v) => !v)}
+                    />
+                    <p className="pl-7 text-xs text-text-muted">
+                      {bulkTogether
+                        ? 'The other teacher is told, and their seating is arranged again unless it is finalized.'
+                        : 'Only your students are seated, in the seats that are still free.'}
+                    </p>
+                  </div>
+                )}
                 <div role="radiogroup" aria-label="Arrangement for all rooms" className="grid gap-2 sm:grid-cols-3">
                   {STRATEGY_OPTIONS.map((o) => {
-                    const on = bulkStrategy === o.value;
+                    const on = bulkEffective === o.value;
+                    const cannotMix = bulkChoice !== OWN_CLASS && o.value === 'SEQUENTIAL';
                     return (
                       <button
                         key={o.value}
                         type="button"
                         role="radio"
                         aria-checked={on}
+                        disabled={cannotMix}
                         onClick={() => setBulkStrategy(o.value)}
                         className={cn(
                           'flex flex-col gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
                           on ? 'border-primary-600 bg-primary-50 ring-1 ring-primary-600' : 'border-border bg-surface hover:bg-neutral-50',
+                          cannotMix && 'cursor-not-allowed opacity-60',
                         )}
                       >
                         <span className="text-sm font-semibold text-text">{o.label}</span>
-                        <span className="text-xs text-text-muted">{o.short}</span>
+                        <span className="text-xs text-text-muted">{cannotMix ? 'Does not mix two classes.' : o.short}</span>
                       </button>
                     );
                   })}
@@ -435,6 +478,8 @@ function RoomSeatingCard({
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [finalizeOpen, setFinalizeOpen] = useState(false);
 
+  const [sharedChoice, setSharedChoice] = useState<string | null>(null);
+  const togetherMutation = useArrangeTogether(session.id);
   const generateMutation = useGenerateSeating(session.id);
   const regenerateMutation = useRegenerateSeating(session.id);
   const finalizeMutation = useFinalizeSeatingPlan(session.id);
@@ -466,7 +511,26 @@ function RoomSeatingCard({
     if (shownPlanStatus === 'SUPERSEDED' && currentPlanQuery.isSuccess && currentPlanId !== planId) setPlanId(currentPlanId);
   }, [shownPlanStatus, currentPlanQuery.isSuccess, currentPlanId, planId]);
 
+  // Asked only while this room's seating can still change.
+  const planOpen = !planId || (planQuery.data ? CAN_CHANGE_STRATEGY_STATUSES.has(planQuery.data.status) : false);
+  const sharedQuery = useQuery(sharedSeatingQuery(session.id, room.id, planOpen && !readOnly && !paused));
+  const partners = sharedQuery.data?.partners ?? [];
+  const choice = partners.some((p) => p.examSessionId === sharedChoice && !p.blockedReason) || sharedChoice === OWN_CLASS ? sharedChoice! : defaultSharedChoice(partners);
+  const together = choice !== OWN_CLASS;
+  const strategyOptions = STRATEGY_OPTIONS.filter((o) => !together || o.value !== 'SEQUENTIAL').map((o) => ({ value: o.value, label: o.label }));
+
+  async function arrangeTogether(chosen: SeatingStrategyName) {
+    try {
+      const result = await togetherMutation.mutateAsync({ room_id: room.id, strategy: strategyFor(choice, chosen), partner_session_id: choice });
+      setPlanId(result.seating_plan_id);
+      setChangingStrategy(false);
+    } catch {
+      // surfaced below via togetherMutation.error
+    }
+  }
+
   async function onGenerate() {
+    if (together) return arrangeTogether(strategy);
     try {
       const result = await generateMutation.mutateAsync({ room_id: room.id, strategy });
       setPlanId(result.seating_plan_id);
@@ -476,6 +540,7 @@ function RoomSeatingCard({
   }
 
   async function onRegenerate() {
+    if (together) return arrangeTogether(newStrategy);
     try {
       const result = await regenerateMutation.mutateAsync({
         room_id: room.id,
@@ -510,7 +575,7 @@ function RoomSeatingCard({
   const spreadNotice = (plan?.violationReport ?? []).some((v) => (v as { type?: string } | null)?.type === 'SINGLE_SUBJECT_FALLBACK');
   const reportedViolations = (plan?.violationReport ?? []).filter((v) => {
     const type = (v as { type?: string } | null)?.type;
-    return type !== 'SINGLE_SUBJECT_FALLBACK' && type !== 'DIAGONAL_SAME_PAPER';
+    return type !== 'SINGLE_SUBJECT_FALLBACK' && type !== 'DIAGONAL_SAME_PAPER' && type !== 'SHARED_ROOM_SEATING';
   });
   // Same-paper students corner to corner: shown as a note, never as a violation (not part of the score).
   const diagonalNotes = (plan?.violationReport ?? []).filter((v) => (v as { type?: string } | null)?.type === 'DIAGONAL_SAME_PAPER');
@@ -556,21 +621,27 @@ function RoomSeatingCard({
           {`Exam session is in status "${session.status}" and seating can only be generated while SEATING_GENERATION.`}
         </Alert>
       )}
+      <SharedSeatingChoice partners={partners} value={choice} onChange={setSharedChoice} name={`shared-${room.id}`} disabled={!canGenerate} />
       <Select
         label="Strategy"
-        value={strategy}
+        value={strategyFor(choice, strategy)}
         onChange={(e) => setStrategy(e.target.value as SeatingStrategyName)}
-        options={STRATEGY_OPTIONS.map((s) => ({ value: s.value, label: s.label }))}
+        options={strategyOptions}
         disabled={!canGenerate}
       />
-      <StrategyHelp selected={strategy} />
-      {generateMutation.isError && (
+      <StrategyHelp selected={strategyFor(choice, strategy)} />
+      {(together ? togetherMutation : generateMutation).isError && (
         <Alert color="danger" title="Couldn't generate seating">
-          {mapError(generateMutation.error).description}
+          {mapError((together ? togetherMutation : generateMutation).error).description}
         </Alert>
       )}
-      <Button className="w-full" onClick={onGenerate} loading={generateMutation.isPending} disabled={!canGenerate}>
-        Generate Seating
+      <Button
+        className="w-full"
+        onClick={onGenerate}
+        loading={generateMutation.isPending || togetherMutation.isPending}
+        disabled={!canGenerate || sharedQuery.isLoading}
+      >
+        {together && partners.find((p) => p.examSessionId === choice)?.mode === 'TOGETHER' ? 'Seat both classes' : 'Generate Seating'}
       </Button>
     </div>
   );
@@ -699,6 +770,16 @@ function RoomSeatingCard({
             <p className="text-xs text-text-muted">
               Strategy: <span className="font-medium text-text">{strategyLabel(plan.strategy)}</span>
             </p>
+            {plan.sharedSeating && (
+              <p className="flex items-start gap-2 rounded-md border border-info-border bg-info-bg px-3 py-2 text-xs text-info-text" data-testid="shared-seating-note">
+                <Users size={14} className="mt-px shrink-0" aria-hidden="true" />
+                <span>
+                  {plan.sharedSeating === 'TOGETHER'
+                    ? 'Both classes were seated together in this room. Grey seats belong to the other exam.'
+                    : "Your class was seated around the other exam's finalized seats, shown in grey."}
+                </span>
+              </p>
+            )}
 
             <div className="flex items-center gap-3 rounded-lg border border-border bg-neutral-50 p-3">
               <ScoreRing percent={scorePercent} />
@@ -770,24 +851,25 @@ function RoomSeatingCard({
 
             {changingStrategy ? (
               <div className="flex flex-col gap-2 border-t border-border pt-3">
+                <SharedSeatingChoice partners={partners} value={choice} onChange={setSharedChoice} name={`shared-change-${room.id}`} />
                 <Select
                   label="New strategy"
-                  value={newStrategy}
+                  value={strategyFor(choice, newStrategy)}
                   onChange={(e) => setNewStrategy(e.target.value as SeatingStrategyName)}
-                  options={STRATEGY_OPTIONS.map((s) => ({ value: s.value, label: s.label }))}
+                  options={strategyOptions}
                 />
-                <StrategyHelp selected={newStrategy} />
-                {regenerateMutation.isError && (
+                <StrategyHelp selected={strategyFor(choice, newStrategy)} />
+                {(together ? togetherMutation : regenerateMutation).isError && (
                   <Alert color="danger" title="Couldn't regenerate seating">
-                    {mapError(regenerateMutation.error).description}
+                    {mapError((together ? togetherMutation : regenerateMutation).error).description}
                   </Alert>
                 )}
                 <div className="flex justify-end gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => setChangingStrategy(false)} disabled={regenerateMutation.isPending}>
+                  <Button variant="secondary" size="sm" onClick={() => setChangingStrategy(false)} disabled={regenerateMutation.isPending || togetherMutation.isPending}>
                     Cancel
                   </Button>
-                  <Button size="sm" onClick={onRegenerate} loading={regenerateMutation.isPending}>
-                    Regenerate seating
+                  <Button size="sm" onClick={onRegenerate} loading={regenerateMutation.isPending || togetherMutation.isPending}>
+                    {together && partners.find((p) => p.examSessionId === choice)?.mode === 'TOGETHER' ? 'Seat both classes' : 'Regenerate seating'}
                   </Button>
                 </div>
               </div>

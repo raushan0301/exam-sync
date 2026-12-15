@@ -29,4 +29,9 @@ describe('SeatingEngineController — @Roles metadata (faculty-lifecycle-ownersh
       ROLE.FACULTY,
     ]);
   });
+
+  it('together: FACULTY only, like generate; shared: the same people who can read the seating', () => {
+    expect(Reflect.getMetadata(ROLES_KEY, SeatingEngineController.prototype.together)).toEqual([ROLE.FACULTY]);
+    expect(Reflect.getMetadata(ROLES_KEY, SeatingEngineController.prototype.shared)).toEqual([ROLE.ADMIN, ROLE.FACULTY]);
+  });
 });

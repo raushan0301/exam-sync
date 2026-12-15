@@ -536,7 +536,7 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       expect(result.status).toBe(QuizStatus.SUBMITTED);
       expect(prisma.__tx.quiz.update).toHaveBeenCalledWith({
         where: { id: 'q1' },
-        data: { status: QuizStatus.SUBMITTED, version: { increment: 1 } },
+        data: { status: QuizStatus.SUBMITTED, archivedAt: null, version: { increment: 1 } },
       });
       expect(approvalHistoryService.record).toHaveBeenCalledWith(
         {
@@ -618,6 +618,51 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       facultyService.findByUserId.mockResolvedValue({ id: 'faculty-1' });
 
       await expect(service.submit('q1', facultyActor)).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('setArchived — a rejected quiz moved to or from History', () => {
+    const rejected = { id: 'q1', status: QuizStatus.REJECTED, createdByFacultyId: 'faculty-1', version: 3, archivedAt: null };
+    beforeEach(() => {
+      facultyService.findByUserId.mockResolvedValue({ id: 'faculty-1' });
+      ownershipService.isOwnerOrCoInstructor.mockResolvedValue(true);
+    });
+
+    it('stamps archivedAt, leaves the status and version alone, and audits it', async () => {
+      prisma.quiz.findUnique.mockResolvedValue(rejected);
+      prisma.__tx.quiz.update.mockResolvedValue({ ...rejected, archivedAt: new Date() });
+
+      await service.setArchived('q1', true, facultyActor);
+
+      expect(prisma.__tx.quiz.updateMany).toHaveBeenCalledWith({
+        where: { id: 'q1', status: { in: [QuizStatus.REJECTED] }, version: 3 },
+        data: { archivedAt: expect.any(Date) },
+      });
+      expect(auditHook.record).toHaveBeenCalled();
+    });
+
+    it('clears archivedAt when moved back, and does nothing when it is already there', async () => {
+      prisma.quiz.findUnique.mockResolvedValue({ ...rejected, archivedAt: new Date() });
+      prisma.__tx.quiz.update.mockResolvedValue(rejected);
+
+      await service.setArchived('q1', true, facultyActor);
+      expect(prisma.__tx.quiz.updateMany).not.toHaveBeenCalled();
+
+      await service.setArchived('q1', false, facultyActor);
+      expect(prisma.__tx.quiz.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { archivedAt: null } }));
+    });
+
+    it.each([QuizStatus.DRAFT, QuizStatus.SUBMITTED, QuizStatus.APPROVED, QuizStatus.SUSPENDED])('409s on a %s quiz', async (status) => {
+      prisma.quiz.findUnique.mockResolvedValue({ ...rejected, status });
+      await expect(service.setArchived('q1', true, facultyActor)).rejects.toThrow(ConflictException);
+    });
+
+    it('404s for an unrelated faculty and 403s for a co-instructor', async () => {
+      prisma.quiz.findUnique.mockResolvedValue(rejected);
+      facultyService.findByUserId.mockResolvedValue({ id: 'faculty-2' });
+      await expect(service.setArchived('q1', true, facultyActor)).rejects.toThrow(ForbiddenException);
+      ownershipService.isOwnerOrCoInstructor.mockResolvedValue(false);
+      await expect(service.setArchived('q1', true, facultyActor)).rejects.toThrow(NotFoundException);
     });
   });
 

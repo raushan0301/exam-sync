@@ -41,6 +41,8 @@ describe('RoomSuggestionService — building/floor rule, retired Sequential, emp
       roomHold: { findMany: jest.fn().mockResolvedValue([]) },
       examSessionQuiz: { findMany: jest.fn().mockResolvedValue([]) },
       examSessionRoom: { findMany: jest.fn().mockResolvedValue([]) },
+      examSession: { findMany: jest.fn().mockResolvedValue([]) },
+      quizStudentAssignment: { count: jest.fn().mockResolvedValue(30) },
       // Quizzes waiting for approval (none) and the faculty of this quiz.
       quiz: { findMany: jest.fn().mockImplementation(({ where }: any) => Promise.resolve(where.status ? [] : [{ createdByFacultyId: 'fac-me' }])) },
       faculty: { findMany: jest.fn().mockResolvedValue([{ id: 'fac-c', name: 'Dr C' }]) },
@@ -118,8 +120,12 @@ describe('RoomSuggestionService — building/floor rule, retired Sequential, emp
     // Before submitting, a room another faculty uses is still offered — submitting will ask Dr C to agree.
     const shared = [{ quizId: 'qc', quizTitle: 'Quiz C', seats: 20, ownerName: 'Dr C', stage: 'APPROVED', needsAgreement: true, agreement: null }];
     expect(result.allRooms.find((r) => r.roomId === 'r1')?.sharedWith).toEqual(shared);
-    const suggested = result.strategies.flatMap((s) => s.rooms).find((r) => r.roomId === 'r1');
-    expect(suggested?.sharedWith).toEqual(shared);
+    // The other rooms seat all 70, so nobody's permission is needed by default…
+    expect(result.strategies.flatMap((s) => [...s.rooms, ...(s.alternative?.rooms ?? [])]).some((r) => r.roomId === 'r1')).toBe(false);
+    // …but when every room is needed, the shared one is suggested and says so.
+    quizzesService.findById.mockResolvedValue({ ...quiz, studentCount: 135 });
+    const full = await service.suggestForQuiz('q1', faculty);
+    expect(full.strategies.flatMap((s) => s.rooms).find((r) => r.roomId === 'r1')?.sharedWith).toEqual(shared);
     expect(result.allRooms.find((r) => r.roomId === 'r3')?.sharedWith).toBeUndefined();
   });
 
@@ -143,6 +149,35 @@ describe('RoomSuggestionService — building/floor rule, retired Sequential, emp
     expect(r1?.capacity).toBe(15); // 25 - the pending quiz's 10
     expect(r1?.sharedWith).toEqual([expect.objectContaining({ quizTitle: 'Pending quiz', stage: 'REQUESTED', needsAgreement: true })]);
     expect(result.allRooms.find((r) => r.roomId === 'r3')).toBeUndefined(); // already shared by two exams
+    expect(result.closedRooms).toEqual([expect.objectContaining({ roomId: 'r3', reason: 'TWO_EXAMS' })]); // …and said so
+  });
+
+  it('names a room that vanished because another exam fills it, with who uses it', async () => {
+    prisma.roomHold.findMany.mockResolvedValue([{ roomId: 'r2', quizId: 'qc', seatsHeld: 25, quiz: { title: 'Quiz C', createdByFacultyId: 'fac-c' } }]);
+    const { closedRooms } = await service.suggestForQuiz('q1', faculty);
+    expect(closedRooms).toEqual([expect.objectContaining({ roomId: 'r2', reason: 'FULL', sharedWith: [expect.objectContaining({ ownerName: 'Dr C', quizTitle: 'Quiz C' })] })]);
+  });
+
+  it('exam-session stage: a room another faculty uses is offered too, and an approved room that now needs their agreement is reported', async () => {
+    const session = { id: 's1', status: 'ASSIGNING_STUDENTS', sessionDate: quiz.preferredDate, startTime: quiz.preferredTime, endTime: new Date('1970-01-01T10:00:00Z'), requestedRoomIds: [] };
+    const atSession = new RoomSuggestionService(
+      prisma,
+      { findById: jest.fn().mockResolvedValue(session) } as any,
+      { isOwnerOrCoInstructor: jest.fn().mockResolvedValue(true) } as any,
+      conflictEngine,
+      roomsService,
+      quizzesService,
+      {} as any,
+      new RoomHoldsService(prisma, { queue: jest.fn() } as any),
+    );
+    prisma.examSessionQuiz.findMany.mockResolvedValue([{ quizId: 'q1', quiz: { requestedRoomIds: ['r1'] } }]);
+    prisma.room.findMany.mockResolvedValue([{ id: 'r1', building: 'B', roomNumber: '101', status: 'ACTIVE', availabilityBlocks: [] }]);
+    prisma.roomHold.findMany.mockResolvedValue([{ roomId: 'r1', quizId: 'qc', seatsHeld: 20, quiz: { title: 'Quiz C', createdByFacultyId: 'fac-c' } }]);
+
+    const result = await atSession.suggest('s1', faculty);
+
+    expect(result.allRooms.find((r) => r.roomId === 'r1')).toMatchObject({ capacity: 5, sharedWith: [expect.objectContaining({ ownerName: 'Dr C', needsAgreement: true })] });
+    expect(result.approvedRoomIssues).toEqual([{ roomId: 'r1', message: expect.stringContaining('Dr C has to agree to share it') }]);
   });
 
   describe('saved rooms — say what happened to each room already in the request', () => {

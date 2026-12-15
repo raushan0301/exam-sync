@@ -1,10 +1,19 @@
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { NotificationEventType, NotificationRecipientType, Prisma, QuizStatus, RoomShareRequest, RoomShareStatus } from '@exam-sync/db';
+import {
+  ExamSessionStatus,
+  NotificationEventType,
+  NotificationRecipientType,
+  Prisma,
+  QuizStatus,
+  QuizStudentAssignmentStatus,
+  RoomShareRequest,
+  RoomShareStatus,
+} from '@exam-sync/db';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsOutboxService } from '../notifications-outbox/notifications-outbox.service';
 import { AuditHookService } from '../audit/audit-hook.service';
 import { AuthenticatedUser } from '../auth/auth.types';
-import { apportion, quizWindow, RoomHoldsService, RoomOccupant } from './room-holds.service';
+import { apportion, HoldWindow, quizWindow, RoomHoldsService, RoomOccupant } from './room-holds.service';
 
 type Client = PrismaService | Prisma.TransactionClient;
 
@@ -41,7 +50,8 @@ type ShareWithRelations = Prisma.RoomShareRequestGetPayload<{ include: typeof VI
 /**
  * Agreement between two faculty to share one room at overlapping times. The quiz that was in the room first "owns" it;
  * a second quiz asking for that room needs its faculty's agreement before it can be approved. Rows are kept in step with
- * the asking quiz by `syncForQuiz` (called when it is submitted, before approval, and when an admin swaps its rooms):
+ * the asking quiz by `syncForQuiz` (called when it is submitted, before approval, and when an admin swaps its rooms), and
+ * with an exam session's own room request by `syncForSession` (when it is sent, and before an admin approves it):
  * new overlaps create PENDING requests, overlaps that went away are cancelled, and an agreement given for a different
  * time or fewer seats is replaced by a fresh request.
  */
@@ -50,6 +60,29 @@ type ShareWithRelations = Prisma.RoomShareRequestGetPayload<{ include: typeof VI
 function shareRoomLabel(room: { building: string; roomNumber: string }): string {
   return /[a-z]/i.test(room.roomNumber) ? room.roomNumber : `${room.building}-${room.roomNumber}`;
 }
+
+/** Who asks, for which rooms, and who is there: what a quiz and an exam session have in common when asking to share. */
+interface ShareAsk {
+  requester: { quizId: string; facultyId: string };
+  ownQuizIds: string[];
+  ownFacultyIds: Set<string>;
+  occupants: Map<string, RoomOccupant[]>;
+  seatsFor: Map<string, number>;
+  roomIds: string[];
+  window: HoldWindow;
+}
+
+/** Students split over the main rooms by weight; a backup room must be able to stand in for the biggest share. */
+function seatsPerRoom(students: number, mainRoomIds: string[], backupRoomId: string | null, weights: Map<string, number>): Map<string, number> {
+  const shares = apportion(
+    students,
+    mainRoomIds.map((id) => weights.get(id) ?? 0),
+  );
+  const seats = new Map(mainRoomIds.map((id, i) => [id, shares[i]]));
+  if (backupRoomId && !seats.has(backupRoomId)) seats.set(backupRoomId, Math.max(0, ...shares));
+  return seats;
+}
+
 @Injectable()
 export class RoomSharesService {
   constructor(
@@ -66,38 +99,107 @@ export class RoomSharesService {
   async syncForQuiz(tx: Prisma.TransactionClient, quizId: string): Promise<RoomShareRequest[]> {
     const quiz = await tx.quiz.findUnique({ where: { id: quizId } });
     if (!quiz) return [];
+    if (quiz.status !== QuizStatus.SUBMITTED) {
+      // Already approved: if its exam session is the one asking for rooms now, that request is what counts.
+      const attached = await tx.examSessionQuiz.findFirst({
+        where: { quizId, isActiveAttachment: true, examSession: { status: ExamSessionStatus.ROOM_ALLOCATION } },
+        select: { examSessionId: true },
+      });
+      if (attached) return this.syncForSession(tx, attached.examSessionId);
+    }
     const window = quizWindow(quiz);
     const roomIds = [...new Set([...quiz.requestedRoomIds, ...(quiz.backupRoomId ? [quiz.backupRoomId] : [])])];
-
-    const mine = await tx.roomShareRequest.findMany({
-      where: { requesterQuizId: quizId, status: { in: [RoomShareStatus.PENDING, RoomShareStatus.ACCEPTED] } },
-    });
     if (quiz.status !== QuizStatus.SUBMITTED || !window || roomIds.length === 0 || !quiz.studentCount) {
-      await this.cancelRows(
-        tx,
-        mine.filter((r) => r.status === RoomShareStatus.PENDING),
-        { notifyOwner: false },
-      );
+      await this.cancelPendingFor(tx, [quizId]);
       return [];
     }
 
-    await tx.$queryRaw(Prisma.sql`SELECT id FROM rooms WHERE id = ANY(${roomIds}::uuid[]) FOR UPDATE`);
+    await this.lockRooms(tx, roomIds);
 
-    // Seats this quiz needs in each room: its students split over the main rooms by size; a backup room must be able to
-    // stand in for the biggest share.
+    // Seats this quiz needs in each room: its students split over the main rooms by size.
     const sizes = new Map(
       (await tx.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, capacity: true } })).map((r) => [r.id, r.capacity]),
     );
-    const shares = apportion(
-      quiz.studentCount,
-      quiz.requestedRoomIds.map((id) => sizes.get(id) ?? 0),
-    );
-    const seatsFor = new Map(quiz.requestedRoomIds.map((id, i) => [id, shares[i]]));
-    if (quiz.backupRoomId && !seatsFor.has(quiz.backupRoomId)) seatsFor.set(quiz.backupRoomId, Math.max(0, ...shares));
+    return this.reconcile(tx, {
+      requester: { quizId, facultyId: quiz.createdByFacultyId },
+      ownQuizIds: [quizId],
+      ownFacultyIds: new Set([quiz.createdByFacultyId]),
+      occupants: await this.roomHolds.occupantsByRoom(tx, roomIds, window, [quizId], { includeRequested: true }),
+      seatsFor: seatsPerRoom(quiz.studentCount, quiz.requestedRoomIds, quiz.backupRoomId, sizes),
+      roomIds,
+      window,
+    });
+  }
 
-    const occupants = await this.roomHolds.occupantsByRoom(tx, roomIds, window, [quizId], { includeRequested: true });
+  /**
+   * The same for an exam session waiting for an admin to approve its rooms (ROOM_ALLOCATION): the requests are made in
+   * the name of one of its quizzes — the session owner's own when there is one. In any other status its waiting requests
+   * are withdrawn. Returns the requests still waiting for an answer.
+   */
+  async syncForSession(tx: Prisma.TransactionClient, examSessionId: string): Promise<RoomShareRequest[]> {
+    const session = await tx.examSession.findUnique({
+      where: { id: examSessionId },
+      select: {
+        status: true,
+        sessionDate: true,
+        startTime: true,
+        endTime: true,
+        requestedRoomIds: true,
+        backupRoomId: true,
+        createdByAdminId: true,
+        quizzes: {
+          where: { isActiveAttachment: true },
+          orderBy: [{ attachedAt: 'asc' }, { quizId: 'asc' }],
+          select: { quizId: true, quiz: { select: { createdByFacultyId: true, createdByFaculty: { select: { userId: true } } } } },
+        },
+      },
+    });
+    if (!session || session.quizzes.length === 0) return [];
+    const quizIds = session.quizzes.map((q) => q.quizId);
+    const roomIds = [...new Set([...session.requestedRoomIds, ...(session.backupRoomId ? [session.backupRoomId] : [])])];
+    if (session.status !== ExamSessionStatus.ROOM_ALLOCATION || roomIds.length === 0) {
+      await this.cancelPendingFor(tx, quizIds);
+      return [];
+    }
+
+    await this.lockRooms(tx, roomIds);
+
+    const window = { date: session.sessionDate, start: session.startTime, end: session.endTime };
+    const occupants = await this.roomHolds.occupantsByRoom(tx, roomIds, window, quizIds, { includeRequested: true, excludeSessionId: examSessionId });
+    const students = await tx.quizStudentAssignment.count({
+      where: { examSessionId, status: QuizStudentAssignmentStatus.ASSIGNED, detainedAt: null },
+    });
+    // Split by the seats still free, so a nearly full room is not asked for more seats than it has left.
+    const usable = await this.roomHolds.usableSeatCounts(tx, roomIds);
+    const free = new Map(
+      roomIds.map((id) => [id, Math.max(0, (usable.get(id) ?? 0) - (occupants.get(id) ?? []).reduce((sum, o) => sum + o.seats, 0))]),
+    );
+    const seatsFor = seatsPerRoom(students, session.requestedRoomIds, session.backupRoomId, free);
+    for (const [id, seats] of seatsFor) seatsFor.set(id, Math.min(seats, free.get(id) ?? 0));
+
+    const asking = session.quizzes.find((q) => q.quiz.createdByFaculty.userId === session.createdByAdminId) ?? session.quizzes[0];
+    return this.reconcile(tx, {
+      requester: { quizId: asking.quizId, facultyId: asking.quiz.createdByFacultyId },
+      ownQuizIds: quizIds,
+      ownFacultyIds: new Set(session.quizzes.map((q) => q.quiz.createdByFacultyId)),
+      occupants,
+      seatsFor,
+      roomIds,
+      window,
+    });
+  }
+
+  private async lockRooms(tx: Prisma.TransactionClient, roomIds: string[]): Promise<void> {
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM rooms WHERE id = ANY(${roomIds}::uuid[]) FOR UPDATE`);
+  }
+
+  private async reconcile(tx: Prisma.TransactionClient, ask: ShareAsk): Promise<RoomShareRequest[]> {
+    const { requester, ownQuizIds, window, seatsFor } = ask;
+    const mine = await tx.roomShareRequest.findMany({
+      where: { requesterQuizId: { in: ownQuizIds }, status: { in: [RoomShareStatus.PENDING, RoomShareStatus.ACCEPTED] } },
+    });
     const incoming = await tx.roomShareRequest.findMany({
-      where: { ownerQuizId: quizId, roomId: { in: roomIds }, status: { in: [RoomShareStatus.PENDING, RoomShareStatus.ACCEPTED] } },
+      where: { ownerQuizId: { in: ownQuizIds }, roomId: { in: ask.roomIds }, status: { in: [RoomShareStatus.PENDING, RoomShareStatus.ACCEPTED] } },
       select: { roomId: true, requesterQuizId: true },
     });
 
@@ -108,18 +210,19 @@ export class RoomSharesService {
       r.startTime.getTime() === window.start.getTime() &&
       r.endTime.getTime() === window.end.getTime();
 
-    for (const [roomId, list] of occupants) {
+    for (const [roomId, list] of ask.occupants) {
       const seats = seatsFor.get(roomId) ?? 0;
       for (const occupant of list) {
-        const owner = this.ownerOf(occupant, quiz.createdByFacultyId);
+        const owner = this.ownerOf(occupant, ask.ownFacultyIds);
         if (!owner) continue; // same faculty — nobody to ask
         // They asked us (they came second) — nothing for us to ask.
         if (incoming.some((r) => r.roomId === roomId && occupant.quizzes.some((q) => q.quizId === r.requesterQuizId))) continue;
 
         const existing = mine.filter((r) => r.roomId === roomId && occupant.quizzes.some((q) => q.quizId === r.ownerQuizId));
-        const stillValid = existing.find((r) => r.status === RoomShareStatus.ACCEPTED && sameWindow(r) && r.seatsRequested >= seats);
-        if (stillValid) {
-          keep.add(stillValid.id);
+        // Several quizzes of one session may each have been given seats here already: together they cover the session.
+        const agreed = existing.filter((r) => r.status === RoomShareStatus.ACCEPTED && sameWindow(r));
+        if (agreed.length > 0 && agreed.reduce((sum, r) => sum + r.seatsRequested, 0) >= seats) {
+          for (const r of agreed) keep.add(r.id);
           continue;
         }
         const waiting = existing.find((r) => r.status === RoomShareStatus.PENDING);
@@ -136,8 +239,8 @@ export class RoomSharesService {
         const row = await tx.roomShareRequest.create({
           data: {
             roomId,
-            requesterQuizId: quizId,
-            requesterFacultyId: quiz.createdByFacultyId,
+            requesterQuizId: requester.quizId,
+            requesterFacultyId: requester.facultyId,
             ownerQuizId: owner.quizId,
             ownerFacultyId: owner.facultyId,
             seatsRequested: seats,
@@ -168,13 +271,13 @@ export class RoomSharesService {
 
     for (const row of created) await this.notify(tx, row.id, NotificationEventType.ROOM_SHARE_REQUESTED);
 
-    return tx.roomShareRequest.findMany({ where: { requesterQuizId: quizId, status: RoomShareStatus.PENDING } });
+    return tx.roomShareRequest.findMany({ where: { requesterQuizId: { in: ownQuizIds }, status: RoomShareStatus.PENDING } });
   }
 
   /** The first quiz's faculty member to ask, or null when the occupant is the same faculty's own exam. */
-  private ownerOf(occupant: RoomOccupant, requesterFacultyId: string): { quizId: string; facultyId: string } | null {
-    if (occupant.quizzes.every((q) => q.facultyId === requesterFacultyId)) return null;
-    const other = occupant.quizzes.find((q) => q.facultyId !== requesterFacultyId) ?? occupant.quizzes[0];
+  private ownerOf(occupant: RoomOccupant, ownFacultyIds: Set<string>): { quizId: string; facultyId: string } | null {
+    if (occupant.quizzes.every((q) => ownFacultyIds.has(q.facultyId))) return null;
+    const other = occupant.quizzes.find((q) => !ownFacultyIds.has(q.facultyId)) ?? occupant.quizzes[0];
     return other ? { quizId: other.quizId, facultyId: other.facultyId } : null;
   }
 
@@ -239,6 +342,12 @@ export class RoomSharesService {
       return true;
     });
     return latest.map((r) => this.toView(r, r.ownerQuizId === quizId ? 'INCOMING' : 'OUTGOING'));
+  }
+
+  /** These requests with their names and rooms, e.g. to say who an approval is waiting for. */
+  async describe(ids: string[]): Promise<RoomShareView[]> {
+    const rows = await this.prisma.roomShareRequest.findMany({ where: { id: { in: ids } }, include: VIEW_INCLUDE, orderBy: { createdAt: 'asc' } });
+    return rows.map((r) => this.toView(r, 'OUTGOING'));
   }
 
   /** Waiting requests a faculty member has to answer (sidebar badge). */
@@ -310,6 +419,8 @@ export class RoomSharesService {
           },
           tx,
         );
+      } else {
+        await this.sendSessionBack(tx, quiz.id, row, trimmed, actor);
       }
       await this.auditHook.record(
         {
@@ -326,6 +437,41 @@ export class RoomSharesService {
       await this.notify(tx, id, NotificationEventType.ROOM_SHARE_DECLINED);
     });
     return this.view(id, 'INCOMING');
+  }
+
+  /** Declined while the quiz's exam session was the one asking: the session goes back to choosing rooms, with the reason. */
+  private async sendSessionBack(tx: Prisma.TransactionClient, quizId: string, row: ShareWithRelations, reason: string, actor: AuthenticatedUser): Promise<void> {
+    const attached = await tx.examSessionQuiz.findFirst({
+      where: { quizId, isActiveAttachment: true, examSession: { status: ExamSessionStatus.ROOM_ALLOCATION } },
+      select: { examSessionId: true },
+    });
+    if (!attached) return;
+    // Guarded on status: if an admin decided the request at the same moment, that decision stands.
+    const note = `${row.ownerFaculty.name} declined to share ${shareRoomLabel(row.room)}: ${reason} Choose another room and send the request again.`;
+    const { count } = await tx.examSession.updateMany({
+      where: { id: attached.examSessionId, status: ExamSessionStatus.ROOM_ALLOCATION },
+      data: {
+        status: ExamSessionStatus.ASSIGNING_STUDENTS,
+        requestedRoomIds: [],
+        backupRoomId: null,
+        roomRejectionReason: note,
+        version: { increment: 1 },
+      },
+    });
+    if (count === 0) return;
+    await this.syncForSession(tx, attached.examSessionId); // withdraws its other waiting requests
+    await this.auditHook.record(
+      {
+        actor,
+        action: 'UPDATE',
+        entityType: 'ExamSession',
+        entityId: attached.examSessionId,
+        oldValue: { status: ExamSessionStatus.ROOM_ALLOCATION },
+        newValue: { status: ExamSessionStatus.ASSIGNING_STUDENTS, roomRejectionReason: note },
+        reason: `Room share declined: ${reason}`,
+      },
+      tx,
+    );
   }
 
   private async loadForOwner(id: string, actor: AuthenticatedUser): Promise<ShareWithRelations> {

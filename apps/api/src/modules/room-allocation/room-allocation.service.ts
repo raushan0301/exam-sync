@@ -44,6 +44,8 @@ export interface RoomAvailabilityRow {
   capacity: number;
   available: boolean;
   reason?: string;
+  /** Not available YET: only another faculty's agreement to share is missing (they have been asked once the request was sent). */
+  needsAgreement?: boolean;
   /** Other approved quizzes already holding seats in this room at this time — the room is shared, not full. */
   sharedWith?: SharedHold[];
   /** Usable seats with nobody else in the room. */
@@ -152,8 +154,9 @@ export class RoomAllocationService {
       throw new NotFoundException('One or more requested rooms do not exist.');
     }
 
-    // Catch an unusable room now (inactive, blocked, or another faculty's exam already in it — this session-level
-    // request has no "agree to share" step) instead of leaving the session waiting for an admin who can only refuse it.
+    // Catch an unusable room now (inactive, blocked, already shared by two exams, or full) instead of leaving the session
+    // waiting for an admin who can only refuse it. A room another faculty's exam uses is fine: that faculty is asked to
+    // agree when the request is saved below, and the admin can approve once they have.
     const roomCheck = await this.conflictEngine.checkRoomAllocation({
       examSessionId,
       roomIds: [...new Set(idsToVerify)],
@@ -161,10 +164,13 @@ export class RoomAllocationService {
       startTime: session.startTime,
       endTime: session.endTime,
     });
-    if (roomCheck.hard.length > 0) {
+    const refused = roomCheck.hard.filter((d) => !d.needsAgreement);
+    const toShare = roomCheck.hard.filter((d) => d.needsAgreement && d.roomId).map((d) => d.roomId as string);
+    if (toShare.length > 0) refused.push(...(await this.fullRooms(examSessionId, session, toShare)));
+    if (refused.length > 0) {
       throw new ConflictException({
         message: 'One or more requested rooms cannot be used for this session — please pick other rooms.',
-        details: roomCheck.hard,
+        details: refused,
       });
     }
 
@@ -193,10 +199,26 @@ export class RoomAllocationService {
         tx,
       );
 
+      // A requested room another faculty's exam already uses at this time needs that faculty's agreement first.
+      await this.roomShares.syncForSession(tx, examSessionId);
+
       return result;
     }, ROOM_TRANSACTION_OPTIONS);
 
     return updated;
+  }
+
+  /** Rooms among `roomIds` where other exams already use every seat — there is nothing left to share. */
+  private async fullRooms(examSessionId: string, session: ExamSession, roomIds: string[]): Promise<ConflictDetail[]> {
+    const window = { date: session.sessionDate, start: session.startTime, end: session.endTime };
+    const [usable, held, rooms] = await Promise.all([
+      this.roomHolds.usableSeatCounts(this.prisma, roomIds),
+      this.roomHolds.heldSeatsByRoom(this.prisma, roomIds, window, await this.roomHolds.sessionQuizIds(this.prisma, examSessionId), examSessionId),
+      this.prisma.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, building: true, roomNumber: true } }),
+    ]);
+    return rooms
+      .filter((r) => (usable.get(r.id) ?? 0) - (held.get(r.id) ?? 0) <= 0)
+      .map((r) => ({ type: 'ROOM_OVERLAP', roomId: r.id, message: `Room "${r.building} · Room ${r.roomNumber}" has no free seats left: another exam uses them all at this time.` }));
   }
 
   /**
@@ -345,6 +367,8 @@ export class RoomAllocationService {
     });
     const conflictByRoom = new Map(conflictResult.hard.filter((d) => d.roomId).map((d) => [d.roomId as string, d.message]));
 
+    const needsAgreement = new Set(conflictResult.hard.filter((d) => d.needsAgreement).map((d) => d.roomId));
+
     const availableAlternativesPool = await this.roomsService.findAvailable({
       date: sessionDate.toISOString().slice(0, 10),
       start_time: startTime.toISOString().slice(11, 16),
@@ -380,8 +404,12 @@ export class RoomAllocationService {
       if (!room) {
         return { roomId, building: '—', floor: 0, roomNumber: '—', capacity: 0, available: false, reason: 'Room no longer exists.' };
       }
-      const conflictMessage = conflictByRoom.get(roomId);
+      // Asked, not answered yet: not approvable even when the other exam is itself only waiting for its room.
+      const waitingFor = (shared.get(roomId) ?? []).find((h) => h.needsAgreement && h.agreement === 'PENDING');
+      const conflictMessage =
+        conflictByRoom.get(roomId) ?? (waitingFor ? `Waiting for ${waitingFor.ownerName || 'its faculty'} to agree to share this room.` : undefined);
       const row: RoomAvailabilityRow = {
+        ...(needsAgreement.has(roomId) || waitingFor ? { needsAgreement: true } : {}),
         roomId: room.id,
         building: room.building,
         floor: room.floor,
@@ -394,8 +422,10 @@ export class RoomAllocationService {
         freeSeats: Math.max(0, (usable.get(roomId) ?? 0) - (heldByOthers.get(roomId) ?? 0)),
       };
       if (conflictMessage) {
+        // A room that only waits for an agreement offers its free seats, so a room with that many can stand in for it.
+        const seatsToReplace = row.needsAgreement ? Math.min(room.capacity, row.freeSeats ?? room.capacity) : room.capacity;
         row.alternatives = trulyAvailable
-          .filter((r) => r.capacity >= room.capacity)
+          .filter((r) => r.capacity >= seatsToReplace)
           .sort((a, b) => a.capacity - b.capacity)
           .slice(0, 3)
           .map((r) => ({ roomId: r.id, building: r.building, floor: r.floor, roomNumber: r.roomNumber, capacity: r.capacity }));
@@ -504,6 +534,8 @@ export class RoomAllocationService {
         tx,
       );
 
+      await this.roomShares.syncForSession(tx, examSessionId); // nothing is requested any more: waiting share requests are withdrawn
+
       return result;
     }, ROOM_TRANSACTION_OPTIONS);
 
@@ -548,6 +580,21 @@ export class RoomAllocationService {
     const candidateRoomIds = await this.resolveCandidateRoomIds(dto, session);
     if (candidateRoomIds.length === 0) {
       throw new BadRequestException('At least one candidate room is required.');
+    }
+
+    // Someone may have taken seats in a requested room since it was asked for: their faculty is asked now, in its own
+    // transaction, so the request stays even though the approval is refused until they agree. Only the rooms being
+    // approved matter — an admin may leave out a room that is still waiting.
+    const waiting = (await this.prisma.$transaction((tx) => this.roomShares.syncForSession(tx, examSessionId), ROOM_TRANSACTION_OPTIONS)).filter((w) =>
+      candidateRoomIds.includes(w.roomId),
+    );
+    if (waiting.length > 0) {
+      const details = (await this.roomShares.describe(waiting.map((w) => w.id))).map((w) => ({
+        type: 'ROOM_SHARE_PENDING',
+        roomId: w.room.id,
+        message: `Waiting for ${w.ownerName} to agree to share ${roomLabel(w.room)}.`,
+      }));
+      throw new ConflictException({ message: details.map((d) => d.message).join(' '), details });
     }
 
     return this.performAllocation(
@@ -770,6 +817,7 @@ export class RoomAllocationService {
 
         // The real booking now exists, so the seats held for these quizzes have done their job.
         await this.roomHolds.consumeForQuizzes(tx, sessionQuizIds);
+        await this.roomShares.cancelPendingFor(tx, sessionQuizIds); // asked about a room that was left out in the end
 
         const updated = await tx.examSession.update({
           where: { id: examSessionId },

@@ -582,7 +582,7 @@ export class QuizzesService {
         tx,
         id,
         { status: [existing.status], version: existing.version },
-        { status: QuizStatus.SUBMITTED, version: { increment: 1 } },
+        { status: QuizStatus.SUBMITTED, archivedAt: null, version: { increment: 1 } },
         'This quiz was just submitted or changed — refresh and try again.',
       );
 
@@ -622,6 +622,38 @@ export class QuizzesService {
     });
 
     return quiz;
+  }
+
+  /**
+   * `POST /quizzes/{id}/move-to-history` and `/restore-from-history` — the creating faculty files a REJECTED quiz under
+   * History (it stops counting as work waiting on them) or brings it back. The quiz itself doesn't change: it stays
+   * REJECTED, keeps its version, and can be resubmitted from either place. Repeating a move is a no-op.
+   */
+  async setArchived(id: string, archived: boolean, actor: AuthenticatedUser): Promise<Quiz> {
+    const existing = await this.findById(id);
+    if (!(await this.ownershipService.isOwnerOrCoInstructor(existing, actor))) {
+      throw new NotFoundException(); // IDOR-safe, like `update`.
+    }
+    const actingFaculty = await this.requireActingFaculty(actor);
+    if (existing.createdByFacultyId !== actingFaculty.id) {
+      throw new ForbiddenException("Only the quiz's creating faculty may move it to or from History.");
+    }
+    if (existing.status !== QuizStatus.REJECTED) {
+      throw new ConflictException(`Quiz is in status "${existing.status}" — only a rejected quiz can be moved to or from History.`);
+    }
+    if ((existing.archivedAt !== null) === archived) return existing;
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await this.guardedUpdate(
+        tx,
+        id,
+        { status: [QuizStatus.REJECTED], version: existing.version },
+        { archivedAt: archived ? new Date() : null },
+        'This quiz was just submitted or changed — refresh and try again.',
+      );
+      await this.auditHook.record({ actor, action: 'UPDATE', entityType: 'Quiz', entityId: id, oldValue: existing, newValue: updated }, tx);
+      return updated;
+    });
   }
 
   /** The admin's note about the room request, saved atomically with the decision; no note given leaves the existing one untouched. */
