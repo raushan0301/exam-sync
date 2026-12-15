@@ -40,7 +40,8 @@ const VIEWS: { value: RosterView; label: string }[] = [
   { value: 'removed', label: 'Removed' },
 ];
 
-const PAGE_SIZE = 25;
+/** Students per page — ten at a time keeps the list short; Previous / Next walk the rest. */
+const PAGE_SIZE = 10;
 
 function detainSummary(action: 'detain' | 'allow', result: DetainResult): string {
   const who = `${result.changed} student${result.changed === 1 ? '' : 's'}`;
@@ -88,7 +89,7 @@ async function exportRosterCsv(session: ExamSessionDetail, view: RosterView, q: 
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${session.name.replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'session'}-roster.csv`;
+  a.download = `${session.name.replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'session'}-students.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -197,7 +198,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
       const n = await exportRosterCsv(session, view, q);
       toast({ title: `Exported ${n} student${n === 1 ? '' : 's'}`, variant: 'success' });
     } catch (err) {
-      toast({ title: "Couldn't export the roster", description: mapError(err).description, variant: 'danger' });
+      toast({ title: "Couldn't export the students", description: mapError(err).description, variant: 'danger' });
     } finally {
       setExporting(false);
     }
@@ -253,7 +254,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
     setRemoving(false);
     const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
     const done = results.length - failed.length;
-    if (done > 0) toast({ title: `Removed ${done} student${done === 1 ? '' : 's'} from the roster`, variant: 'success' });
+    if (done > 0) toast({ title: `Removed ${done} student${done === 1 ? '' : 's'} from the session`, variant: 'success' });
     if (failed.length > 0) {
       setRemoveError(`${failed.length} couldn't be removed: ${mapError(failed[0].reason).description}`);
       setRemoveTargets(removeTargets.filter((_, i) => results[i].status === 'rejected'));
@@ -273,7 +274,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
       );
     }
     if (canEdit && e.status !== 'CANCELLED') {
-      items.push({ label: 'Remove from roster', icon: <Trash2 size={15} aria-hidden="true" />, danger: true, onSelect: () => openRemove([e]) });
+      items.push({ label: 'Remove from session', icon: <Trash2 size={15} aria-hidden="true" />, danger: true, onSelect: () => openRemove([e]) });
     }
     return items;
   }
@@ -288,12 +289,12 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
           <Users size={18} className="text-primary-700" aria-hidden="true" />
           {(counts?.all ?? 0) === 0 ? (
             <p className="flex-1 text-sm text-text">
-              <span className="font-semibold">Start the roster.</span> Add every student enrolled in the attached quizzes’ sections in one go — you
+              <span className="font-semibold">Add the students.</span> Add every student enrolled in the attached quizzes’ sections in one go — you
               can add or remove individual students afterwards.
             </p>
           ) : (
             <p className="flex-1 text-sm text-text">
-              <span className="font-semibold">Done picking?</span> Assign students adds every eligible student not on the roster yet and moves the
+              <span className="font-semibold">Done picking?</span> Assign students adds every eligible student not added yet and moves the
               session on to rooms. Quizzes can’t be changed after that.
             </p>
           )}
@@ -328,7 +329,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
               className="h-9 w-56 rounded-md border border-border bg-surface pl-8 pr-3 text-sm text-text placeholder:text-text-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
             />
           </div>
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter roster">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter students">
             {VIEWS.filter((v) => v.value !== 'removed' || (counts?.removed ?? 0) > 0 || view === 'removed').map((v) => {
               const n = counts?.[v.value];
               const active = view === v.value;
@@ -398,7 +399,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
             )}
             {canEdit && (
               <Button size="sm" variant="destructive" onClick={() => openRemove(selectedRows)} leadingIcon={<Trash2 size={15} aria-hidden="true" />}>
-                Remove from roster
+                Remove from session
               </Button>
             )}
           </div>
@@ -449,13 +450,13 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
               {rosterQuery.isLoading ? (
                 <tr>
                   <td colSpan={colCount} className="px-4 py-10 text-center text-text-muted">
-                    Loading roster…
+                    Loading students…
                   </td>
                 </tr>
               ) : rosterQuery.isError ? (
                 <tr>
                   <td colSpan={colCount} className="px-4 py-8">
-                    <Alert color="danger" title="Couldn't load the roster">
+                    <Alert color="danger" title="Couldn't load the students">
                       {mapError(rosterQuery.error).description}{' '}
                       <button type="button" className="font-semibold underline" onClick={() => rosterQuery.refetch()}>
                         Try again
@@ -466,7 +467,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
               ) : rows.length === 0 ? (
                 <tr>
                   <td colSpan={colCount} className="px-4 py-12 text-center">
-                    <p className="font-semibold text-text">{filtered ? 'No students match' : 'No students on the roster yet'}</p>
+                    <p className="font-semibold text-text">{filtered ? 'No students match' : 'No students added yet'}</p>
                     <p className="mt-1 text-sm text-text-muted">
                       {filtered
                         ? 'Try a different search or filter.'
@@ -547,7 +548,15 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
         </div>
 
         {(rosterQuery.data?.next_cursor || pager.hasPrev) && (
-          <div className="border-t border-border px-4 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2">
+            <p className="text-xs text-text-muted" data-testid="roster-page-range">
+              {(() => {
+                const from = (pager.page - 1) * PAGE_SIZE + 1;
+                const to = from + rows.length - 1;
+                const total = q.trim() === '' ? counts?.[view] : undefined;
+                return total !== undefined ? `Showing ${from}–${to} of ${total}` : `Page ${pager.page} · ${from}–${to}`;
+              })()}
+            </p>
             <Pagination
               hasNext={!!rosterQuery.data?.next_cursor}
               hasPrev={pager.hasPrev}
@@ -571,7 +580,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
         title={
           detainTargets && detainTargets.length === 1 ? `Detain ${detainTargets[0].studentName}?` : `Detain ${detainTargets?.length ?? 0} students?`
         }
-        description="Detained students stay on the roster but may not sit this exam. Their seat will be cleared; they stay busy for clash checks. The student is notified with the reason."
+        description="Detained students stay on the student list but may not sit this exam. Their seat will be cleared; they stay busy for clash checks. The student is notified with the reason."
         preventDismiss
         footer={
           <>
@@ -629,8 +638,8 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
         }}
         title={
           removeTargets && removeTargets.length === 1
-            ? `Remove ${removeTargets[0].studentName} from the roster?`
-            : `Remove ${removeTargets?.length ?? 0} students from the roster?`
+            ? `Remove ${removeTargets[0].studentName} from this session?`
+            : `Remove ${removeTargets?.length ?? 0} students from this session?`
         }
         description="They will no longer sit this quiz in this session. The record is kept (marked removed), and you can add them again later. A reason is required."
         preventDismiss

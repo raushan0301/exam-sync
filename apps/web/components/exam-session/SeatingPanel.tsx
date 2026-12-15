@@ -156,6 +156,9 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
   const finalizedCount = planDetailQueries.filter((q) => q.data?.status === 'FINALIZED').length;
   const nonFinalizedRoomsCount = session.rooms.length - finalizedCount;
   const readyCount = validatedPlans.length + finalizedCount;
+  const finalizeAllText = describeFinalizeAll(
+    session.rooms.map((room, i) => ({ roomNumber: room.roomNumber, status: planDetailQueries[i]?.data?.status })),
+  );
   const activeId = session.rooms.some((r) => r.id === activeRoomId) ? activeRoomId! : session.rooms[0].id;
 
   const printSheets = session.rooms.flatMap((room, i) => {
@@ -335,8 +338,8 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
       <ConfirmationDialog
         open={finalizeAllOpen}
         onOpenChange={setFinalizeAllOpen}
-        title="Finalize seating for all validated rooms?"
-        description={`Students will see their seat. This locks seating for ${validatedPlans.length} room${validatedPlans.length === 1 ? '' : 's'} — finalized plans cannot be regenerated.`}
+        title={finalizeAllText.title}
+        description={finalizeAllText.description}
         confirmLabel={`Finalize ${validatedPlans.length} room${validatedPlans.length === 1 ? '' : 's'}`}
         loading={bulkFinalizing}
         onConfirm={onFinalizeAll}
@@ -1011,4 +1014,32 @@ function SeatingListView({ assignments }: { assignments: SeatingAssignment[] }) 
       </table>
     </div>
   );
+}
+
+/**
+ * Wording for "Finalize all validated": which rooms get locked, and — so nobody thinks every room is done — which
+ * rooms are left out and why (not generated yet, generation failed on a hard rule, still generating). Finalized rooms are
+ * already locked and not mentioned.
+ */
+export function describeFinalizeAll(rooms: { roomNumber: string; status?: string }[]): { title: string; description: string } {
+  const name = (r: { roomNumber: string }) => `Room ${r.roomNumber}`;
+  const ready = rooms.filter((r) => r.status === 'VALIDATED');
+  const open = rooms.filter((r) => r.status !== 'FINALIZED');
+  const skipped = open.filter((r) => r.status !== 'VALIDATED');
+  const roomsWord = (n: number) => `${n} room${n === 1 ? '' : 's'}`;
+
+  const title = skipped.length === 0 ? 'Finalize seating for all validated rooms?' : `Finalize seating for ${ready.length} of ${roomsWord(open.length)}?`;
+  let description = `This locks seating for ${ready.map(name).join(', ')} and students will see their seat — finalized plans cannot be regenerated.`;
+  if (skipped.length > 0) {
+    const why = (r: { status?: string }) =>
+      !r.status || r.status === 'SUPERSEDED'
+        ? 'seating not generated yet'
+        : r.status === 'FAILED'
+          ? 'has problems to fix — generate it again'
+          : r.status === 'DRAFT'
+            ? 'still being generated'
+            : 'not validated yet';
+    description += ` Not included: ${skipped.map((r) => `${name(r)} (${why(r)})`).join(', ')} — finalize ${skipped.length === 1 ? 'it' : 'them'} separately once ready.`;
+  }
+  return { title, description };
 }

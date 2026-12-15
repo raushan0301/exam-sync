@@ -28,7 +28,7 @@ export function addResultMessage(result: AddRosterEntriesResult): { title: strin
     const reasons = [...byReason.keys()];
     parts.push(`${result.skipped.length} skipped${reasons.length === 1 ? ` (${reasons[0]})` : ''}`);
   }
-  if (result.already_on_roster > 0) parts.push(`${result.already_on_roster} already on the roster`);
+  if (result.already_on_roster > 0) parts.push(`${result.already_on_roster} already added`);
   const description =
     byReason.size > 1
       ? [...byReason.entries()].map(([why, n]) => `${n} ${why}`).join(' · ')
@@ -39,7 +39,7 @@ export function addResultMessage(result: AddRosterEntriesResult): { title: strin
 }
 
 function blockedReason(c: Candidate): string | null {
-  if (c.onRoster) return 'On roster';
+  if (c.onRoster) return 'Already added';
   if (c.otherQuizTitle) return `Sits ${c.otherQuizTitle}`;
   return null;
 }

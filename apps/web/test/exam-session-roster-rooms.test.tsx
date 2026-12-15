@@ -185,14 +185,14 @@ describe('Roster', () => {
     expect(screen.getByRole('button', { name: 'All 1' })).toHaveAttribute('aria-pressed', 'true');
 
     await user.click(within(row).getByRole('button', { name: 'Actions for Jane Doe' }));
-    await user.click(await screen.findByRole('menuitem', { name: /remove from roster/i }));
-    const dialog = await screen.findByRole('dialog', { name: /remove jane doe from the roster/i });
+    await user.click(await screen.findByRole('menuitem', { name: /remove from session/i }));
+    const dialog = await screen.findByRole('dialog', { name: /remove jane doe from this session/i });
     const confirm = within(dialog).getByRole('button', { name: /^remove$/i });
     expect(confirm).toBeDisabled();
     await user.type(within(dialog).getByLabelText(/reason/i), 'Withdrew from exam.');
     await user.click(confirm);
 
-    expect(await screen.findByText('Removed 1 student from the roster')).toBeInTheDocument();
+    expect(await screen.findByText('Removed 1 student from the session')).toBeInTheDocument();
     // Removed rows leave the default view but stay on record under their own chip.
     await waitFor(() => expect(screen.queryByRole('cell', { name: 'Jane Doe' })).not.toBeInTheDocument());
     await user.click(await screen.findByRole('button', { name: 'Removed 1' }));
@@ -238,7 +238,7 @@ describe('Roster', () => {
     await user.type(within(drawer).getByLabelText(/involve specific students/i), 'R001');
     const onRoster = within(within(drawer).getByRole('list', { name: 'Matching students' })).getByLabelText('R001 Jane Doe');
     expect(onRoster).toBeDisabled();
-    expect(within(drawer).getAllByText('On roster').length).toBeGreaterThan(0);
+    expect(within(drawer).getAllByText('Already added').length).toBeGreaterThan(0);
   });
 
   it('filters the table by search text and status chip', async () => {
@@ -383,6 +383,27 @@ describe('Room request + admin approval', () => {
       updatedAt: NOW,
     }));
   }
+
+  it('the Students list shows 10 at a time, with the range and Next / Previous for the rest', async () => {
+    signInAsAdmin();
+    setMockExamSessions([makeSession()]);
+    setMockQuizzes([makeQuiz()]);
+    setMockExamSessionRooms([]);
+    setMockRooms([makeRoom()]);
+    setMockRoster(rosterFor('session-1', 23));
+    setMockStudents([]);
+
+    renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
+
+    const range = await screen.findByTestId('roster-page-range');
+    expect(range).toHaveTextContent('Showing 1–10 of 23');
+    await userEvent.click(screen.getByRole('button', { name: /next/i }));
+    await waitFor(() => expect(screen.getByTestId('roster-page-range')).toHaveTextContent('Showing 11–20 of 23'));
+    await userEvent.click(screen.getByRole('button', { name: /next/i }));
+    await waitFor(() => expect(screen.getByTestId('roster-page-range')).toHaveTextContent('Showing 21–23 of 23'));
+    await userEvent.click(screen.getByRole('button', { name: /^prev$/i }));
+    await waitFor(() => expect(screen.getByTestId('roster-page-range')).toHaveTextContent('Showing 11–20 of 23'));
+  });
 
   it('faculty submits a room request, then admin reviews and approves it', async () => {
     signInAsAdmin();

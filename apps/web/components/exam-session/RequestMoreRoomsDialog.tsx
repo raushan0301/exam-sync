@@ -148,7 +148,7 @@ export function RequestMoreRoomsDialog({ open, onOpenChange, session }: RequestM
               rows={3}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g. Late additions to the roster, and the open rooms cannot seat everyone."
+              placeholder="e.g. Late additions to the students, and the open rooms cannot seat everyone."
             />
             <p className="text-xs text-text-muted" aria-live="polite">
               {tooShort ? `At least ${MIN_ROOM_REQUEST_REASON_LENGTH} characters (${trimmedLength}/${MIN_ROOM_REQUEST_REASON_LENGTH}).` : 'Ready to send.'}

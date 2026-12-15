@@ -2682,7 +2682,12 @@ export const handlers = [
     const removed = all.filter((r) => r.status === 'CANCELLED').length;
     const detainedCount = all.filter((r) => r.status === 'ASSIGNED' && !!r.detainedAt).length;
     const counts = { all: all.length - removed, active: all.length - removed - detainedCount, detained: detainedCount, removed };
-    return HttpResponse.json({ items: found, next_cursor: null, counts });
+    // Pages like the real API: `limit` rows from an opaque cursor (here just the offset), `next_cursor` while more remain.
+    const limit = Number(url.searchParams.get('limit')) || found.length || 1;
+    const offset = Number(url.searchParams.get('cursor')) || 0;
+    const page = found.slice(offset, offset + limit);
+    const next_cursor = offset + limit < found.length ? String(offset + limit) : null;
+    return HttpResponse.json({ items: page, next_cursor, counts });
   }),
 
   http.post(`${API_BASE_URL}/exam-sessions/:id/roster`, async ({ request, params }) => {

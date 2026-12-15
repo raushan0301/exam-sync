@@ -99,7 +99,7 @@ describe('Seating plan print', () => {
     expect(screen.getByText('Other exam')).toBeInTheDocument();
     const rows = screen.getAllByRole('table')[1].querySelectorAll('tbody tr');
     expect(within(rows[0] as HTMLElement).getByText('R1')).toBeInTheDocument();
-    expect(within(rows[0] as HTMLElement).getByText('Row 1 · Seat 1')).toBeInTheDocument();
+    expect(within(rows[0] as HTMLElement).queryByText('Row 1 · Seat 1')).toBeNull(); // the grid shows where each student sits; no seat column in the list
     expect(within(rows[1] as HTMLElement).getByText('Bina')).toBeInTheDocument();
   });
 

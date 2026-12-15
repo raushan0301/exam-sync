@@ -240,7 +240,7 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
     },
     {
       id: 'roster',
-      label: 'Roster',
+      label: 'Students',
       icon: <Users size={16} />,
       count: overview ? String(overview.roster.total) : undefined,
       tone: facts.students ? 'success' : 'neutral',
@@ -409,7 +409,7 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
             <QuizAttachPanel session={session} readOnly={readOnly} />
           </Section>
 
-          <Section id="roster" title="Roster">
+          <Section id="roster" title="Students">
             <RosterPanel session={session} readOnly={readOnly} />
           </Section>
 

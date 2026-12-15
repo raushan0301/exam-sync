@@ -217,7 +217,7 @@ export function SessionOverview({ session, overview, facts, pendingRoomRequest }
             />
             <ReadinessItem
               state={rosterState}
-              title="Roster complete"
+              title="Students added"
               detail={
                 overview
                   ? `${facts.students} eligible student${facts.students === 1 ? '' : 's'}${facts.detained ? ` · ${facts.detained} detained` : ''}`
@@ -232,7 +232,7 @@ export function SessionOverview({ session, overview, facts, pendingRoomRequest }
                   ? 'Room request waiting for admin approval'
                   : facts.roomCount > 0
                     ? `${session.rooms.map(roomLabel).join(', ')}${session.backupRoom ? ' (+1 backup)' : ''}`
-                    : 'Request rooms for the roster'
+                    : 'Request rooms for these students'
               }
             />
             <ReadinessItem

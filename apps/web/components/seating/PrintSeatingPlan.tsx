@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui';
 import { formatTime } from '@/lib/format-time';
 import type { AttendanceStatus, Incident, SeatingAssignment } from '@/lib/queries/types';
-import { seatName, seatNameFromLabel } from '@/lib/seat-name';
+import { seatNameFromLabel } from '@/lib/seat-name';
 import { outOfUseLabel, outOfUseSummary } from '@/lib/seat-out-of-use';
 
 export interface PrintSeatingPlanProps {
@@ -170,7 +170,6 @@ export function SeatingPrintSheet({
     }
     return [...counts.values()];
   }, [assignments]);
-  const labelBySeat = useMemo(() => new Map(seats.map((s) => [s.id, seatName(s.rowIndex, s.colIndex)])), [seats]);
   const otherTitles = [...new Set((takenByOthers ?? []).map((t) => t.quizTitle))];
   const list = useMemo(
     () => [...assignments].sort((a, b) => a.student.rollNumber.localeCompare(b.student.rollNumber, undefined, { numeric: true })),
@@ -234,7 +233,7 @@ export function SeatingPrintSheet({
             </th>
           </tr>
           <tr>
-            <th style={head}>Row \ Seat</th>
+            <th style={head}>Row \ Column</th>
             {grid.cols.map((c) => (
               <th key={c} style={head}>
                 {c + 1}
@@ -285,7 +284,7 @@ export function SeatingPrintSheet({
       <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 11 }}>
         <thead>
           <tr>
-            {['#', 'Roll No.', 'Name', ...(showQuizColumn ? ['Quiz'] : []), 'Seat', ...(attendance ? ['Attendance', 'Incident'] : []), 'Signature'].map((h) => (
+            {['#', 'Roll No.', 'Name', ...(showQuizColumn ? ['Quiz'] : []), ...(attendance ? ['Attendance', 'Incident'] : []), 'Signature'].map((h) => (
               <th key={h} style={{ border: '1px solid #000', padding: '3px 6px', textAlign: 'left' }}>
                 {h}
               </th>
@@ -299,7 +298,6 @@ export function SeatingPrintSheet({
               <td style={{ border: '1px solid #000', padding: '3px 6px', fontFamily: 'monospace' }}>{a.student.rollNumber}</td>
               <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{a.student.name}</td>
               {showQuizColumn && <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{a.quiz.title}</td>}
-              <td style={{ border: '1px solid #000', padding: '3px 6px' }}>{labelBySeat.get(a.seatId) ?? seatNameFromLabel(a.seat?.seatLabel) ?? ''}</td>
               {attendance && (
                 <>
                   <td
