@@ -162,11 +162,43 @@ describe('AuthService', () => {
       await expect(service.refresh('garbage')).rejects.toThrow(UnauthorizedException);
     });
 
-    it('rejects and revokes the whole chain on reuse of a consumed token', async () => {
+    it('accepts a token exchanged seconds ago (lost reply, second tab) without signing the user out', async () => {
+      prisma.refreshToken.findUnique.mockResolvedValue({
+        id: 'rt-1',
+        userId: 'user-1',
+        consumedAt: new Date(Date.now() - 5_000),
+        revokedAt: null,
+        expiresAt: new Date(Date.now() + 100000),
+      });
+      prisma.user.findUnique.mockResolvedValue(activeUser);
+
+      await expect(service.refresh('just-used')).resolves.toEqual(
+        expect.objectContaining({ refresh_token: expect.any(String) }),
+      );
+      expect(authAudit.record).not.toHaveBeenCalledWith('TOKEN_REFRESH_REUSE_DETECTED', expect.anything());
+      // The original exchange time is kept: only a not-yet-consumed row may be stamped.
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledTimes(1);
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'rt-1', consumedAt: null } }),
+      );
+    });
+
+    it('rejects a revoked token even if it was exchanged seconds ago (signed out meanwhile)', async () => {
       prisma.refreshToken.findUnique.mockResolvedValue({
         id: 'rt-1',
         userId: 'user-1',
         consumedAt: new Date(),
+        revokedAt: new Date(),
+        expiresAt: new Date(Date.now() + 100000),
+      });
+      await expect(service.refresh('signed-out')).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('rejects and revokes the whole chain on reuse of a consumed token', async () => {
+      prisma.refreshToken.findUnique.mockResolvedValue({
+        id: 'rt-1',
+        userId: 'user-1',
+        consumedAt: new Date(Date.now() - 61_000),
         revokedAt: null,
         expiresAt: new Date(Date.now() + 100000),
       });

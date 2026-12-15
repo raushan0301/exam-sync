@@ -126,6 +126,54 @@ describe('apiFetch', () => {
     expect(localRefreshCalls).toBe(1);
   });
 
+  describe('with another tab open', () => {
+    const onlyRotatedWorks = http.get(`${API_BASE_URL}/protected`, ({ request }) =>
+      request.headers.get('authorization') === `Bearer ${ROTATED_ACCESS_TOKEN}`
+        ? HttpResponse.json({ ok: true })
+        : HttpResponse.json({ statusCode: 401, message: 'Unauthorized' }, { status: 401 }),
+    );
+
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, 'locks');
+    });
+
+    it('waits for its refresh and uses the new tokens instead of refreshing again', async () => {
+      setTokens('stale-token', VALID_REFRESH_TOKEN);
+      let refreshCalls = 0;
+      // The other tab holds the lock and finishes its refresh before this tab gets its turn.
+      const request = vi.fn(async (_name: string, run: () => Promise<unknown>) => {
+        setTokens(ROTATED_ACCESS_TOKEN, ROTATED_REFRESH_TOKEN);
+        return run();
+      });
+      Object.defineProperty(navigator, 'locks', { value: { request }, configurable: true });
+      server.use(
+        onlyRotatedWorks,
+        http.post(`${API_BASE_URL}/auth/refresh`, () => {
+          refreshCalls += 1;
+          return HttpResponse.json({ message: 'reused' }, { status: 401 });
+        }),
+      );
+
+      await expect(apiFetch('/protected')).resolves.toEqual({ ok: true });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(refreshCalls).toBe(0);
+    });
+
+    it('without Web Locks: a rejected refresh is ignored when the other tab stored newer tokens meanwhile', async () => {
+      setTokens('stale-token', VALID_REFRESH_TOKEN);
+      server.use(
+        onlyRotatedWorks,
+        http.post(`${API_BASE_URL}/auth/refresh`, () => {
+          setTokens(ROTATED_ACCESS_TOKEN, ROTATED_REFRESH_TOKEN);
+          return HttpResponse.json({ message: 'reused' }, { status: 401 });
+        }),
+      );
+
+      await expect(apiFetch('/protected')).resolves.toEqual({ ok: true });
+      expect(getRefreshToken()).toBe(ROTATED_REFRESH_TOKEN);
+    });
+  });
+
   it('never retries more than once even if the retried request is still 401', async () => {
     setTokens('stale-token', VALID_REFRESH_TOKEN);
     let calls = 0;

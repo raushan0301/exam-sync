@@ -76,8 +76,9 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
         <ExamStateChip state={state} />
       </div>
 
-      <div className={cn('mt-4 flex flex-col gap-5', seated && 'lg:flex-row lg:items-center lg:justify-between')}>
-        <div className="min-w-0">
+      {/* Wraps by the card's own width, not the window's: the sidebar and side column can leave it narrow on a laptop. */}
+      <div className={cn('mt-4 flex gap-5', seated ? 'flex-wrap items-center' : 'flex-col')}>
+        <div className={cn('min-w-0', seated && 'grow-[999] basis-[280px]')}>
           <p className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
             <CodeChip code={entry.quiz.subjectCode} />
             {entry.quiz.subjectName}
@@ -89,7 +90,7 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
         </div>
 
         {seated ? (
-          <div className="grid shrink-0 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-3 lg:w-[400px]">
+          <div className="grid min-w-0 grow basis-[380px] grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-3">
             <div className="min-w-0 rounded-lg border border-border bg-neutral-50 px-3 py-3 sm:px-4">
               <p className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">Room</p>
               <p
@@ -141,7 +142,7 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
           </p>
           <Link
             href={examHref(entry)}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-md border border-border-strong bg-surface px-4 text-sm font-medium text-text hover:bg-neutral-50 sm:min-h-[36px]"
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-border-strong bg-surface px-4 text-sm font-medium text-text hover:bg-neutral-50 sm:min-h-[36px]"
           >
             <MapIcon size={16} aria-hidden="true" />
             {seated ? 'View room map' : 'View exam details'}

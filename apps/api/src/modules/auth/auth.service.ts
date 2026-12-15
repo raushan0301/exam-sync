@@ -25,6 +25,12 @@ export interface TokenPair {
 }
 
 const REFRESH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+/**
+ * How long a refresh token that was just exchanged still works. The reply carrying its replacement can be lost (page
+ * reloaded mid-request, dropped connection) or two tabs can refresh at once; without this the honest browser looks like
+ * a thief and the user is signed out everywhere.
+ */
+const REFRESH_REUSE_GRACE_MS = 60 * 1000;
 const ACCESS_TOKEN_TTL_SECONDS = 15 * 60; // 15 minutes (ARCHITECTURE.md §AG)
 
 /**
@@ -103,7 +109,9 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token.');
     }
 
-    if (existing.revokedAt || existing.consumedAt) {
+    const justConsumed =
+      !!existing.consumedAt && Date.now() - existing.consumedAt.getTime() <= REFRESH_REUSE_GRACE_MS;
+    if (existing.revokedAt || (existing.consumedAt && !justConsumed)) {
       // A consumed-or-revoked token being presented again is the classic
       // refresh-token-theft signal: someone captured an old token from the
       // rotation chain. Revoke every token this user holds so the
@@ -145,8 +153,9 @@ export class AuthService {
       where: { tokenHash: newTokenHash },
     });
 
-    await this.prisma.refreshToken.update({
-      where: { id: existing.id },
+    // Only the first exchange stamps the token, so reusing it can't stretch the grace period.
+    await this.prisma.refreshToken.updateMany({
+      where: { id: existing.id, consumedAt: null },
       data: { consumedAt: new Date(), replacedById: newRow?.id },
     });
 

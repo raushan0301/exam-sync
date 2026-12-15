@@ -8,6 +8,7 @@
  * which returns the SAME in-flight promise if one is already running
  * instead of firing a new POST /auth/refresh. Once it settles (success or
  * failure) the slot is cleared so a later 401 can start a fresh refresh.
+ * Across tabs, `withRefreshLock` does the same job.
  */
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
@@ -55,7 +56,6 @@ const AUTH_EXEMPT_PATHS = ['/auth/login', '/auth/refresh', '/auth/logout'];
 
 let refreshPromise: Promise<RefreshOutcome> | null = null;
 
-/** Returns the single shared in-flight refresh promise, starting one if needed. */
 /**
  * - `ok`: new tokens stored.
  * - `expired`: the server rejected the refresh token (expired, revoked, missing), so the user must sign in again.
@@ -64,10 +64,28 @@ let refreshPromise: Promise<RefreshOutcome> | null = null;
  */
 type RefreshOutcome = 'ok' | 'expired' | 'unavailable';
 
-function getRefreshPromise(): Promise<RefreshOutcome> {
+/** Give up on a refresh after this long, so a hung request can't keep other tabs waiting for the lock. */
+const REFRESH_TIMEOUT_MS = 20_000;
+
+/**
+ * One refresh at a time across ALL tabs: tabs share the same stored tokens, and a refresh token works only once, so two
+ * tabs refreshing together would look like a stolen token to the server. Browsers without Web Locks just run it.
+ */
+async function withRefreshLock(run: () => Promise<RefreshOutcome>): Promise<RefreshOutcome> {
+  if (typeof navigator === 'undefined' || !navigator.locks) return run();
+  return await navigator.locks.request('exam-sync-token-refresh', run);
+}
+
+/**
+ * Returns this tab's single in-flight refresh promise, starting one if needed. `failedToken` is the access token the
+ * server just rejected: if storage already holds a different one, another tab has refreshed and there is nothing to do.
+ */
+function getRefreshPromise(failedToken: string | null): Promise<RefreshOutcome> {
   if (refreshPromise) return refreshPromise;
 
-  refreshPromise = (async (): Promise<RefreshOutcome> => {
+  refreshPromise = withRefreshLock(async (): Promise<RefreshOutcome> => {
+    const current = getAccessToken();
+    if (current && current !== failedToken) return 'ok';
     const refreshToken = getRefreshToken();
     if (!refreshToken) return 'expired';
 
@@ -76,9 +94,14 @@ function getRefreshPromise(): Promise<RefreshOutcome> {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
+        signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
       });
       if (res.status === 429 || res.status >= 500) return 'unavailable';
-      if (!res.ok) return 'expired';
+      if (!res.ok) {
+        // Another tab may have stored a newer pair while this was in flight (browsers without Web Locks).
+        const latest = getRefreshToken();
+        return latest && latest !== refreshToken ? 'ok' : 'expired';
+      }
       const data = (await res.json()) as TokenPair;
       // Refresh tokens rotate server-side — always persist the NEW pair.
       setTokens(data.access_token, data.refresh_token);
@@ -86,7 +109,7 @@ function getRefreshPromise(): Promise<RefreshOutcome> {
     } catch {
       return 'unavailable';
     }
-  })().finally(() => {
+  }).finally(() => {
     refreshPromise = null;
   });
 
@@ -145,7 +168,7 @@ export async function apiFetch<T = unknown>(path: string, options: ApiFetchOptio
 
   if (!res.ok) {
     if (res.status === 401 && !isExempt && !options._isRetry) {
-      const outcome = await getRefreshPromise();
+      const outcome = await getRefreshPromise(token);
       if (outcome === 'ok') {
         return apiFetch<T>(path, { ...options, _isRetry: true });
       }

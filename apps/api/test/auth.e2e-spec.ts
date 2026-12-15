@@ -210,32 +210,43 @@ describe('Auth + RBAC (e2e)', () => {
   });
 
   describe('POST /auth/refresh', () => {
-    it('rotates the refresh token and the old one can no longer be used', async () => {
-      const login = await request(app.getHttpServer())
-        .post('/auth/login')
-        .send({ email: adminEmail, password })
-        .expect(200);
+    const login = async () =>
+      (await request(app.getHttpServer()).post('/auth/login').send({ email: adminEmail, password }).expect(200)).body
+        .refresh_token as string;
+    const refresh = (token: string) => request(app.getHttpServer()).post('/auth/refresh').send({ refresh_token: token });
 
-      const originalRefreshToken = login.body.refresh_token;
+    it('rotates the refresh token; reusing the old one later fails and revokes the whole chain', async () => {
+      const original = await login();
+      const refreshed = await refresh(original).expect(200);
+      expect(refreshed.body.refresh_token).not.toBe(original);
 
-      const refreshed = await request(app.getHttpServer())
-        .post('/auth/refresh')
-        .send({ refresh_token: originalRefreshToken })
-        .expect(200);
+      // Past the grace period, the consumed token is treated as stolen.
+      const user = await prisma.user.findUniqueOrThrow({ where: { email: adminEmail } });
+      await prisma.refreshToken.updateMany({
+        where: { userId: user.id, consumedAt: { not: null } },
+        data: { consumedAt: new Date(Date.now() - 2 * 60 * 1000) },
+      });
+      await refresh(original).expect(401);
+      await refresh(refreshed.body.refresh_token).expect(401);
+    });
 
-      expect(refreshed.body.refresh_token).not.toBe(originalRefreshToken);
+    it('two tabs refreshing at once, or a lost reply, keep the user signed in', async () => {
+      const original = await login();
+      const [a, b] = await Promise.all([refresh(original), refresh(original)]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      await refresh(original).expect(200); // reply lost: the browser still holds the old token
+      await refresh(a.body.refresh_token).expect(200);
+      await refresh(b.body.refresh_token).expect(200);
+    });
 
-      // Reusing the now-consumed original token must fail AND (theft
-      // detection) revoke the whole chain, including the token just issued.
+    it('signing out ends the grace period too', async () => {
+      const original = await login();
+      const next = await refresh(original).expect(200);
       await request(app.getHttpServer())
-        .post('/auth/refresh')
-        .send({ refresh_token: originalRefreshToken })
-        .expect(401);
-
-      await request(app.getHttpServer())
-        .post('/auth/refresh')
-        .send({ refresh_token: refreshed.body.refresh_token })
-        .expect(401);
+        .post('/auth/logout')
+        .set('Authorization', `Bearer ${next.body.access_token}`)
+        .expect(204);
+      await refresh(original).expect(401);
     });
 
     it('rejects a garbage refresh token', async () => {
