@@ -81,6 +81,8 @@ migration.
 - `PORT` (defaults to 3000)
 - `NODE_ENV` (set to `production` by the image/compose)
 
+- `TRUST_PROXY` and the `RATE_LIMIT_*` settings (optional — see "Rate limiting on a campus network" below)
+
 **web** (`apps/web`)
 - `NEXT_PUBLIC_API_URL` (build-time — baked into the client bundle, not a
   runtime env var; passed as a Docker build arg)
@@ -88,6 +90,38 @@ migration.
 **redis**: no credentials in this topology (no `requirepass` configured) —
 if this ever sits on a network the API isn't co-located on, add one; the
 placeholder compose here assumes redis is not publicly reachable.
+
+## Rate limiting on a campus network
+
+Students on university Wi-Fi usually reach the server from **one shared public IP**, so the API does not limit
+signed-in users by IP:
+
+| Who | Limited by | Default per minute | Setting |
+|---|---|---|---|
+| Signed-in user (any role) | their account | 300 requests | `RATE_LIMIT_PER_USER_PER_MINUTE` |
+| Login | IP + email | 10 tries (5 wrong passwords also lock the account for 15 min) | `RATE_LIMIT_LOGIN_PER_ACCOUNT_PER_MINUTE` |
+| Session refresh | IP + browser session | 10 | `RATE_LIMIT_REFRESH_PER_SESSION_PER_MINUTE` |
+| All logins (or refreshes) from one IP | IP | 1000 | `RATE_LIMIT_AUTH_PER_IP_PER_MINUTE` |
+| Anything without a sign-in | IP | 100 | `RATE_LIMIT_ANONYMOUS_PER_IP_PER_MINUTE` |
+
+If more than ~1000 students may log in within one minute from the same campus IP, raise
+`RATE_LIMIT_AUTH_PER_IP_PER_MINUTE`.
+
+**Reverse proxy (`TRUST_PROXY`).** Behind nginx or a load balancer every request reaches the API from the proxy, so
+set `TRUST_PROXY` to the number of proxies in front of it (nginx alone: `1`) and have the proxy pass the client
+address, e.g. in nginx:
+
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+```
+
+Leave it unset when browsers reach the API directly; never `true` if clients can reach the API without going
+through the proxy (they could fake their IP). The API logs a `TrustProxy` warning once if it sees
+`X-Forwarded-For` while `TRUST_PROXY` is unset. On Vercel it defaults to one hop.
+
+Counters are kept in each API process's memory. With several API processes behind a load balancer the limits apply
+per process, i.e. they are looser, never stricter.
 
 ## Database / Redis setup
 

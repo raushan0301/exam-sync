@@ -409,7 +409,7 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
             <QuizAttachPanel session={session} readOnly={readOnly} />
           </Section>
 
-          <Section id="roster" title="Students">
+          <Section id="roster" title="Students" lazy>
             <RosterPanel session={session} readOnly={readOnly} />
           </Section>
 
@@ -456,7 +456,7 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
             {canRequestMoreRooms && <RequestMoreRoomsDialog open={moreRoomsOpen} onOpenChange={setMoreRoomsOpen} session={session} />}
           </Section>
 
-          <Section id="seating" title="Seating">
+          <Section id="seating" title="Seating" lazy>
             <SeatingPanel
               session={session}
               readOnly={readOnly}
@@ -466,15 +466,15 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
             />
           </Section>
 
-          <Section id="invigilators" title="Invigilators">
+          <Section id="invigilators" title="Invigilators" lazy>
             <InvigilatorPanel session={session} readOnly={readOnly} />
           </Section>
 
-          <Section id="attendance" title="Attendance Overview">
+          <Section id="attendance" title="Attendance Overview" lazy>
             <AttendanceOverviewPanel session={session} />
           </Section>
 
-          <Section id="incidents" title="Incidents" hideTitle>
+          <Section id="incidents" title="Incidents" hideTitle lazy>
             <SessionIncidentsPanel session={session} isAdmin={readOnly} />
           </Section>
         </div>
@@ -568,14 +568,55 @@ function SectionNavButton({ item, active, onClick }: { item: NavItem; active: bo
   );
 }
 
-function Section({ id, title, hideTitle, children }: { id: SectionId; title: string; hideTitle?: boolean; children: ReactNode }) {
+/**
+ * One section of the session page. A `lazy` section mounts its contents — and so starts its data requests — only once
+ * it comes within a screen or so of the viewport (or is jumped to from the menu), so opening a session asks the API
+ * for the overview first instead of ~20 requests at once for sections nobody has scrolled to yet. Without
+ * IntersectionObserver (old browsers, tests) everything mounts straight away.
+ */
+function Section({
+  id,
+  title,
+  hideTitle,
+  lazy,
+  children,
+}: {
+  id: SectionId;
+  title: string;
+  hideTitle?: boolean;
+  lazy?: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const [shown, setShown] = useState(() => !lazy || typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    const el = ref.current;
+    if (shown || !el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setShown(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [shown]);
+
+  const body = shown ? children : <SkeletonText lines={4} />;
   return (
-    <section id={`section-${id}`} className="scroll-mt-4">
+    <section ref={ref} id={`section-${id}`} className="scroll-mt-4">
       {hideTitle ? (
-        children
+        shown ? (
+          children
+        ) : (
+          <Card padding="dense">{body}</Card>
+        )
       ) : (
         <Card header={<h2 className="text-sm font-semibold text-text">{title}</h2>} padding="dense">
-          {children}
+          {body}
         </Card>
       )}
     </section>

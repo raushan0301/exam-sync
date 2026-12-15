@@ -211,44 +211,30 @@ export class ExamSessionsService {
       return [];
     }
 
-    // Every currently-active attachment across every session, resolved
-    // per-quiz through the SAME QuizOwnershipService rule the rest of
-    // this module already relies on (own-or-co-instruct) — reused here
-    // rather than hand-rolling a second, parallel Prisma query for the
-    // same rule (which drifted out of sync from the real one on the
-    // FIRST attempt: FacultySubjectBatchAssignment has no `isActive`
-    // column, only `endedAt: null`). This list is over active
-    // attachments, not over all exam sessions, so it stays small in
-    // practice even without pushing the filter into SQL.
-    const activeAttachments = await this.prisma.examSessionQuiz.findMany({
-      where: { isActiveAttachment: true },
-      include: { quiz: true },
+    // Sessions with an active quiz this faculty owns or co-instructs — the SAME rule as
+    // QuizOwnershipService.isOwnerOrCoInstructor (creator, or an active CO_INSTRUCTOR assignment for the quiz's subject
+    // and one of its batches), but as ONE query instead of one check per attachment in the whole system (that loop made
+    // ~150 sequential queries per call, growing with every exam anyone schedules). A faculty co-instructs only a few
+    // subject+batch pairs, so they go straight into the filter. Plus sessions this faculty created (even with no quiz
+    // attached yet) — mirrors ExamSessionsAccessRepository's `createdByAdminId` check.
+    const coInstructs = await this.prisma.facultySubjectBatchAssignment.findMany({
+      where: { facultyId: actingFaculty.id, role: 'CO_INSTRUCTOR', endedAt: null },
+      select: { subjectId: true, batchId: true },
     });
+    const quizRule: Prisma.QuizWhereInput[] = [
+      { createdByFacultyId: actingFaculty.id },
+      ...coInstructs.map((a) => ({ subjectId: a.subjectId, batches: { some: { batchId: a.batchId } } })),
+    ];
+    const [attached, ownSessions] = await Promise.all([
+      this.prisma.examSessionQuiz.findMany({
+        where: { isActiveAttachment: true, quiz: { OR: quizRule } },
+        select: { examSessionId: true },
+        distinct: ['examSessionId'],
+      }),
+      this.prisma.examSession.findMany({ where: { createdByAdminId: actor.id }, select: { id: true } }),
+    ]);
 
-    const ownedSessionIds = new Set<string>();
-    for (const attachment of activeAttachments) {
-      if (ownedSessionIds.has(attachment.examSessionId)) {
-        continue;
-      }
-      if (await this.quizOwnershipService.isOwnerOrCoInstructor(attachment.quiz, actor)) {
-        ownedSessionIds.add(attachment.examSessionId);
-      }
-    }
-
-    // A session this faculty created is theirs to see even before any
-    // quiz is attached, or after the only attach attempt failed (e.g. a
-    // conflict) and left it an orphan — mirrors
-    // ExamSessionsAccessRepository's own `createdByAdminId` check, so a
-    // session that fails to appear here doesn't ALSO 404 on its detail
-    // page (or vice versa).
-    const ownSessions = await this.prisma.examSession.findMany({
-      where: { createdByAdminId: actor.id },
-      select: { id: true },
-    });
-    for (const s of ownSessions) {
-      ownedSessionIds.add(s.id);
-    }
-
+    const ownedSessionIds = new Set<string>([...attached.map((a) => a.examSessionId), ...ownSessions.map((s) => s.id)]);
     return [...ownedSessionIds];
   }
 

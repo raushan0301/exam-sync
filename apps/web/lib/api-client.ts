@@ -53,15 +53,23 @@ interface TokenPair {
 // Paths that must never trigger the 401-refresh-retry dance (avoids loops).
 const AUTH_EXEMPT_PATHS = ['/auth/login', '/auth/refresh', '/auth/logout'];
 
-let refreshPromise: Promise<boolean> | null = null;
+let refreshPromise: Promise<RefreshOutcome> | null = null;
 
 /** Returns the single shared in-flight refresh promise, starting one if needed. */
-function getRefreshPromise(): Promise<boolean> {
+/**
+ * - `ok`: new tokens stored.
+ * - `expired`: the server rejected the refresh token (expired, revoked, missing), so the user must sign in again.
+ * - `unavailable`: the server didn't answer it (rate limited, down, offline). The session may well still be valid, so
+ *   the user is NOT signed out: the request fails with a "try again" error and the next one refreshes again.
+ */
+type RefreshOutcome = 'ok' | 'expired' | 'unavailable';
+
+function getRefreshPromise(): Promise<RefreshOutcome> {
   if (refreshPromise) return refreshPromise;
 
-  refreshPromise = (async () => {
+  refreshPromise = (async (): Promise<RefreshOutcome> => {
     const refreshToken = getRefreshToken();
-    if (!refreshToken) return false;
+    if (!refreshToken) return 'expired';
 
     try {
       const res = await fetch(new URL('/auth/refresh', API_BASE_URL).toString(), {
@@ -69,13 +77,14 @@ function getRefreshPromise(): Promise<boolean> {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken }),
       });
-      if (!res.ok) return false;
+      if (res.status === 429 || res.status >= 500) return 'unavailable';
+      if (!res.ok) return 'expired';
       const data = (await res.json()) as TokenPair;
       // Refresh tokens rotate server-side — always persist the NEW pair.
       setTokens(data.access_token, data.refresh_token);
-      return true;
+      return 'ok';
     } catch {
-      return false;
+      return 'unavailable';
     }
   })().finally(() => {
     refreshPromise = null;
@@ -136,9 +145,13 @@ export async function apiFetch<T = unknown>(path: string, options: ApiFetchOptio
 
   if (!res.ok) {
     if (res.status === 401 && !isExempt && !options._isRetry) {
-      const refreshed = await getRefreshPromise();
-      if (refreshed) {
+      const outcome = await getRefreshPromise();
+      if (outcome === 'ok') {
         return apiFetch<T>(path, { ...options, _isRetry: true });
+      }
+      if (outcome === 'unavailable') {
+        // Keep the user signed in; this request reads as "busy, try again".
+        throw new ApiError(429, data);
       }
       redirectToLogin();
       throw new ApiError(401, data);

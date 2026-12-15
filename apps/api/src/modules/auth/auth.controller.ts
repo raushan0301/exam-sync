@@ -7,6 +7,7 @@ import { RefreshDto } from './dto/refresh.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { Public } from '../../common/auth/public.decorator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
+import { AuthEntry, RATE_LIMIT_TTL_MS, loginTracker, rateLimits, refreshTracker } from '../../common/rate-limit/rate-limit';
 import { AllowWhenPasswordChangeRequired } from '../../common/auth/allow-password-change-required.decorator';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 
@@ -20,7 +21,10 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Public()
-  @Throttle({ default: { limit: 5, ttl: 60_000 } }) // per-IP token bucket (ARCHITECTURE.md §AG)
+  // Per IP + email (not per IP alone: a campus shares one IP), plus the per-IP `authIp` ceiling. Repeated wrong
+  // passwords also lock the account for 15 minutes (LoginAttemptTrackerService).
+  @AuthEntry()
+  @Throttle({ default: { limit: () => rateLimits().loginPerAccountPerMinute, ttl: RATE_LIMIT_TTL_MS, getTracker: loginTracker } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(@Body() dto: LoginDto, @Req() req: Request) {
@@ -31,7 +35,9 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  // Per IP + refresh token (one browser session), plus the per-IP `authIp` ceiling.
+  @AuthEntry()
+  @Throttle({ default: { limit: () => rateLimits().refreshPerSessionPerMinute, ttl: RATE_LIMIT_TTL_MS, getTracker: refreshTracker } })
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   async refresh(@Body() dto: RefreshDto, @Req() req: Request) {

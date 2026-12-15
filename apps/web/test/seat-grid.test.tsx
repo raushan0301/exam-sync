@@ -27,3 +27,58 @@ describe('SeatMap grid', () => {
     expect(screen.getByTestId('seat-summary')).toHaveTextContent('5 seats · 0 occupied · 5 empty');
   });
 });
+
+describe('SeatMap colours (eye comfort)', () => {
+  const s0 = seat(0, 0);
+  const s1 = seat(0, 1);
+  const s2 = seat(0, 2);
+  const assign = (st: ReturnType<typeof seat>, n: number) =>
+    ({
+      id: `a${n}`,
+      seatingPlanId: 'p1',
+      studentId: `st${n}`,
+      quizId: 'q1',
+      seatId: st.id,
+      createdAt: '',
+      seat: st,
+      student: { id: `st${n}`, name: `Student ${n}`, rollNumber: `10${n}` },
+      quiz: { id: 'q1', title: 'DBMS' },
+    }) as unknown as import('@/lib/queries/types').SeatingAssignment;
+
+  it('draws occupied seats as soft tints with dark same-hue text, never white text on a solid fill', () => {
+    const attendance = new Map([[s0.id, { status: 'PRESENT' }], [s1.id, { status: 'ABSENT' }]]) as unknown as Map<
+      string,
+      import('@/lib/queries/types').Attendance
+    >;
+    render(
+      <SeatMap
+        seats={[s0, s1, s2]}
+        assignments={[assign(s0, 1), assign(s1, 2), assign(s2, 3)]}
+        coloring="attendance"
+        attendanceBySeatId={attendance}
+        onAttendanceSeatClick={() => undefined}
+      />,
+    );
+    const seatButton = (n: number) => screen.getByText(`Student ${n}`).closest('button') as HTMLButtonElement;
+    // Present: soft green, Absent: soft red, not yet marked: soft grey — each with dark text in the same hue.
+    expect(seatButton(1)).toHaveStyle({ backgroundColor: '#eaf6ee', color: '#1e6b3a' });
+    expect(seatButton(2)).toHaveStyle({ backgroundColor: '#fbeaea', color: '#9c2626' });
+    expect(seatButton(3)).toHaveStyle({ backgroundColor: '#f0f1f3', color: '#4b525c' });
+    for (const n of [1, 2, 3]) expect(seatButton(n).className).not.toContain('text-white');
+  });
+
+  it('gives two different subjects two different soft colours', () => {
+    const s1q = { ...assign(s1, 2), quizId: 'q2', quiz: { id: 'q2', title: 'Operating Systems' } } as unknown as import('@/lib/queries/types').SeatingAssignment;
+    render(<SeatMap seats={[s0, s1]} assignments={[assign(s0, 1), s1q]} />);
+    const [a, b] = screen.getAllByRole('button').filter((x) => x.getAttribute('aria-label')?.includes('Row 1'));
+    expect(a.style.backgroundColor).not.toBe('');
+    expect(a.style.backgroundColor).not.toBe(b.style.backgroundColor);
+  });
+
+  it('subject colouring uses the seating plan grid\'s soft palette', () => {
+    render(<SeatMap seats={[s0]} assignments={[assign(s0, 1)]} />);
+    const button = screen.getAllByRole('button').find((b) => b.getAttribute('aria-label')?.includes('Row 1')) as HTMLButtonElement;
+    const bg = button.style.backgroundColor;
+    expect(['rgb(231, 245, 240)', 'rgb(253, 243, 221)', 'rgb(232, 240, 251)', 'rgb(251, 233, 239)', 'rgb(241, 235, 251)', 'rgb(238, 246, 224)']).toContain(bg);
+  });
+});

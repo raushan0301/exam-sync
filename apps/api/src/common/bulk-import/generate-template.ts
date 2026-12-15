@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 
 export interface BulkImportTemplateColumn {
   header: string;
@@ -18,7 +18,9 @@ export interface BulkImportTemplateSpec {
  * sheet describing each column and the entity's uniqueness rule.
  */
 export async function generateExcelTemplate(spec: BulkImportTemplateSpec): Promise<Buffer> {
-  const workbook = new ExcelJS.Workbook();
+  // Loaded on first use, not at start-up: exceljs adds ~100 ms to every serverless cold start otherwise.
+  const { default: Excel } = await import('exceljs');
+  const workbook = new Excel.Workbook();
 
   const dataSheet = workbook.addWorksheet('Data');
   dataSheet.addRow(spec.columns.map((c) => c.header));

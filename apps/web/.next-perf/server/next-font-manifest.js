@@ -1,0 +1,1 @@
+self.__NEXT_FONT_MANIFEST='{"pages":{},"app":{"/Users/raushanraj/Exam-sync/apps/web/app/layout":[]},"appUsingSizeAdjust":true,"pagesUsingSizeAdjust":false}';

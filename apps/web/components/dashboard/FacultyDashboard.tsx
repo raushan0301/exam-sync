@@ -96,7 +96,8 @@ function Kpi({ label, value, note, tone = 'neutral', href }: { label: string; va
 
 interface TodayItem {
   key: string;
-  room: string | null;
+  /** Room numbers to show: the duty's room, or every room the session uses (empty until rooms are allocated). */
+  rooms: string[];
   chip: string;
   chipTone: 'info' | 'success';
   title: string;
@@ -113,8 +114,22 @@ function TodayCard({ item, primary }: { item: TodayItem; primary: boolean }) {
           primary ? 'bg-primary-900 text-white' : 'bg-primary-50 text-primary-900',
         )}
       >
-        <span className="text-[11px] font-semibold uppercase tracking-wide opacity-80">Room</span>
-        <span className="font-mono text-2xl font-semibold">{item.room ?? '—'}</span>
+        <span className="text-[11px] font-semibold uppercase tracking-wide opacity-80">{item.rooms.length > 1 ? 'Rooms' : 'Room'}</span>
+        {item.rooms.length === 0 ? (
+          <>
+            <span className="font-mono text-2xl font-semibold">—</span>
+            <span className="text-[10px] opacity-80">Not allocated yet</span>
+          </>
+        ) : item.rooms.length === 1 ? (
+          <span className="font-mono text-2xl font-semibold">{item.rooms[0]}</span>
+        ) : (
+          <span className="flex flex-col items-center font-mono text-sm font-semibold leading-tight" data-testid="today-rooms">
+            {item.rooms.slice(0, item.rooms.length > 3 ? 2 : 3).map((r) => (
+              <span key={r}>{r}</span>
+            ))}
+            {item.rooms.length > 3 && <span className="text-[11px] font-normal opacity-80">+{item.rooms.length - 2} more</span>}
+          </span>
+        )}
       </div>
       <div className="min-w-0 flex-1">
         <HeaderChip tone={item.chipTone}>{item.chip}</HeaderChip>
@@ -162,7 +177,7 @@ export function FacultyDashboard() {
     ...todayDuties.map(
       (d: InvigilatorDuty): TodayItem => ({
         key: d.id,
-        room: d.room.roomNumber,
+        rooms: [d.room.roomNumber],
         chip: `Invigilating · ${ROLE_LABEL[d.role]}`,
         chipTone: 'info',
         title: d.examSession.name,
@@ -178,7 +193,7 @@ export function FacultyDashboard() {
       .map(
         (s): TodayItem => ({
           key: s.id,
-          room: null,
+          rooms: s.roomNumbers ?? [],
           chip: 'Your exam',
           chipTone: 'success',
           title: s.name,

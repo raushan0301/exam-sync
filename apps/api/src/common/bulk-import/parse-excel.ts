@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 
 /**
  * Parses the first worksheet of an uploaded .xlsx buffer into an array of
@@ -14,7 +14,9 @@ export async function parseExcelBuffer(
   buffer: Buffer,
   requiredHeaders: string[],
 ): Promise<Record<string, string>[]> {
-  const workbook = new ExcelJS.Workbook();
+  // Loaded on first use, not at start-up: exceljs adds ~100 ms to every serverless cold start otherwise.
+  const { default: Excel } = await import('exceljs');
+  const workbook = new Excel.Workbook();
   try {
     await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
   } catch (err) {

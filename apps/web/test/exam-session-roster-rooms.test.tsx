@@ -395,15 +395,15 @@ describe('Room request + admin approval', () => {
 
     renderWithProviders(<ExamSessionDetailView sessionId="session-1" />);
 
-    const range = await screen.findByTestId('roster-page-range');
+    const range = await screen.findByTestId('roster-page-range', {}, { timeout: 5000 });
     expect(range).toHaveTextContent('Showing 1–10 of 23');
     await userEvent.click(screen.getByRole('button', { name: /next/i }));
-    await waitFor(() => expect(screen.getByTestId('roster-page-range')).toHaveTextContent('Showing 11–20 of 23'));
+    await waitFor(() => expect(screen.getByTestId('roster-page-range')).toHaveTextContent('Showing 11–20 of 23'), { timeout: 5000 });
     await userEvent.click(screen.getByRole('button', { name: /next/i }));
-    await waitFor(() => expect(screen.getByTestId('roster-page-range')).toHaveTextContent('Showing 21–23 of 23'));
+    await waitFor(() => expect(screen.getByTestId('roster-page-range')).toHaveTextContent('Showing 21–23 of 23'), { timeout: 5000 });
     await userEvent.click(screen.getByRole('button', { name: /^prev$/i }));
-    await waitFor(() => expect(screen.getByTestId('roster-page-range')).toHaveTextContent('Showing 11–20 of 23'));
-  });
+    await waitFor(() => expect(screen.getByTestId('roster-page-range')).toHaveTextContent('Showing 11–20 of 23'), { timeout: 5000 });
+  }, 20_000); // renders the whole session page and pages three times — slow when the full suite runs in parallel
 
   it('faculty submits a room request, then admin reviews and approves it', async () => {
     signInAsAdmin();

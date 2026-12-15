@@ -218,7 +218,7 @@ function MemberCard({ member, isLead }: { member: TeamMember; isLead: boolean })
           LinkedIn
         </a>
       ) : (
-        <span className="mt-5 inline-flex items-center gap-1.5 text-xs text-neutral-400 cursor-default select-none">
+        <span className="mt-5 inline-flex items-center gap-1.5 text-xs text-text-subtle cursor-default select-none">
           <LinkedInIcon className="opacity-40" />
           LinkedIn coming soon
         </span>

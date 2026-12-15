@@ -5,6 +5,7 @@ import type { Attendance, AttendanceStatus, SeatingAssignment } from '@/lib/quer
 import { seatName } from '@/lib/seat-name';
 import { SeatGrid, seatBoxClass } from './SeatGrid';
 import { OutOfUseSeat } from './OutOfUseSeat';
+import { SUBJECT_PALETTE } from './SeatPlanGrid';
 
 export interface SeatMapProps {
   /** Every seat in the room (active + inactive) — from `useRoomSeats`, same shape `app/admin/rooms/[id]` already renders. */
@@ -63,17 +64,29 @@ export interface SeatMapProps {
   takenByOthers?: { seatId: string; quizTitle: string }[];
 }
 
-const TAKEN_BY_OTHERS_COLOR = '#d1d5db';
+/**
+ * Seat colours are soft tints with a coloured border and dark text in the same hue (the same style as the seating
+ * plan grid and the status badges), not solid fills with white text: a full room of saturated boxes is tiring to look
+ * at, and white names on mid-tone fills were hard to read. Every text/background pair here is at least 5.3:1.
+ */
+interface SeatTone {
+  bg: string;
+  border: string;
+  text: string;
+}
 
-const ATTENDANCE_COLORS: Record<AttendanceStatus, string> = {
-  PRESENT: '#16a34a', // success
-  ABSENT: '#dc2626', // danger
-  LATE: '#d97706', // warning
-  EXCUSED: '#6b7280', // neutral-ish, distinct from unmarked
-  MEDICAL: '#0891b2',
-  OTHER: '#9333ea',
+const TAKEN_BY_OTHERS_TONE: SeatTone = { bg: '#f0f1f3', border: '#9aa3af', text: '#5f6874' };
+
+const ATTENDANCE_TONES: Record<AttendanceStatus, SeatTone> = {
+  PRESENT: { bg: '#eaf6ee', border: '#7cc49a', text: '#1e6b3a' }, // success
+  ABSENT: { bg: '#fbeaea', border: '#c96a6a', text: '#9c2626' }, // danger — a stronger border so absentees stand out
+  LATE: { bg: '#fdf3e2', border: '#e7bf6a', text: '#8a5a10' }, // warning
+  EXCUSED: { bg: '#f0f1f3', border: '#9aa3af', text: '#3d4350' },
+  MEDICAL: { bg: '#e9f2fa', border: '#8fb3e3', text: '#1e5a92' }, // info
+  OTHER: { bg: '#f1ebfb', border: '#b9a0e6', text: '#5a3597' },
 };
-const UNMARKED_COLOR = '#9ca3af'; // clear "occupied but not yet marked" neutral, distinct from empty (bg-surface)
+// Occupied but not marked yet: a grey tint with names, distinct from an empty seat (white, no name).
+const UNMARKED_TONE: SeatTone = { bg: '#f0f1f3', border: '#c3c9d1', text: '#4b525c' };
 
 const ATTENDANCE_STATUS_LABELS: Record<AttendanceStatus, string> = {
   PRESENT: 'Present',
@@ -98,7 +111,8 @@ const ATTENDANCE_STATUS_LABELS: Record<AttendanceStatus, string> = {
  * deliberate deferral); attendance status is a distinct field from seat
  * assignment and marking it never moves a student's seat.
  */
-const SELECTED_INCIDENT_COLOR = '#dc2626';
+// The seat(s) picked for an incident stand out with a strong red border on the danger tint.
+const SELECTED_INCIDENT_TONE: SeatTone = { bg: '#fbeaea', border: '#9c2626', text: '#7a1d1d' };
 
 export function SeatMap({
   seats,
@@ -128,9 +142,13 @@ export function SeatMap({
   }, [assignments]);
 
   const subjectColors = useMemo(() => {
-    const subjectIds = Array.from(new Set(assignments.map((a) => a.quiz.id)));
-    const map = new Map<string, string>();
-    for (const id of subjectIds) map.set(id, hashToPaletteColor(id));
+    // Subjects sorted by title get the palette in order, so different subjects never share a colour (up to six) and a
+    // subject keeps the same colour in every room of the session. (Hashing the id let two subjects collide.)
+    const quizzes = new Map<string, string>();
+    for (const a of assignments) quizzes.set(a.quiz.id, a.quiz.title);
+    const ordered = [...quizzes.entries()].sort(([idA, tA], [idB, tB]) => tA.localeCompare(tB) || idA.localeCompare(idB));
+    const map = new Map<string, SeatTone>();
+    ordered.forEach(([id], i) => map.set(id, SUBJECT_PALETTE[i % SUBJECT_PALETTE.length]));
     return map;
   }, [assignments]);
 
@@ -165,12 +183,12 @@ export function SeatMap({
     return attendanceOverrideBySeatId?.get(seatId) ?? attendanceBySeatId?.get(seatId)?.status;
   }
 
-  function seatColor(assignment: SeatingAssignment | undefined, seatId: string): string | undefined {
+  function seatTone(assignment: SeatingAssignment | undefined, seatId: string): SeatTone | undefined {
     if (!assignment) return undefined;
-    if (isIncidentMode && selectedSeatSet.has(seatId)) return SELECTED_INCIDENT_COLOR;
+    if (isIncidentMode && selectedSeatSet.has(seatId)) return SELECTED_INCIDENT_TONE;
     if (isAttendanceMode) {
       const status = effectiveStatus(seatId);
-      return status ? ATTENDANCE_COLORS[status] : UNMARKED_COLOR;
+      return status ? ATTENDANCE_TONES[status] : UNMARKED_TONE;
     }
     return subjectColors.get(assignment.quiz.id);
   }
@@ -221,11 +239,11 @@ export function SeatMap({
                 title={`${name} — used by ${takenBy}`}
                 aria-label={`${name}, used by another exam: ${takenBy}`}
                 className={`${seatBoxClass(gridSize)} border-dashed text-text-subtle`}
-                style={{ backgroundColor: TAKEN_BY_OTHERS_COLOR, borderColor: '#9ca3af' }}
+                style={{ backgroundColor: TAKEN_BY_OTHERS_TONE.bg, borderColor: TAKEN_BY_OTHERS_TONE.border }}
               />
             );
           }
-          const color = seatColor(assignment, seat.id);
+          const tone = seatTone(assignment, seat.id);
           return (
             <button
               type="button"
@@ -241,17 +259,17 @@ export function SeatMap({
               className={[
                 seatBoxClass(gridSize),
                 assignment
-                  ? 'cursor-pointer text-white shadow-sm hover:-translate-y-px hover:shadow-md hover:brightness-110'
+                  ? 'cursor-pointer shadow-sm hover:-translate-y-px hover:shadow-md'
                   : 'cursor-default border-border bg-surface text-text-subtle',
                 seat.isAccessible ? 'ring-2 ring-info-text ring-offset-1' : '',
                 openSeatId === seat.id ? 'ring-2 ring-neutral-900 ring-offset-1' : '',
               ].join(' ')}
-              style={color ? { backgroundColor: color, borderColor: color } : undefined}
+              style={tone ? { backgroundColor: tone.bg, borderColor: tone.border, color: tone.text } : undefined}
             >
               {showNames && assignment ? (
                 <span className="flex min-w-0 flex-col items-center gap-0.5">
                   <span className="line-clamp-2 break-words">{assignment.student.name}</span>
-                  <span className="font-mono text-[11px] font-normal opacity-90" data-testid="seat-roll-number">
+                  <span className="font-mono text-[11px] font-normal" data-testid="seat-roll-number">
                     {assignment.student.rollNumber}
                   </span>
                 </span>
@@ -271,12 +289,12 @@ export function SeatMap({
           <span className="font-medium text-text">Legend:</span>
           {(['PRESENT', 'ABSENT'] as AttendanceStatus[]).map((status) => (
             <span key={status} className="flex items-center gap-1.5">
-              <span className="inline-block h-3 w-3 rounded-sm" style={{ backgroundColor: ATTENDANCE_COLORS[status] }} aria-hidden="true" />
+              <Swatch tone={ATTENDANCE_TONES[status]} />
               {ATTENDANCE_STATUS_LABELS[status]}
             </span>
           ))}
           <span className="flex items-center gap-1.5">
-            <span className="inline-block h-3 w-3 rounded-sm" style={{ backgroundColor: UNMARKED_COLOR }} aria-hidden="true" />
+            <Swatch tone={UNMARKED_TONE} />
             Not yet marked
           </span>
           <span className="flex items-center gap-1.5">
@@ -289,7 +307,7 @@ export function SeatMap({
         <div className="flex flex-wrap items-center gap-3 text-xs text-text-muted">
           <span className="font-medium text-text">Legend:</span>
           <span className="flex items-center gap-1.5">
-            <span className="inline-block h-3 w-3 rounded-sm" style={{ backgroundColor: SELECTED_INCIDENT_COLOR }} aria-hidden="true" />
+            <Swatch tone={SELECTED_INCIDENT_TONE} />
             Selected
           </span>
           <span className="flex items-center gap-1.5">
@@ -304,11 +322,7 @@ export function SeatMap({
             <span className="font-medium text-text">Legend:</span>
             {legendEntries.map(([quizId, title]) => (
               <span key={quizId} className="flex items-center gap-1.5">
-                <span
-                  className="inline-block h-3 w-3 rounded-sm"
-                  style={{ backgroundColor: subjectColors.get(quizId) }}
-                  aria-hidden="true"
-                />
+                <Swatch tone={subjectColors.get(quizId)} />
                 {title}
               </span>
             ))}
@@ -325,7 +339,7 @@ export function SeatMap({
           <span className="flex items-center gap-1.5">
             <span
               className="inline-block h-3 w-3 rounded-sm border border-dashed"
-              style={{ backgroundColor: TAKEN_BY_OTHERS_COLOR, borderColor: '#9ca3af' }}
+              style={{ backgroundColor: TAKEN_BY_OTHERS_TONE.bg, borderColor: TAKEN_BY_OTHERS_TONE.border }}
               aria-hidden="true"
             />
             Used by another exam sharing this room: {takenTitles.join(', ')}
@@ -367,25 +381,14 @@ export function SeatMap({
   );
 }
 
-// Fixed, high-contrast palette (validated for light/dark legibility) —
-// deterministic hash-to-index keeps the same quiz always mapped to the
-// same color across renders/reloads, not a random hue-per-render.
-const PALETTE = [
-  '#2563eb', // blue
-  '#dc2626', // red
-  '#16a34a', // green
-  '#d97706', // amber
-  '#9333ea', // purple
-  '#0891b2', // cyan
-  '#db2777', // pink
-  '#65a30d', // lime
-];
 
-function hashToPaletteColor(id: string): string {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash * 31 + id.charCodeAt(i)) | 0;
-  }
-  const idx = Math.abs(hash) % PALETTE.length;
-  return PALETTE[idx];
+/** Legend square drawn exactly like a seat: tint + border. */
+function Swatch({ tone }: { tone: SeatTone | undefined }) {
+  return (
+    <span
+      className="inline-block h-3 w-3 rounded-sm border"
+      style={tone ? { backgroundColor: tone.bg, borderColor: tone.border } : undefined}
+      aria-hidden="true"
+    />
+  );
 }

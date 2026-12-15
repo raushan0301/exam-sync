@@ -536,6 +536,7 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
         id: session.id,
         quizCount: 1,
         roomCount: 0,
+        roomNumbers: [],
         studentCount: 0,
         seatedRooms: 0,
         invigilatedRooms: 0,

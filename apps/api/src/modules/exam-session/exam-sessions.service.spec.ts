@@ -838,22 +838,30 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
       expect(facultyService.findByUserId).not.toHaveBeenCalled();
     });
 
-    it('FACULTY: returns only sessions where they own/co-instruct at least one active attachment', async () => {
-      prisma.examSessionQuiz.findMany.mockResolvedValue([
-        { examSessionId: 's1', quiz: { id: 'q1' } },
-        { examSessionId: 's2', quiz: { id: 'q2' } },
-      ]);
-      quizOwnershipService.isOwnerOrCoInstructor
-        .mockResolvedValueOnce(true) // q1 -> s1 owned
-        .mockResolvedValueOnce(false); // q2 -> s2 not owned
-      prisma.examSession.findMany = jest.fn().mockResolvedValue([{ id: 's1' }]);
+    it('FACULTY: returns only sessions where they own/co-instruct at least one active attachment — in one query', async () => {
+      prisma.facultySubjectBatchAssignment = { findMany: jest.fn().mockResolvedValue([{ subjectId: 'sub-1', batchId: 'b-1' }]) };
+      prisma.examSessionQuiz.findMany.mockResolvedValue([{ examSessionId: 's1' }]);
+      prisma.examSession.findMany = jest
+        .fn()
+        .mockResolvedValueOnce([]) // sessions this faculty created
+        .mockResolvedValue([{ id: 's1' }]); // the scoped page
 
       const result = await service.list(faculty, {});
 
       expect(result.items).toEqual([{ id: 's1' }]);
-      expect(prisma.examSession.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: { in: ['s1'] } } }),
+      // Same rule as QuizOwnershipService: the creator, or an active co-instructor of the quiz's subject + batch.
+      const facultyId = (await facultyService.findByUserId.mock.results[0].value).id;
+      expect(prisma.examSessionQuiz.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            isActiveAttachment: true,
+            quiz: { OR: [{ createdByFacultyId: facultyId }, { subjectId: 'sub-1', batches: { some: { batchId: 'b-1' } } }] },
+          },
+        }),
       );
+      // No per-quiz ownership check (that was one query per attachment in the whole system).
+      expect(quizOwnershipService.isOwnerOrCoInstructor).not.toHaveBeenCalled();
+      expect(prisma.examSession.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: { in: ['s1'] } } }));
     });
 
     it('FACULTY with no faculty account at all: returns an empty page rather than erroring', async () => {
@@ -865,7 +873,8 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
     });
 
     it('FACULTY: also sees a session they created even before any quiz is attached (an orphan from a failed first attach)', async () => {
-      prisma.examSessionQuiz.findMany.mockResolvedValue([]); // no active attachments anywhere
+      prisma.facultySubjectBatchAssignment = { findMany: jest.fn().mockResolvedValue([]) };
+      prisma.examSessionQuiz.findMany.mockResolvedValue([]); // no active attachments of theirs anywhere
       prisma.examSession.findMany = jest.fn().mockResolvedValue([{ id: 'orphan-1' }]);
 
       const result = await service.list(faculty, {});

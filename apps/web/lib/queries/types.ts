@@ -372,6 +372,8 @@ export interface ExamSessionBoardRow {
   subjects: { id: string; code: string; name: string }[];
   quizCount: number;
   roomCount: number;
+  /** Numbers of the allocated rooms, natural order (absent from older API builds). */
+  roomNumbers?: string[];
   studentCount: number;
   /** Allocated rooms with a VALIDATED/FINALIZED seating plan. */
   seatedRooms: number;

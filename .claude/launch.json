@@ -52,6 +52,22 @@
         "3011"
       ],
       "port": 3011
+    },
+    {
+      "name": "api-local-3010-perf",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "LOG_QUERY_COUNTS=true",
+        "PORT=3010",
+        "DISABLE_RATE_LIMIT_FOR_TESTS=true",
+        "DATABASE_URL=postgresql://exam_sync:exam_sync@localhost:5432/exam_sync?schema=public",
+        "REDIS_URL=redis://localhost:6379/1",
+        "CORS_ALLOWED_ORIGINS=http://localhost:3011",
+        "node",
+        "--enable-source-maps",
+        "apps/api/dist/main"
+      ],
+      "port": 3010
     }
   ]
 }

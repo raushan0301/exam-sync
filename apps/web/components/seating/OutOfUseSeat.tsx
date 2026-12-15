@@ -24,7 +24,7 @@ export function OutOfUseSeat({
       data-testid="seat-out-of-use"
       title={`${name} — out of use: ${label}`}
       aria-label={`${name}, out of use: ${label}`}
-      className={`flex h-full w-full flex-col items-center justify-center gap-0.5 rounded-md border border-neutral-300 text-neutral-500 ${className}`}
+      className={`flex h-full w-full flex-col items-center justify-center gap-0.5 rounded-md border border-neutral-300 text-text-subtle ${className}`}
       style={{ backgroundImage: 'repeating-linear-gradient(135deg, #f3f4f6 0 6px, #e5e7eb 6px 12px)' }}
     >
       <Ban size={compact ? 12 : 13} aria-hidden="true" />

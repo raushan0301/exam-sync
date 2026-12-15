@@ -105,6 +105,52 @@ describe('Faculty dashboard', () => {
     expect(todos[1]).toHaveTextContent('Respond to room share request from Dr. Rao (A-101, 21 Dec)');
   });
 
+  it('today\'s own exams show their room numbers, or "Not allocated yet" before rooms are booked', async () => {
+    signInAsFaculty();
+    setMockQuizzes([]);
+    setMockIncidents([]);
+    const row = (id: string, name: string, roomNumbers: string[]) => ({
+      id,
+      name,
+      sessionDate: `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`,
+      startTime: '1970-01-01T06:15:00.000Z',
+      endTime: '1970-01-01T06:25:00.000Z',
+      status: 'SEATING_GENERATION',
+      subjects: [],
+      quizCount: 1,
+      roomCount: roomNumbers.length,
+      roomNumbers,
+      studentCount: 30,
+      seatedRooms: 0,
+      invigilatedRooms: 0,
+      roomsRequested: false,
+      pendingRoomRequest: false,
+      pendingSuspension: false,
+      ownerName: 'Dr. Smith',
+    });
+    server.use(
+      http.get(`${API_BASE_URL}/exam-sessions/board`, ({ request }) =>
+        HttpResponse.json({
+          summary: { today: 3, todayInProgress: 0, todayNextStart: null, needsAction: 0, waitingOnAdmin: 0, active: 3, completedThisMonth: 0 },
+          subjects: [],
+          items:
+            new URL(request.url).searchParams.get('tab') === 'today'
+              ? [row('s1', 'DBMS Exam', ['B-208']), row('s2', 'OS Exam', ['B-208', 'LT-101']), row('s3', 'CN Exam', [])]
+              : [],
+          next_cursor: null,
+        }),
+      ),
+    );
+
+    renderWithProviders(<FacultyDashboardPage />);
+
+    const cards = await screen.findAllByTestId('today-item');
+    expect(cards).toHaveLength(3);
+    expect(cards[0]).toHaveTextContent(/^Room\s*B-208/);
+    expect(cards[1]).toHaveTextContent(/^Rooms\s*B-208\s*LT-101/);
+    expect(cards[2]).toHaveTextContent(/^Room\s*—\s*Not allocated yet/);
+  });
+
   it('shows the empty states for a new faculty', async () => {
     signInAsFaculty();
     setMockQuizzes([]);

@@ -44,7 +44,7 @@ function SeatTile({ seat, selected, onClick }: { seat: RoomSeat; selected: boole
       className={cn(
         'flex h-11 min-w-0 flex-col items-center justify-center rounded-md border text-[12px] font-medium transition-colors sm:h-12',
         !seat.isActive
-          ? 'border-neutral-300 text-neutral-500'
+          ? 'border-neutral-300 text-text-subtle'
           : seat.isAccessible
             ? 'border-primary-800 bg-primary-50 text-primary-900'
             : 'border-border bg-surface text-text hover:border-primary-500',
@@ -195,7 +195,7 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
         </span>
         <span className="flex items-center gap-2">
           <span
-            className="flex h-5 w-5 items-center justify-center rounded border border-neutral-300 text-neutral-500"
+            className="flex h-5 w-5 items-center justify-center rounded border border-neutral-300 text-text-subtle"
             style={{ backgroundImage: 'repeating-linear-gradient(135deg, #f3f4f6 0 4px, #e5e7eb 4px 8px)' }}
           >
             <Ban size={11} aria-hidden="true" />

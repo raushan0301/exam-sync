@@ -1,7 +1,31 @@
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { queryCountEnabled, queryCountMiddleware } from './common/diagnostics/query-count';
+import { trustProxySetting } from './common/rate-limit/rate-limit';
+
+/**
+ * Who is the real client? Behind a reverse proxy every request arrives from the proxy, so rate limits, audit logs and
+ * login records would all see one IP. TRUST_PROXY (see common/rate-limit) tells Express how many proxies to trust.
+ * If it is off but requests carry X-Forwarded-For, warn once: the API is probably behind a proxy that isn't trusted.
+ */
+export function configureTrustProxy(app: INestApplication): void {
+  const setting = trustProxySetting();
+  const express = (app as NestExpressApplication).getHttpAdapter().getInstance() as { set: (k: string, v: unknown) => void };
+  express.set('trust proxy', setting);
+  if (setting === false) {
+    let warned = false;
+    app.use((req: { headers: Record<string, unknown> }, _res: unknown, next: () => void) => {
+      if (!warned && req.headers['x-forwarded-for']) {
+        warned = true;
+        new Logger('TrustProxy').warn(
+          'Requests carry X-Forwarded-For but TRUST_PROXY is not set, so every user looks like the proxy\'s IP. Set TRUST_PROXY=1 behind one reverse proxy (e.g. nginx).',
+        );
+      }
+      next();
+    });
+  }
+}
 
 /**
  * JSON bodies up to 1 MB. Express's 100 KB default refuses a full bulk request before validation sees it: the bulk
@@ -30,6 +54,7 @@ export function configureApp(app: INestApplication): void {
   // Strict-Transport-Security, X-DNS-Prefetch-Control, etc.) stays at
   // helmet's sensible defaults.
   configureBodyLimits(app);
+  configureTrustProxy(app);
   if (queryCountEnabled) app.use(queryCountMiddleware);
   app.use(
     helmet({

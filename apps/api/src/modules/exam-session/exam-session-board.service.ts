@@ -32,6 +32,8 @@ export interface BoardRow {
   subjects: { id: string; code: string; name: string }[];
   quizCount: number;
   roomCount: number;
+  /** Numbers of the allocated rooms ("B-208", "LT-101"), in natural order — for dashboard cards. */
+  roomNumbers: string[];
   studentCount: number;
   /** Allocated rooms with a VALIDATED or FINALIZED (non-superseded) seating plan. */
   seatedRooms: number;
@@ -219,7 +221,10 @@ export class ExamSessionBoardService {
         where: { examSessionId: { in: ids }, isActiveAttachment: true },
         select: { examSessionId: true, quiz: { select: { subject: { select: { id: true, code: true, name: true } } } } },
       }),
-      this.prisma.examSessionRoom.findMany({ where: { examSessionId: { in: ids } }, select: { examSessionId: true, roomId: true } }),
+      this.prisma.examSessionRoom.findMany({
+        where: { examSessionId: { in: ids } },
+        select: { examSessionId: true, roomId: true, room: { select: { roomNumber: true } } },
+      }),
       this.prisma.quizStudentAssignment.groupBy({
         by: ['examSessionId'],
         where: { examSessionId: { in: ids }, status: { not: 'CANCELLED' }, detainedAt: null },
@@ -235,9 +240,12 @@ export class ExamSessionBoardService {
     ]);
 
     const roomsBySession = new Map<string, Set<string>>();
+    const roomNumbersBySession = new Map<string, Set<string>>();
     for (const r of rooms) {
       if (!roomsBySession.has(r.examSessionId)) roomsBySession.set(r.examSessionId, new Set());
       roomsBySession.get(r.examSessionId)!.add(r.roomId);
+      if (!roomNumbersBySession.has(r.examSessionId)) roomNumbersBySession.set(r.examSessionId, new Set());
+      roomNumbersBySession.get(r.examSessionId)!.add(r.room.roomNumber);
     }
     const coveredCount = (pairs: { examSessionId: string; roomId: string }[], sessionId: string) => {
       const allocated = roomsBySession.get(sessionId) ?? new Set<string>();
@@ -260,6 +268,7 @@ export class ExamSessionBoardService {
         subjects,
         quizCount: own.length,
         roomCount: roomsBySession.get(r.id)?.size ?? 0,
+        roomNumbers: [...(roomNumbersBySession.get(r.id) ?? [])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
         studentCount: studentCount.get(r.id) ?? 0,
         seatedRooms: coveredCount(plans, r.id),
         invigilatedRooms: coveredCount(invigilators, r.id),

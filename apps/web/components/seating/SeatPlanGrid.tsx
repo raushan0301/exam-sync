@@ -17,7 +17,7 @@ export interface SubjectStyle {
 }
 
 // Light tints with a strong border/text — readable in print and for colour-blind readers (the letter carries the meaning too).
-const SUBJECT_PALETTE: Omit<SubjectStyle, 'letter' | 'label'>[] = [
+export const SUBJECT_PALETTE: Omit<SubjectStyle, 'letter' | 'label'>[] = [
   { bg: '#e7f5f0', border: '#7cc4ad', text: '#1d6a52' }, // teal
   { bg: '#fdf3dd', border: '#e7bf6a', text: '#875a0c' }, // amber
   { bg: '#e8f0fb', border: '#8fb3e3', text: '#1f4f8f' }, // blue

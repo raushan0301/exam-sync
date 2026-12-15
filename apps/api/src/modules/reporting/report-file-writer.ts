@@ -1,5 +1,5 @@
 import { stringify } from 'csv-stringify/sync';
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 import { ReportFormat } from '@exam-sync/db';
 import { ReportTable } from './generators/report-table';
 
@@ -23,7 +23,9 @@ export async function writeReportFile(table: ReportTable, format: ReportFormat):
     return { data: Buffer.from(csv, 'utf-8'), contentType: 'text/csv', extension: 'csv' };
   }
 
-  const workbook = new ExcelJS.Workbook();
+  // Loaded on first use, not at start-up: exceljs adds ~100 ms to every serverless cold start otherwise.
+  const { default: Excel } = await import('exceljs');
+  const workbook = new Excel.Workbook();
   const sheet = workbook.addWorksheet('Report');
   sheet.addRow(table.headers);
   for (const row of table.rows) {

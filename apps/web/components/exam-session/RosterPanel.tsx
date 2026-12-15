@@ -125,8 +125,10 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
 
-  // Search waits for a pause in typing, then starts again from the first page.
+  // Search waits for a pause in typing, then starts again from the first page — only when the search really changed,
+  // so opening the list (or retyping the same text) never undoes a page the person just moved to.
   useEffect(() => {
+    if (search === q) return;
     const t = setTimeout(() => {
       setQ(search);
       pager.reset();

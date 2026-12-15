@@ -77,6 +77,25 @@ describe('apiFetch', () => {
     expect(getRefreshToken()).toBeNull();
   });
 
+  it.each([
+    ['rate limited (429)', () => HttpResponse.json({ statusCode: 429, message: 'Too Many Requests' }, { status: 429 })],
+    ['server error (503)', () => HttpResponse.json({ message: 'down' }, { status: 503 })],
+    ['network failure', () => HttpResponse.error()],
+  ])('a refresh that could not be answered — %s — keeps the user signed in and fails as "try again"', async (_label, refreshReply) => {
+    setTokens('stale-token', VALID_REFRESH_TOKEN);
+    server.use(
+      http.get(`${API_BASE_URL}/protected`, () => HttpResponse.json({ statusCode: 401, message: 'Unauthorized' }, { status: 401 })),
+      http.post(`${API_BASE_URL}/auth/refresh`, refreshReply),
+    );
+
+    const err = await apiFetch('/protected').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(429);
+    // Tokens untouched: the next request refreshes again instead of sending them to the login page.
+    expect(getAccessToken()).toBe('stale-token');
+    expect(getRefreshToken()).toBe(VALID_REFRESH_TOKEN);
+  });
+
   it('THE IMPORTANT ONE: concurrent 401s trigger only ONE POST /auth/refresh call', async () => {
     setTokens('stale-token', VALID_REFRESH_TOKEN);
     let localRefreshCalls = 0;
