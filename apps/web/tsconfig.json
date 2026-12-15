@@ -34,8 +34,7 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next-alt/types/**/*.ts",
-    ".next-perf/types/**/*.ts"
+    ".next-alt/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

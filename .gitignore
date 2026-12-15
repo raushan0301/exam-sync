@@ -6,6 +6,8 @@ dist/
 build/
 .next/
 .next-alt/
+# Any extra Next.js build folder (NEXT_DIST_DIR=.next-<name>), e.g. a second dev server or a one-off measurement build.
+.next-*/
 *.tsbuildinfo
 
 # ── Test / coverage ───────────────────────────────────────────────────────────
