@@ -35,6 +35,8 @@ export interface SeatingGenerationSummary {
   soft_violations: unknown[];
   /** Set (to `SINGLE_SUBJECT_SPREAD`) when the strategy had nothing to mix in this room and seats were spread by roll number and batch instead. */
   fallback_reason?: string;
+  /** Seating two classes together moved students between shared rooms: the other rooms that were seated again with it. */
+  also_arranged_room_ids?: string[];
 }
 
 /**
@@ -372,6 +374,7 @@ export class SeatingEngineService {
       takenByOthers,
       quizOrder: attachments.map((a) => a.quizId),
       sharedSeating: await this.sharedSeatingOf(plan),
+      sharedMoves: sharedMovesOf(plan),
     };
   }
 
@@ -795,3 +798,10 @@ function stripFallbackNotice(stored: Array<Record<string, unknown>>): unknown[] 
 
 // Re-exported only for the controller's return-type convenience; not part of the public module surface.
 export type { SeatAssignment, SeatingAssignment };
+
+/** How many of this exam's students came into / left the room when both classes were evened out between shared rooms. */
+function sharedMovesOf(plan: SeatingPlan): { in: number; out: number } | null {
+  const notice = ((plan.violationReport as Array<Record<string, unknown>>) ?? []).find((v) => v.type === SHARED_NOTICE_TYPE);
+  const [movedIn, movedOut] = [Number(notice?.moved_in ?? 0), Number(notice?.moved_out ?? 0)];
+  return movedIn + movedOut > 0 ? { in: movedIn, out: movedOut } : null;
+}

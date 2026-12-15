@@ -23,11 +23,12 @@ export function strategyFor(choice: string, strategy: SeatingStrategyName): Seat
 }
 
 /** What will happen to the other teacher's seating — said before the click. */
-function consequence(p: SharedRoomPartner): string {
+function consequence(p: SharedRoomPartner, severalShared: boolean): string {
   const who = partnerName(p);
+  const mayMove = severalShared ? ' If one class is too big for this room, students of both classes may change between the rooms you share.' : '';
   if (p.mode === 'AROUND') return `${who} already finalized, so those seats stay where they are and your students are placed around them.`;
-  if (p.planStatus === 'VALIDATED') return `${who} already has seating here. It will be arranged again, and ${who} will be told.`;
-  return `Seats for both classes are made in one go, and ${who} will be told. Each of you still finalizes your own exam.`;
+  if (p.planStatus === 'VALIDATED') return `${who} already has seating here. It will be arranged again, and ${who} will be told.${mayMove}`;
+  return `Seats for both classes are made in one go, and ${who} will be told. Each of you still finalizes your own exam.${mayMove}`;
 }
 
 /**
@@ -40,6 +41,7 @@ export function SharedSeatingChoice({
   onChange,
   name,
   disabled = false,
+  severalShared = false,
 }: {
   partners: SharedRoomPartner[];
   value: string;
@@ -47,6 +49,8 @@ export function SharedSeatingChoice({
   /** Unique radio group name. */
   name: string;
   disabled?: boolean;
+  /** The two exams share other rooms too, so students may be evened out between them. */
+  severalShared?: boolean;
 }) {
   if (partners.length === 0) return null;
   const option = (id: string, title: string, text: string, off = false) => (
@@ -81,7 +85,7 @@ export function SharedSeatingChoice({
         option(
           p.examSessionId,
           p.mode === 'AROUND' ? `Alternate around ${partnerName(p)}'s class` : partners.length > 1 ? `Seat both classes together: ${p.quizTitles.join(', ')}` : 'Seat both classes together',
-          p.blockedReason ?? consequence(p),
+          p.blockedReason ?? consequence(p, severalShared),
           !!p.blockedReason,
         ),
       )}

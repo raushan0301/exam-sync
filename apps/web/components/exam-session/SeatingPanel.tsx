@@ -9,6 +9,7 @@ import { SeatMap } from '@/components/seating/SeatMap';
 import { SeatPlanGrid, SubjectLegendItem, buildSubjectStyles } from '@/components/seating/SeatPlanGrid';
 import type { SubjectStyle } from '@/components/seating/SeatPlanGrid';
 import { PrintSeatingPlans } from '@/components/seating/PrintSeatingPlan';
+import { sharedRoomBalance } from '@/lib/shared-room-balance';
 import { outOfUseSummary } from '@/lib/seat-out-of-use';
 import { HeaderChip, SectionCard } from './SectionCard';
 import { SoftViolationSummary } from './SoftViolationSummary';
@@ -187,6 +188,8 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
     const partner = sharedQueries[i]?.data?.partners.find((p) => !p.blockedReason);
     return partner ? [{ room, partner }] : [];
   });
+  // The two exams share more than one open room, so classes can be evened out between them.
+  const severalShared = sharedRooms.some((s, i) => sharedRooms.findIndex((o) => o.partner.examSessionId === s.partner.examSessionId) !== i);
   const bulkChoice = bulkTogether && sharedRooms.length > 0 ? 'TOGETHER' : OWN_CLASS;
   const bulkEffective = strategyFor(bulkChoice, bulkStrategy);
   const printSeatsLoading = roomSeatQueries.some((q) => q.isLoading);
@@ -199,9 +202,11 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
     try {
       let generated = 0;
       const errors: string[] = [];
+      const alreadySeated = new Set<string>(); // seated together with an earlier room of this run
 
       for (let i = 0; i < session.rooms.length; i++) {
         const room = session.rooms[i];
+        if (alreadySeated.has(room.id)) continue;
         const existingPlan = planDetailQueries[i]?.data;
         if (existingPlan?.status === 'FINALIZED') continue;
 
@@ -209,7 +214,7 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
         const endpoint = `/exam-sessions/${session.id}/seating/${partner ? 'together' : existingPlan ? 'regenerate' : 'generate'}`;
 
         try {
-          await apiFetch<SeatingGenerationSummary>(endpoint, {
+          const result = await apiFetch<SeatingGenerationSummary>(endpoint, {
             method: 'POST',
             body: {
               room_id: room.id,
@@ -217,7 +222,8 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
               ...(partner ? { partner_session_id: partner.examSessionId } : {}),
             },
           });
-          generated++;
+          generated += 1 + (result.also_arranged_room_ids?.length ?? 0);
+          result.also_arranged_room_ids?.forEach((id) => alreadySeated.add(id));
         } catch (err) {
           errors.push(`Room ${room.roomNumber}: ${mapError(err).description}`);
         }
@@ -322,7 +328,7 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
                     />
                     <p className="pl-7 text-xs text-text-muted">
                       {bulkTogether
-                        ? 'The other teacher is told, and their seating is arranged again unless it is finalized.'
+                        ? `The other teacher is told, and their seating is arranged again unless it is finalized.${severalShared && bulkEffective === 'ALTERNATE_SUBJECT' ? ' If one class is too big for a room, students of both classes may change between the shared rooms.' : ''}`
                         : 'Only your students are seated, in the seats that are still free.'}
                     </p>
                   </div>
@@ -447,6 +453,7 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
             onRequestMoreRooms={onRequestMoreRooms}
             subjectStyles={subjectStyles}
             batchLabels={batchLabels}
+            severalShared={severalShared}
           />
         </div>
       ))}
@@ -462,6 +469,7 @@ function RoomSeatingCard({
   onRequestMoreRooms,
   subjectStyles,
   batchLabels,
+  severalShared,
 }: {
   session: ExamSessionDetail;
   room: ExamSessionRoom;
@@ -470,6 +478,7 @@ function RoomSeatingCard({
   onRequestMoreRooms?: () => void;
   subjectStyles: Map<string, SubjectStyle>;
   batchLabels: Map<string, string>;
+  severalShared: boolean;
 }) {
   const [planId, setPlanId] = useState<string | null>(null);
   const [strategy, setStrategy] = useState<SeatingStrategyName>('SEQUENTIAL');
@@ -612,6 +621,7 @@ function RoomSeatingCard({
   const hardViolations = plan?.status === 'FAILED' ? reportedViolations : [];
   const softViolations = plan?.status === 'VALIDATED' ? reportedViolations : [];
   const studentsHere = room.allocatedCapacity;
+  const balance = plan ? sharedRoomBalance(seatsQuery.data ?? [], plan) : null;
   const activeSeats = (seatsQuery.data ?? []).filter((s) => s.isActive).length;
 
   const generateForm = (
@@ -621,7 +631,7 @@ function RoomSeatingCard({
           {`Exam session is in status "${session.status}" and seating can only be generated while SEATING_GENERATION.`}
         </Alert>
       )}
-      <SharedSeatingChoice partners={partners} value={choice} onChange={setSharedChoice} name={`shared-${room.id}`} disabled={!canGenerate} />
+      <SharedSeatingChoice partners={partners} value={choice} onChange={setSharedChoice} name={`shared-${room.id}`} disabled={!canGenerate} severalShared={severalShared && strategyFor(choice, strategy) === 'ALTERNATE_SUBJECT'} />
       <Select
         label="Strategy"
         value={strategyFor(choice, strategy)}
@@ -777,15 +787,25 @@ function RoomSeatingCard({
                   {plan.sharedSeating === 'TOGETHER'
                     ? 'Both classes were seated together in this room. Grey seats belong to the other exam.'
                     : "Your class was seated around the other exam's finalized seats, shown in grey."}
+                  {plan.sharedMoves && ` ${describeSharedMoves(plan.sharedMoves)}`}
                 </span>
               </p>
+            )}
+            {balance && balance.otherPairs > 0 && (
+              <Alert color="warning" title="Some students of the other class sit together">
+                <span data-testid="shared-balance-note">
+                  {balance.other > balance.mostPerClass
+                    ? `It has ${balance.other} students in this room and your class has ${balance.own}. With ${balance.seats} seats, A, B, A, B only works up to ${balance.mostPerClass} students per class, which is ${balance.other - balance.mostPerClass} fewer than they have, so some of them sit beside or behind each other (${balance.otherPairs} pair${balance.otherPairs === 1 ? '' : 's'}).`
+                    : `${balance.otherPairs} pair${balance.otherPairs === 1 ? '' : 's'} of the other exam's students sit beside or behind each other.${plan.sharedSeating ? '' : ' Seating both classes together can separate them.'}`}
+                </span>
+              </Alert>
             )}
 
             <div className="flex items-center gap-3 rounded-lg border border-border bg-neutral-50 p-3">
               <ScoreRing percent={scorePercent} />
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-text">Soft constraint score {scorePercent != null ? `${scorePercent}/100` : '—'}</p>
-                <ScoreExplanation score={plan.softConstraintScore} />
+                <ScoreExplanation score={plan.softConstraintScore} ownOnly={!!balance} />
               </div>
             </div>
 
@@ -851,7 +871,7 @@ function RoomSeatingCard({
 
             {changingStrategy ? (
               <div className="flex flex-col gap-2 border-t border-border pt-3">
-                <SharedSeatingChoice partners={partners} value={choice} onChange={setSharedChoice} name={`shared-change-${room.id}`} />
+                <SharedSeatingChoice partners={partners} value={choice} onChange={setSharedChoice} name={`shared-change-${room.id}`} severalShared={severalShared && strategyFor(choice, newStrategy) === 'ALTERNATE_SUBJECT'} />
                 <Select
                   label="New strategy"
                   value={strategyFor(choice, newStrategy)}
@@ -1018,14 +1038,23 @@ function ConstraintLine({ tone, icon, children }: { tone: 'success'; icon: React
   );
 }
 
+/** Why this room's student list changed when both classes were seated together. */
+function describeSharedMoves({ in: came, out: left }: { in: number; out: number }): string {
+  const students = (n: number) => `${n} of your students`;
+  const parts = [came > 0 ? `${students(came)} moved into this room` : '', left > 0 ? `${students(left)} moved to another room you share` : ''].filter(Boolean);
+  return `To let the classes alternate, ${parts.join(' and ')}.`;
+}
+
 /** What the Soft Constraint Score means, in plain words — and what this plan's value says. */
-function ScoreExplanation({ score }: { score: number | null }) {
+function ScoreExplanation({ score, ownOnly }: { score: number | null; ownOnly: boolean }) {
   const percent = score == null ? null : Math.round(score * 100);
   const verdict =
     percent == null
       ? null
       : percent >= 100
-        ? 'No two neighbours share a subject, batch or quiz — the best possible result.'
+        ? ownOnly
+          ? 'None of your students sits beside or behind someone with the same subject, batch or quiz. The other exam is not part of this score.'
+          : 'No two neighbours share a subject, batch or quiz — the best possible result.'
         : percent >= 70
           ? 'Most neighbours differ; a few still share a subject, batch or quiz (listed below).'
           : 'Many neighbours share a subject, batch or quiz. Try another strategy or room mix.';

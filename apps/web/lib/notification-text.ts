@@ -259,7 +259,7 @@ export function describeNotification(eventType: string, payload: Record<string, 
     case 'SEATING_ARRANGED_TOGETHER': {
       return {
         title: 'Both classes seated together',
-        body: `${str(p.arranged_by) || 'The other faculty member'} arranged the seats of both classes in ${str(p.room_label) ? `room ${str(p.room_label)}` : 'your shared room'}: ${quoted(str(p.your_quiz_titles))} and ${quoted(str(p.other_quiz_titles))}. ${p.replaced ? 'Your earlier seating was replaced.' : 'Your seating is ready.'} Check it and finalize it when you are happy with it.`,
+        body: `${str(p.arranged_by) || 'The other faculty member'} arranged the seats of both classes in ${str(p.room_label) ? `room ${str(p.room_label)}` : 'your shared room'}: ${quoted(str(p.your_quiz_titles))} and ${quoted(str(p.other_quiz_titles))}. ${p.replaced ? 'Your earlier seating was replaced.' : 'Your seating is ready.'}${movedText(p)} Check it and finalize it when you are happy with it.`,
       };
     }
     case 'ROOM_SHARE_CLOSED': {
@@ -280,4 +280,11 @@ export function describeNotification(eventType: string, payload: Record<string, 
     default:
       return { title: humanizeEnum(eventType), body: str(p.message) };
   }
+}
+
+/** Both classes were evened out between the rooms they share, so that they can alternate. */
+function movedText(p: Record<string, unknown>): string {
+  const [came, left] = [Number(p.moved_in ?? 0), Number(p.moved_out ?? 0)];
+  const parts = [came > 0 ? `${came} of your students moved into this room` : '', left > 0 ? `${left} of your students moved to another room you share` : ''].filter(Boolean);
+  return parts.length > 0 ? ` To let the classes alternate, ${parts.join(' and ')}.` : '';
 }

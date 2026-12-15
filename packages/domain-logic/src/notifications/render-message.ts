@@ -170,7 +170,7 @@ export function renderMessage(
     case 'SEATING_ARRANGED_TOGETHER': {
       return {
         title: 'Both classes seated together',
-        body: `${str(payload.arranged_by) || 'The other faculty member'} arranged the seats of both classes in ${str(payload.room_label) ? `room ${str(payload.room_label)}` : 'your shared room'}: ${q(str(payload.your_quiz_titles))} and ${q(str(payload.other_quiz_titles))}. ${payload.replaced ? 'Your earlier seating was replaced.' : 'Your seating is ready.'} Check it and finalize it when you are happy with it.`,
+        body: `${str(payload.arranged_by) || 'The other faculty member'} arranged the seats of both classes in ${str(payload.room_label) ? `room ${str(payload.room_label)}` : 'your shared room'}: ${q(str(payload.your_quiz_titles))} and ${q(str(payload.other_quiz_titles))}. ${payload.replaced ? 'Your earlier seating was replaced.' : 'Your seating is ready.'}${movedText(payload)} Check it and finalize it when you are happy with it.`,
       };
     }
     case 'ROOM_SHARE_CLOSED': {
@@ -256,4 +256,11 @@ function roleLabel(role: unknown): string {
 
 function str(value: unknown): string {
   return value === undefined || value === null ? '' : String(value);
+}
+
+/** Both classes were evened out between the rooms they share, so that they can alternate. */
+function movedText(p: Record<string, unknown>): string {
+  const [came, left] = [Number(p.moved_in ?? 0), Number(p.moved_out ?? 0)];
+  const parts = [came > 0 ? `${came} of your students moved into this room` : '', left > 0 ? `${left} of your students moved to another room you share` : ''].filter(Boolean);
+  return parts.length > 0 ? ` To let the classes alternate, ${parts.join(' and ')}.` : '';
 }

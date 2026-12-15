@@ -364,6 +364,88 @@ describe('Two faculty share one room at the same time (e2e)', () => {
       expect(after).toMatchObject({ id: planB.id, sharedSeating: null });
     }, 60_000);
 
+    /** Two full shared rooms: A 5 + B 3 in an 8-seat room (4 each would alternate), A 1 + B 3 in a 4-seat one. */
+    async function twoSharedRooms(date: string) {
+      const { room: big, a, b } = await sharedPair(date);
+      await prisma.roomSeat.updateMany({ where: { roomId: big, rowIndex: { gte: 2 } }, data: { isActive: false } });
+      const small = await createRoom(2, 2);
+      for (const [sessionId, stays] of [[a, 5], [b, 3]] as const) {
+        const row = await prisma.examSessionRoom.findFirstOrThrow({ where: { examSessionId: sessionId, roomId: big }, include: { students: true } });
+        const leaving = row.students.slice(stays);
+        const { quizId } = leaving[0];
+        await prisma.examSessionRoom.update({ where: { id: row.id }, data: { allocatedCapacity: stays, quizBreakdown: { updateMany: { where: {}, data: { studentCount: stays } } } } });
+        await prisma.examSessionRoomStudent.deleteMany({ where: { examSessionRoomId: row.id, studentId: { in: leaving.map((l) => l.studentId) } } });
+        const { sessionDate, startTime, endTime } = row;
+        await prisma.examSessionRoom.create({
+          data: {
+            examSessionId: sessionId, roomId: small, allocatedCapacity: 6 - stays, sessionDate, startTime, endTime,
+            quizBreakdown: { create: { quizId, studentCount: 6 - stays } },
+            students: { create: leaving.map((l) => ({ quizId, studentId: l.studentId })) },
+          },
+        });
+      }
+      return { big, small, a, b };
+    }
+    const studentsIn = async (sessionId: string, roomId: string) => {
+      const row = await prisma.examSessionRoom.findFirstOrThrow({ where: { examSessionId: sessionId, roomId }, include: { students: true, quizBreakdown: true } });
+      expect(row.allocatedCapacity).toBe(row.students.length);
+      expect(row.quizBreakdown.map((q) => q.studentCount)).toEqual([row.students.length]);
+      return row.students.map((s) => s.studentId).sort();
+    };
+
+    it('a class too big to alternate: both classes are evened out between their shared rooms, and both rooms are seated', async () => {
+      const { big, small, a, b } = await twoSharedRooms('2031-04-05');
+      const everyone = [...(await studentsIn(a, big)), ...(await studentsIn(a, small))].sort();
+      const res = await together(b, a, big, drB).expect(202);
+      expect(res.body.also_arranged_room_ids).toEqual([small]);
+
+      for (const [room, each] of [[big, 4], [small, 2]] as const) {
+        for (const [sessionId, token] of [[a, drA], [b, drB]] as const) {
+          const plan = await currentPlan(sessionId, room, token);
+          expect(plan).toMatchObject({ status: 'VALIDATED', sharedSeating: 'TOGETHER' });
+          expect(plan.assignments.map((x: any) => x.studentId).sort()).toEqual(await studentsIn(sessionId, room));
+          expect(plan.assignments).toHaveLength(each);
+          expect(sameClassNeighbours(plan)).toBe(0);
+        }
+      }
+      expect([...(await studentsIn(a, big)), ...(await studentsIn(a, small))].sort()).toEqual(everyone); // nobody lost or doubled
+      const planA = await currentPlan(a, big, drA);
+      expect(planA.sharedMoves).toMatchObject({ out: expect.any(Number) });
+      expect(planA.sharedMoves.out - planA.sharedMoves.in).toBe(1);
+      const told = await prisma.notification.findMany({ where: { eventType: 'SEATING_ARRANGED_TOGETHER', payload: { path: ['exam_session_id'], equals: a } } });
+      expect(new Set(told.map((n) => (n.payload as any).room_label)).size).toBe(2);
+
+      // Asked again: already even, so nobody moves and only this room is seated.
+      const again = await together(a, b, small, drA).expect(202);
+      expect(again.body.also_arranged_room_ids).toBeUndefined();
+      expect(await studentsIn(a, big)).toHaveLength(4);
+      for (const room of [big, small]) {
+        for (const [sessionId, token] of [[a, drA], [b, drB]] as const) {
+          await post(`/seating-plans/${(await currentPlan(sessionId, room, token)).id}/finalize`, token).expect(201);
+        }
+      }
+    }, 60_000);
+
+    it('a finalized room keeps its students, Alternate Batch moves nobody, and two clicks at once move them once', async () => {
+      const { big, small, a, b } = await twoSharedRooms('2031-04-06');
+      await together(a, b, big, drA, 'ALTERNATE_BATCH').expect(202);
+      expect(await studentsIn(a, big)).toHaveLength(5);
+      await post(`/exam-sessions/${a}/seating/generate`, drA, { room_id: small, strategy: 'SEQUENTIAL' }).expect(202);
+      const done = await currentPlan(a, small, drA);
+      await post(`/seating-plans/${done.id}/finalize`, drA).expect(201);
+      await together(b, a, big, drB).expect(202);
+      expect([(await studentsIn(a, big)).length, (await studentsIn(a, small)).length]).toEqual([5, 1]);
+      expect(await currentPlan(a, small, drA)).toMatchObject({ id: done.id, status: 'FINALIZED' });
+
+      const other = await twoSharedRooms('2031-04-07');
+      const results = await Promise.all([together(other.a, other.b, other.big, drA), together(other.b, other.a, other.small, drB)]);
+      expect(results.every((r) => [202, 409].includes(r.status))).toBe(true);
+      expect(results.some((r) => r.status === 202)).toBe(true);
+      expect([(await studentsIn(other.a, other.big)).length, (await studentsIn(other.b, other.big)).length]).toEqual([4, 4]);
+      const live = await prisma.seatingPlan.count({ where: { roomId: { in: [other.big, other.small] }, status: { not: 'SUPERSEDED' } } });
+      expect(live).toBe(4);
+    }, 90_000);
+
     it('refuses strangers, exams that do not share the room, Sequential, and two clicks at once never double-seat', async () => {
       const { room, a, b } = await sharedPair('2031-04-04');
       const elsewhere = await sessionFor('C', '2031-04-04', '10:00', '11:00');

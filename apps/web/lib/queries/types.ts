@@ -933,6 +933,8 @@ export interface SeatingGenerationSummary {
   hard_violations: unknown[];
   soft_violations: unknown[];
   fallback_reason?: string;
+  /** Seating two classes together moved students between shared rooms: the other rooms seated again with it. */
+  also_arranged_room_ids?: string[];
 }
 
 /** `seating_assignments` row plus the `seat`/`student`/`quiz` joins `findByIdScoped` includes. */
@@ -967,6 +969,8 @@ export interface SeatingPlan {
   quizOrder?: string[];
   /** Shared room: both classes were seated in one pattern, or this one around the other's finalized seats. */
   sharedSeating?: 'TOGETHER' | 'AROUND' | null;
+  /** This exam's students who came into / left this room when both classes were evened out between shared rooms. */
+  sharedMoves?: { in: number; out: number } | null;
 }
 
 /** Another exam using the same room at an overlapping time (`GET /exam-sessions/{id}/seating/shared`). */
