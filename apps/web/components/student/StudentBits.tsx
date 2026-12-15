@@ -101,9 +101,9 @@ export function DateBlock({ date, tone = 'neutral' }: { date: string; tone?: 'ne
 }
 
 /**
- * The small room map, seen from above: the board along the front, seat numbers across the top, row numbers down the
+ * The small room map, seen from above: the board along the front, column numbers across the top, row numbers down the
  * left, one flat desk per seat. The student's row and column are tinted (a crosshair) and their desk is solid with a
- * pin. Big rooms are capped so the map stays readable on a phone (the student's row and seat always show).
+ * pin. Big rooms are capped so the map stays readable on a phone (the student's row and column always show).
  */
 export function SeatMap({
   rows,

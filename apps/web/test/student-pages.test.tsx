@@ -22,8 +22,8 @@ const signIn = () => setTokens(STUDENT_ACCESS_TOKEN, STUDENT_REFRESH_TOKEN);
 
 describe('student exam helpers', () => {
   it('words the seat position and the countdown', () => {
-    expect(seatDirections({ row: 1, col: 3 })).toBe('row 2, 4th seat from the left when facing the board');
-    expect(seatDirections({ row: 0, col: 0 })).toBe('row 1, 1st seat from the left when facing the board');
+    expect(seatDirections({ row: 1, col: 3 })).toBe('row 2, 4th column from the left when facing the board');
+    expect(seatDirections({ row: 0, col: 0 })).toBe('row 1, 1st column from the left when facing the board');
     const e = studentExam() as never;
     // 06:00 IST on the exam day → starts in 4h.
     expect(countdownLabel(e, Date.parse('2026-12-20T00:30:00Z'))).toBe('Today · starts in 4h');
@@ -45,9 +45,9 @@ describe('Exam detail (screen 27)', () => {
     expect(screen.getByText('Sun, 20 Dec 2026')).toBeInTheDocument();
     const map = screen.getByTestId('seat-map');
     expect(within(map).getAllByTestId('my-seat')).toHaveLength(1);
-    expect(within(map).getByText(/You · Row 2 · Seat 4/)).toBeInTheDocument();
-    expect(map).toHaveAttribute('aria-label', 'Room map — your seat is Row 2 · Seat 4');
-    expect(screen.getByText(/row 2, 4th seat from the left when facing the board/)).toBeInTheDocument();
+    expect(within(map).getByText(/You · Row 2 · Column 4/)).toBeInTheDocument();
+    expect(map).toHaveAttribute('aria-label', 'Room map — your seat is Row 2 · Column 4');
+    expect(screen.getByText(/row 2, 4th column from the left when facing the board/)).toBeInTheDocument();
     expect(within(screen.getByTestId('exam-instructions')).getByText(/Answer all questions/)).toBeInTheDocument();
     expect(screen.getByText('Not marked yet')).toBeInTheDocument();
   });

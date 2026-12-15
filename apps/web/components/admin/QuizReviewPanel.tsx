@@ -13,6 +13,7 @@ import { useQuizRoomConflicts } from '@/lib/queries/useQuizRoomSuggestions';
 import { useApproveQuiz, useRejectQuiz } from '@/lib/mutations/useQuizMutations';
 import { ApiError } from '@/lib/api-client';
 import { mapError, specificForbiddenMessage } from '@/lib/error-mapping';
+import { roomLabel } from '@/lib/room-labels';
 import type { Quiz, QuizApprovalHistoryEntry, RoomAvailabilityPreview } from '@/lib/queries/types';
 
 const HISTORY: Record<string, { label: string; dot: string; text: string }> = {
@@ -104,7 +105,7 @@ export function QuizReviewPanel({ quizId, row, onClose, onDone }: { quizId: stri
   const [alert, setAlert] = useState<{ title: string; message: string; color: 'warning' | 'danger' } | null>(null);
 
   const waiting = (quiz?.roomShares ?? []).find((s) => s.direction === 'OUTGOING' && s.status === 'PENDING');
-  const waitingText = waiting ? `Waiting for ${waiting.ownerName} to agree to share ${waiting.room.building}-${waiting.room.roomNumber}` : null;
+  const waitingText = waiting ? `Waiting for ${waiting.ownerName} to agree to share ${roomLabel(waiting.room)}` : null;
 
   async function onApprove() {
     if (!quiz) return;

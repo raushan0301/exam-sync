@@ -624,10 +624,12 @@ describe('SeatingEngineService — Phase 13 (generation/validation NestJS wiring
       prisma.seatingPlan.findUnique.mockResolvedValue({ id: 'plan-1', examSessionId: 's1' });
       examSessionsService.findByIdScoped.mockResolvedValue({ id: 's1' });
       prisma.seatingAssignment.findMany.mockResolvedValue([{ id: 'a1', seatId: 'seat-1', studentId: 'stu-1' }]);
+      prisma.examSessionQuiz = { findMany: jest.fn().mockResolvedValue([{ quizId: 'quiz-2' }, { quizId: 'quiz-1' }]) };
 
       const result = await service.findByIdScoped('plan-1', admin);
 
       expect(result.assignments).toHaveLength(1);
+      expect(result.quizOrder).toEqual(['quiz-2', 'quiz-1']);
     });
   });
 

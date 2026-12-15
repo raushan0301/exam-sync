@@ -171,12 +171,12 @@ describe('Faculty attendance marking', () => {
 
     await screen.findByText(/midterm session — attendance/i);
     expect(await screen.findByText(/everyone starts as present — mark only the absentees/i)).toBeInTheDocument();
-    expect(await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance present/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance present/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('Present 1 · Absent 0 · Unmarked 0 / 1'));
 
     // One tap marks the absentee, no panel involved.
-    await userEvent.click(screen.getByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance present/i));
-    expect(await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText(/row 1 · column 1, jane doe \(r001\), attendance present/i));
+    expect(await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('attendance-counts')).toHaveTextContent('Present 0 · Absent 1'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -192,7 +192,7 @@ describe('Faculty attendance marking', () => {
     );
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
-    expect(await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance present/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance present/i)).toBeInTheDocument();
     expect(screen.queryByText(/couldn't find a seating plan/i)).not.toBeInTheDocument();
     expect(generateCalled).toBe(false);
   });
@@ -216,7 +216,7 @@ describe('Faculty attendance marking', () => {
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
     await screen.findByText(/midterm session — attendance/i);
-    const seatButton = await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance present/i);
+    const seatButton = await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance present/i);
 
     await userEvent.click(seatButton);
 
@@ -224,7 +224,7 @@ describe('Faculty attendance marking', () => {
     // already be reflected by the time the click's synchronous state
     // update has flushed, independent of whether the network request
     // backing it has completed yet.
-    expect(screen.getByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/row 1 · column 1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
   });
 
   it('toggles Present -> Absent on a second click of an already-marked, unlocked seat', async () => {
@@ -247,10 +247,10 @@ describe('Faculty attendance marking', () => {
 
     await screen.findByText(/midterm session — attendance/i);
 
-    const seatButton = await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance present/i);
+    const seatButton = await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance present/i);
     await userEvent.click(seatButton);
 
-    expect(await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance absent/i)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
@@ -282,7 +282,7 @@ describe('Faculty attendance marking', () => {
 
     await screen.findByText(/midterm session — attendance/i);
 
-    const seatButton = await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance present/i);
+    const seatButton = await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance present/i);
     await userEvent.click(seatButton);
 
     const panel = await screen.findByRole('dialog', { name: /mark attendance for jane doe/i });
@@ -309,7 +309,7 @@ describe('Attendance marking — list mode, search and the action bar', () => {
     setUpBaseFixtures();
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
-    await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance present/i);
+    await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance present/i);
     await userEvent.click(screen.getByRole('button', { name: 'List' }));
     const present = await screen.findByRole('button', { name: 'Present: Jane Doe' });
     expect(present).toHaveAttribute('aria-pressed', 'true');
@@ -324,7 +324,7 @@ describe('Attendance marking — list mode, search and the action bar', () => {
     setUpBaseFixtures();
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
-    await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance present/i);
+    await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance present/i);
     await userEvent.click(screen.getByRole('button', { name: 'List' }));
     const search = screen.getByRole('searchbox', { name: /search by roll number or name/i });
     fireEvent.change(search, { target: { value: 'r001' } });
@@ -347,7 +347,7 @@ describe('Attendance marking — list mode, search and the action bar', () => {
     );
     renderWithProviders(<FacultyAttendanceMarkingPage />);
 
-    expect(await screen.findByLabelText(/row 1 · seat 1, jane doe \(r001\), attendance not yet marked/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/row 1 · column 1, jane doe \(r001\), attendance not yet marked/i)).toBeInTheDocument();
     expect(await screen.findByText(/couldn't mark everyone present/i)).toBeInTheDocument();
     // Tried once on open — a failure must not make it retry in a loop.
     expect(failedCalls).toBe(1);

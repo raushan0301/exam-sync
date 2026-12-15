@@ -239,6 +239,7 @@ function IncidentSeatPicker({
         assignments={planQuery.data.assignments}
         coloring="incident"
         takenByOthers={planQuery.data.takenByOthers}
+        quizOrder={planQuery.data.quizOrder}
         selectedSeatIds={selectedSeatIds}
         onIncidentSeatClick={onPick}
       />

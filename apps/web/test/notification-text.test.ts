@@ -53,7 +53,7 @@ describe('describeNotification — clear title + sentence for every event', () =
       room_label: 'E-E-306', seat_label: 'A2', session_name: 'Cyber quiz 1 — Exam', session_date: '2026-09-22', start_time: '17:10:00',
     });
     expect(title).toBe('Seat assigned');
-    expect(body).toContain('room E-E-306, row 1, seat 2');
+    expect(body).toContain('room E-E-306, row 1, column 2');
     expect(body).toContain('“Cyber quiz 1 — Exam”');
     expect(body).toContain('at 17:10');
   });

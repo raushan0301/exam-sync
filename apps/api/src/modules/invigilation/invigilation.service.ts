@@ -12,6 +12,7 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { buildIdempotencyKey, NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
+import { roomLabel } from '../../common/room-label';
 import { cursorFindManyArgs, PaginatedResult, resolveLimit, toPaginatedResult } from '../../common/pagination/paginate';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { FacultyService } from '../faculty';
@@ -478,10 +479,10 @@ export class InvigilationService {
     return rows.map((r) => r.examSessionId);
   }
 
-  /** "B-107" — the same building-roomNumber label other notifications use. */
+  /** The room name every notification uses ("B-107"), see common/room-label.ts. */
   private async roomLabel(tx: PrismaService | Prisma.TransactionClient, roomId: string): Promise<string> {
     const room = await tx.room.findUnique({ where: { id: roomId }, select: { building: true, roomNumber: true } });
-    return room ? `${room.building}-${room.roomNumber}` : '';
+    return room ? roomLabel(room) : '';
   }
 
   /**

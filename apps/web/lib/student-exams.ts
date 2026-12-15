@@ -118,10 +118,10 @@ function ordinal(n: number): string {
   return `${n}${({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;
 }
 
-/** "row 2, 4th seat from the left when facing the board" — or null without a position. */
+/** "row 2, 4th column from the left when facing the board" — or null without a position. */
 export function seatDirections(position: { row: number; col: number } | null | undefined): string | null {
   if (!position) return null;
-  return `row ${position.row + 1}, ${ordinal(position.col + 1)} seat from the left when facing the board`;
+  return `row ${position.row + 1}, ${ordinal(position.col + 1)} column from the left when facing the board`;
 }
 
 export function detainReasonText(e: StudentScheduleEntry): string | null {

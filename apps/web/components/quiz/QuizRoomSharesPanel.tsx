@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Badge } from '@/components/ui';
 import { formatTime } from '@/lib/format-time';
+import { roomLabel } from '@/lib/room-labels';
 import type { RoomShare } from '@/lib/queries/types';
 
 /**
@@ -14,7 +15,7 @@ export function QuizRoomSharesPanel({ shares, role }: { shares: RoomShare[]; rol
   return (
     <ul className="flex flex-col gap-2 text-sm" data-testid="quiz-room-shares">
       {shares.map((s) => {
-        const room = `${s.room.building}-${s.room.roomNumber}`;
+        const room = roomLabel(s.room);
         const time = `${s.shareDate.slice(0, 10)}, ${formatTime(s.startTime)}–${formatTime(s.endTime)}`;
         if (s.direction === 'OUTGOING') {
           return (

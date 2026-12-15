@@ -27,7 +27,31 @@ import {
   timeRange,
 } from '@/lib/student-exams';
 import type { StudentScheduleEntry } from '@/lib/queries/types';
-import { seatNameFromLabel } from '@/lib/seat-name';
+import { seatNameFromLabel, seatNumbersFromLabel } from '@/lib/seat-name';
+
+/** "Row 3 · Column 12" as two big numbers under small labels, so it stays tidy on a narrow phone. */
+function SeatPosition({ label }: { label: string | null }) {
+  const n = seatNumbersFromLabel(label);
+  const name = seatNameFromLabel(label);
+  return (
+    <div className="mt-1 text-center" data-testid="next-exam-seat">
+      <span className={n ? 'sr-only' : 'font-mono text-xl font-semibold'}>{name}</span>
+      {n && (
+        <div className="flex justify-center gap-3 sm:gap-5" aria-hidden="true">
+          {[
+            ['Row', n.row],
+            ['Column', n.seat],
+          ].map(([what, value]) => (
+            <span key={what} className="flex flex-col items-center">
+              <span className="font-mono text-[clamp(1.5rem,8vw,2.25rem)] font-semibold leading-tight">{value}</span>
+              <span className="text-[12px] text-primary-100">{what}</span>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** The next exam, large: countdown, subject, when, and the room + seat to walk to — or why there is no seat. */
 function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number }) {
@@ -78,11 +102,9 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
                 {entry.room!.building} · Floor {entry.room!.floor}
               </p>
             </div>
-            <div className="flex flex-col items-center justify-center rounded-lg bg-primary-900 px-4 py-3 text-white">
+            <div className="flex flex-col items-center justify-center rounded-lg bg-primary-900 px-2 py-3 text-white sm:px-4">
               <p className="text-[12px] font-semibold uppercase tracking-wide text-primary-100">Seat</p>
-              <p className="mt-1 font-mono text-[clamp(1.75rem,11vw,3rem)] font-semibold leading-tight" data-testid="next-exam-seat">
-                {seatNameFromLabel(entry.seatLabel)}
-              </p>
+              <SeatPosition label={entry.seatLabel} />
             </div>
           </div>
         ) : denied ? (

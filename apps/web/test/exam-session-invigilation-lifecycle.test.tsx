@@ -633,7 +633,7 @@ describe('Exam day live panel', () => {
 
     const feed = within(panel).getByRole('region', { name: 'Live incident feed' });
     expect(feed).toHaveTextContent('High · Unauthorized Material');
-    expect(feed).toHaveTextContent('CS24-041 · Room LT-101 · Row 3 · Seat 1');
+    expect(feed).toHaveTextContent('CS24-041 · Room LT-101 · Row 3 · Column 1');
     expect(feed).toHaveTextContent('Reported by Dr. Priya Menon');
     expect(within(feed).getByRole('link', { name: /report incident/i })).toBeInTheDocument();
   });
@@ -731,7 +731,7 @@ describe('Completed session summary', () => {
     expect(kpis).toHaveTextContent('1 Critical · 1 Medium');
     expect(within(summary).getByTestId('summary-room-row')).toHaveTextContent(/LT-101\s*Dr. Priya Menon\s*42 \/ 45\s*3\s*0/);
     expect(within(summary).getByTestId('summary-incident')).toHaveTextContent(
-      /Critical\s*Unauthorized Material\s*CS24-001 · LT-101 · Row 1 · Seat 1\s*Under review/,
+      /Critical\s*Unauthorized Material\s*CS24-001 · LT-101 · Row 1 · Column 1\s*Under review/,
     );
     const timeline = within(summary).getByTestId('summary-lifecycle');
     expect(

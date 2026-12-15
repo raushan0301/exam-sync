@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui';
 import { formatTime } from '@/lib/format-time';
+import { roomLabel } from '@/lib/room-labels';
 import type { AttendanceStatus, Incident, SeatingAssignment } from '@/lib/queries/types';
 import { seatNameFromLabel } from '@/lib/seat-name';
 import { outOfUseLabel, outOfUseSummary } from '@/lib/seat-out-of-use';
@@ -198,7 +199,7 @@ export function SeatingPrintSheet({
   return (
     <div style={{ color: '#000', background: '#fff', fontFamily: 'system-ui, sans-serif' }}>
       <h1 style={{ fontSize: 18, fontWeight: 700, margin: 0 }}>
-        {attendance ? 'Attendance' : 'Seating Plan'} — Room {room.building}-{room.roomNumber}
+        {attendance ? 'Attendance' : 'Seating Plan'} — Room {roomLabel(room)}
       </h1>
       <p style={{ fontSize: 12, margin: '4px 0' }}>
         {session.name} · {session.sessionDate.slice(0, 10)} · {formatTime(session.startTime)}–{formatTime(session.endTime)}

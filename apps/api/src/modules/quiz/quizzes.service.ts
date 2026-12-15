@@ -21,6 +21,7 @@ import { NotificationsOutboxService } from '../../common/notifications-outbox/no
 import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
 import { RoomSharesService, RoomShareView } from '../../common/room-holds/room-shares.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
+import { roomLabel } from '../../common/room-label';
 import {
   cursorFindManyArgs,
   PaginatedResult,
@@ -377,7 +378,7 @@ export class QuizzesService {
     const waitingByQuizId = new Map<string, { ownerName: string; room: string }[]>();
     for (const w of waiting ?? []) {
       const list = waitingByQuizId.get(w.requesterQuizId) ?? [];
-      list.push({ ownerName: w.ownerFaculty.name, room: `${w.room.building}-${w.room.roomNumber}` });
+      list.push({ ownerName: w.ownerFaculty.name, room: roomLabel(w.room) });
       waitingByQuizId.set(w.requesterQuizId, list);
     }
 
@@ -675,7 +676,7 @@ export class QuizzesService {
       const views = (await this.roomShares.listForQuiz(this.prisma, id)).filter((v) => v.direction === 'OUTGOING' && v.status === 'PENDING');
       throw new ConflictException({
         message: views
-          .map((v) => `Waiting for ${v.ownerName} to agree to share ${v.room.building}-${v.room.roomNumber}.`)
+          .map((v) => `Waiting for ${v.ownerName} to agree to share ${roomLabel(v.room)}.`)
           .join(' '),
         details: views.map((v) => ({ type: 'ROOM_SHARE_PENDING', roomId: v.room.id, message: `Waiting for ${v.ownerName} ("${v.ownerQuiz.title}") to agree.` })),
       });

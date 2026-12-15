@@ -73,7 +73,7 @@ describe('SeatMap — seats used by another exam sharing the room', () => {
       />,
     );
     const taken = screen.getByTestId('seat-taken-by-other');
-    expect(taken).toHaveAttribute('aria-label', 'Row 1 · Seat 2, used by another exam: DBMS');
+    expect(taken).toHaveAttribute('aria-label', 'Row 1 · Column 2, used by another exam: DBMS');
     expect(screen.getByTestId('taken-by-others-legend')).toHaveTextContent('DBMS');
   });
 });
@@ -99,7 +99,7 @@ describe('Seating plan print', () => {
     expect(screen.getByText('Other exam')).toBeInTheDocument();
     const rows = screen.getAllByRole('table')[1].querySelectorAll('tbody tr');
     expect(within(rows[0] as HTMLElement).getByText('R1')).toBeInTheDocument();
-    expect(within(rows[0] as HTMLElement).queryByText('Row 1 · Seat 1')).toBeNull(); // the grid shows where each student sits; no seat column in the list
+    expect(within(rows[0] as HTMLElement).queryByText('Row 1 · Column 1')).toBeNull(); // the grid shows where each student sits; no seat column in the list
     expect(within(rows[1] as HTMLElement).getByText('Bina')).toBeInTheDocument();
   });
 

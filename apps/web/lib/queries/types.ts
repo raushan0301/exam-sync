@@ -939,6 +939,8 @@ export interface SeatingPlan {
   assignments: SeatingAssignment[];
   /** In a room shared with another exam: the seats that exam already uses (shown greyed out with its name). */
   takenByOthers?: { seatId: string; quizTitle: string; examSessionId: string }[];
+  /** The session's quiz ids in the same order as `ExamSessionDetail.quizzes`: the order papers get their colours in. */
+  quizOrder?: string[];
 }
 
 // -- Invigilation + Attendance (Milestone 9) -----------------------------

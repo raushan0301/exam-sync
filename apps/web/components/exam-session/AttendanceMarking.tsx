@@ -24,7 +24,7 @@ function tone(status: AttendanceStatus | undefined) {
   return { box: 'border-border bg-surface text-text', Icon: MoreHorizontal };
 }
 
-/** `seat` is the seat's display name ("Row 3 · Seat 12", see lib/seat-name.ts). */
+/** `seat` is the seat's display name ("Row 3 · Column 12", see lib/seat-name.ts). */
 export function attendanceLabel(seat: string, a: SeatingAssignment, status: AttendanceStatus | undefined): string {
   return `${seat}, ${a.student.name} (${a.student.rollNumber}), attendance ${status ? STATUS_LABEL[status] : 'not yet marked'}`;
 }

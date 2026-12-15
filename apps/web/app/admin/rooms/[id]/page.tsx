@@ -119,7 +119,7 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
         ) : (
           <div className="overflow-x-auto">
             <div className="grid min-w-[480px] gap-2" style={{ gridTemplateColumns: `1.25rem repeat(${columns}, minmax(0, 1fr))` }}>
-              {/* Seat numbers along the top, row numbers down the left. */}
+              {/* Column numbers along the top, row numbers down the left. */}
               <span aria-hidden="true" />
               {Array.from({ length: columns }).map((_, c) => (
                 <span key={`c${c}`} className="text-center font-mono text-xs font-medium text-text-muted" aria-hidden="true">

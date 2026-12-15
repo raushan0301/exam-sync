@@ -31,11 +31,12 @@ export interface AllocatedRoomsCardProps {
 }
 
 /**
- * The session's allocated rooms: code and place, how many of its seats this session fills, the seating state, and
+ * The session's allocated rooms: code and place, how many of its seats this session fills (or plans to), the seating state, and
  * who invigilates it. The backup room, while one is held, shows as a dashed card.
  */
 export function AllocatedRoomsCard({ session, overview, invigilators = [], onRequestMoreRooms }: AllocatedRoomsCardProps) {
-  const totalSeats = session.rooms.reduce((sum, r) => sum + r.allocatedCapacity, 0);
+  const students = session.rooms.reduce((sum, r) => sum + r.allocatedCapacity, 0);
+  const capacity = session.rooms.reduce((sum, r) => sum + r.capacity, 0);
   return (
     <SectionCard
       title="Allocated rooms"
@@ -46,7 +47,7 @@ export function AllocatedRoomsCard({ session, overview, invigilators = [], onReq
           </Button>
         ) : (
           <span className="font-mono text-xs text-text-muted">
-            {session.rooms.length} room{session.rooms.length === 1 ? '' : 's'} · {totalSeats} seats
+            {session.rooms.length} room{session.rooms.length === 1 ? '' : 's'} · {students} of {capacity} seats
           </span>
         )
       }
@@ -57,7 +58,10 @@ export function AllocatedRoomsCard({ session, overview, invigilators = [], onReq
           const chip = SEATING_CHIP[status ?? 'NONE'];
           const duty = invigilators.filter((inv) => inv.roomId === room.id);
           const lead = duty.find((d) => d.role === 'LEAD_INVIGILATOR') ?? duty[0];
-          const fill = room.capacity > 0 ? Math.min(100, Math.round((room.allocatedCapacity / room.capacity) * 100)) : 0;
+          // Before seating is generated nobody has a seat yet: `allocatedCapacity` is only how many students are planned here.
+          const seated = status === 'DRAFT' || status === 'VALIDATED' || status === 'FINALIZED';
+          const filled = seated ? room.allocatedCapacity : 0;
+          const fill = room.capacity > 0 ? Math.min(100, Math.round((filled / room.capacity) * 100)) : 0;
           return (
             <li
               key={room.id}
@@ -78,12 +82,12 @@ export function AllocatedRoomsCard({ session, overview, invigilators = [], onReq
                   aria-label={`${room.roomNumber} seats filled`}
                   aria-valuemin={0}
                   aria-valuemax={room.capacity}
-                  aria-valuenow={room.allocatedCapacity}
+                  aria-valuenow={filled}
                 >
                   <div className="h-full rounded-full bg-success-text" style={{ width: `${fill}%` }} />
                 </div>
                 <p className="mt-1 font-mono text-xs text-text-muted">
-                  {room.allocatedCapacity} / {room.capacity} seats filled
+                  {filled} / {room.capacity} seats filled{seated ? '' : ` · ${room.allocatedCapacity} students planned`}
                 </p>
               </div>
               {lead ? (

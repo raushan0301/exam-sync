@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { SharedRoomNote } from './SharedRoomNote';
 import { Button, Checkbox, SearchableSelect } from '@/components/ui';
+import { roomLabel } from '@/lib/room-labels';
 import type { AvailableRoomOption, SavedRoomStatus } from '@/lib/queries/types';
 
 export interface RoomPickerProps {
@@ -36,7 +37,7 @@ function heldText(saved: SavedRoomStatus): string {
 /** "B-107 — fully used by DBMS Quiz", "B-107 — blocked at this time: Projector repair", … */
 export function unavailableRoomText(saved: SavedRoomStatus | undefined): string {
   if (!saved) return 'A room that is no longer available at this time';
-  const name = `${saved.building}-${saved.roomNumber}`;
+  const name = roomLabel(saved);
   switch (saved.state) {
     case 'FULL':
       return `${name} — every seat is now used by other exams (${heldText(saved)})`;
@@ -180,7 +181,7 @@ export function RoomPicker({
           </p>
           {suggestion && (
             <Button size="sm" variant="secondary" onClick={() => addRoom(suggestion.roomId)} data-testid="add-nearest-room">
-              Add nearest free room: {suggestion.building}-{suggestion.roomNumber} ({suggestion.capacity} seats)
+              Add nearest free room: {roomLabel(suggestion)} ({suggestion.capacity} seats)
             </Button>
           )}
         </div>
@@ -310,7 +311,7 @@ function ShrunkNote({ saved, short }: { saved: SavedRoomStatus | undefined; shor
   if (!short || !saved || saved.heldBy.length === 0 || saved.freeSeats >= saved.fullSeats) return null;
   return (
     <p className="text-xs text-warning-text" data-testid="shrunk-room">
-      {saved.building}-{saved.roomNumber} — only {saved.freeSeats} of its {saved.fullSeats} seats are free ({heldText(saved)}).
+      {roomLabel(saved)} — only {saved.freeSeats} of its {saved.fullSeats} seats are free ({heldText(saved)}).
     </p>
   );
 }

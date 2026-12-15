@@ -43,3 +43,7 @@ packages/db/node_modules/
 *.key
 *.p12
 *.pfx
+
+# ── Product videos ────────────────────────────────────────────────────────────
+# Remotion projects, captures and renders: kept on this machine only.
+launch-video/

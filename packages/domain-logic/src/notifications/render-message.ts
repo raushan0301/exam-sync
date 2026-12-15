@@ -19,6 +19,15 @@ function q(value: string): string {
   return value ? `"${value}"` : 'the quiz';
 }
 
+/** "row 3, column 12" for a stored seat code like "C12" (same rule as the web app's lib/seat-name.ts); else "seat X". */
+function seatPhrase(label: string): string {
+  const match = label.trim().match(/^([A-Za-z]+)(\d+)$/);
+  if (!match) return `seat ${label}`;
+  let row = 0;
+  for (const ch of match[1]!.toUpperCase()) row = row * 26 + (ch.charCodeAt(0) - 64);
+  return `row ${row}, column ${Number(match[2])}`;
+}
+
 export function renderMessage(
   eventType: NotificationEventTypeName,
   payload: Record<string, unknown>,
@@ -44,7 +53,7 @@ export function renderMessage(
       const date = str(payload.session_date);
       return {
         title: 'Seat assigned',
-        body: `You have been assigned room ${str(payload.room_label)}, seat ${str(payload.seat_label)} for ${
+        body: `You have been assigned room ${str(payload.room_label)}, ${seatPhrase(str(payload.seat_label))} for ${
           session ? `"${session}"` : 'your upcoming exam'
         }${date ? ` on ${date}` : ''}.`,
       };

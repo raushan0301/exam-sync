@@ -198,7 +198,7 @@ describe('Seating generation', () => {
 
     // A VALIDATED plan shows a success-ish status and the seat map with the assigned student's initials/roll rendered as an aria-label.
     await screen.findByText('Validated');
-    expect(await screen.findByLabelText(/row 1 · seat 1, occupied by jane doe/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText(/row 1 · column 1, occupied by jane doe/i)).toBeInTheDocument();
   });
 
   it('shows each seat as a tile with its roll number and subject letter, the room tab status, and the validation panel', async () => {
@@ -209,7 +209,7 @@ describe('Seating generation', () => {
     await screen.findByRole('button', { name: /^generate seating$/i });
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
-    const seat = await screen.findByLabelText(/row 1 · seat 1, occupied by jane doe/i);
+    const seat = await screen.findByLabelText(/row 1 · column 1, occupied by jane doe/i);
     expect(seat).not.toHaveTextContent('A1'); // no seat codes on the tiles — the rulers number rows and seats
     expect(seat).toHaveTextContent(/\d/); // the roll number
     await waitFor(() => expect(screen.getByRole('tab', { name: /101.*validated/i })).toHaveAttribute('aria-selected', 'true'));
@@ -220,7 +220,7 @@ describe('Seating generation', () => {
     expect(within(validation).getByRole('button', { name: /print seating plan/i })).toBeInTheDocument();
 
     await userEvent.click(seat);
-    const popover = screen.getByRole('dialog', { name: /row 1 · seat 1 details/i });
+    const popover = screen.getByRole('dialog', { name: /row 1 · column 1 details/i });
     expect(popover).toHaveTextContent(/jane doe/i);
   });
 
@@ -260,7 +260,7 @@ describe('Seating generation', () => {
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
     await screen.findByText('Failed');
-    expect(await screen.findByText(/row 1 · seat 1 is assigned to two students/i)).toBeInTheDocument();
+    expect(await screen.findByText(/row 1 · column 1 is assigned to two students/i)).toBeInTheDocument();
   });
 
   it('the seat map has no swap/edit affordance on an occupied seat', async () => {
@@ -271,7 +271,7 @@ describe('Seating generation', () => {
     await screen.findByRole('button', { name: /^generate seating$/i });
     await userEvent.click(screen.getByRole('button', { name: /^generate seating$/i }));
 
-    const seatButton = await screen.findByLabelText(/row 1 · seat 1, occupied by jane doe/i);
+    const seatButton = await screen.findByLabelText(/row 1 · column 1, occupied by jane doe/i);
     await userEvent.click(seatButton);
 
     // No swap/reassign/edit button should exist anywhere on the page — the

@@ -20,6 +20,7 @@ import {
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
+import { roomLabel } from '../../common/room-label';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { QuizzesService } from '../quiz';
@@ -355,7 +356,14 @@ export class SeatingEngineService {
     // In a shared room, the seats the other exam uses (shown greyed out, with its name).
     const takenByOthers = await this.seatsTakenByOthers(this.prisma, plan.examSessionId, plan.roomId);
 
-    return { ...plan, assignments, takenByOthers };
+    // The session's papers in the same order as GET /exam-sessions/{id}, so every seat map gives a paper the same colour.
+    const attachments = await this.prisma.examSessionQuiz.findMany({
+      where: { examSessionId: plan.examSessionId, isActiveAttachment: true },
+      orderBy: [{ attachedAt: 'asc' }, { quizId: 'asc' }],
+      select: { quizId: true },
+    });
+
+    return { ...plan, assignments, takenByOthers, quizOrder: attachments.map((a) => a.quizId) };
   }
 
   /**
@@ -440,7 +448,7 @@ export class SeatingEngineService {
     }
 
     const room = await this.prisma.room.findUniqueOrThrow({ where: { id: plan.roomId } });
-    const roomLabel = `${room.building}-${room.roomNumber}`;
+    const seatRoomLabel = roomLabel(room);
     // Exam name/date/time go into the SEAT_ASSIGNED notification so a student sees WHICH exam the seat is for.
     const session = await this.examSessionsService.findById(plan.examSessionId);
     const seatLabels = new Map(
@@ -492,7 +500,7 @@ export class SeatingEngineService {
               payload: {
                 seating_plan_id: finalized.id,
                 exam_session_id: finalized.examSessionId,
-                room_label: roomLabel,
+                room_label: seatRoomLabel,
                 seat_label: seatLabels.get(assignment.seatId) ?? assignment.seatId,
                 quiz_id: assignment.quizId,
                 session_name: session?.name ?? null,

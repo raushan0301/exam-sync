@@ -1,3 +1,4 @@
+import { roomLabel } from '../../../common/room-label';
 import { ReportTable } from './report-table';
 
 export interface RoomUtilizationReportInputRow {
@@ -11,7 +12,7 @@ export function buildRoomUtilizationReportTable(rows: RoomUtilizationReportInput
   return {
     headers: ['Room', 'Capacity', 'Allocated Capacity', 'Seats Used', 'Utilization %'],
     rows: rows.map((r) => [
-      `${r.room.building}-${r.room.roomNumber}`,
+      roomLabel(r.room),
       r.room.capacity,
       r.allocatedCapacity,
       r.seatsUsed,

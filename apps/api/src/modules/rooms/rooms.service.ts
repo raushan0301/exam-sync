@@ -20,6 +20,7 @@ import { UpdateSeatDto } from './dto/update-seat.dto';
 import { CreateAvailabilityBlockDto } from './dto/create-availability-block.dto';
 import { assertValidImportRow } from '../../common/bulk-import/validate-row';
 import { wallClockDate } from '../../common/exam-clock';
+import { roomLabel } from '../../common/room-label';
 
 export interface ListRoomsParams {
   cursor?: string;
@@ -177,7 +178,7 @@ export class RoomsService {
       const exams = await this.upcomingExamsInRoom(id);
       if (exams.length > 0) {
         throw new ConflictException(
-          `${existing.building}-${existing.roomNumber} is allocated to upcoming exam(s): ${describeExams(exams)}. Move them to another room before taking this room out of service.`,
+          `${roomLabel(existing)} is allocated to upcoming exam(s): ${describeExams(exams)}. Move them to another room before taking this room out of service.`,
         );
       }
     }

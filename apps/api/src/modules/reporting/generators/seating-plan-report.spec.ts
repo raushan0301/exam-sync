@@ -21,8 +21,8 @@ describe('buildSeatingPlanReportTable', () => {
     ]);
 
     expect(table.rows).toHaveLength(3);
-    expect(table.rows[0]).toEqual(['A-101', 'Row 1 · Seat 1', 'R1', 'Ada', 'DBMS', 'FINALIZED']);
-    expect(table.rows[2]).toEqual(['B-202', 'Row 2 · Seat 1', 'R3', 'Cy', 'OS', 'FINALIZED']);
+    expect(table.rows[0]).toEqual(['A-101', 'Row 1 · Column 1', 'R1', 'Ada', 'DBMS', 'FINALIZED']);
+    expect(table.rows[2]).toEqual(['B-202', 'Row 2 · Column 1', 'R3', 'Cy', 'OS', 'FINALIZED']);
   });
 
   it('returns no rows for a plan with zero assignments', () => {

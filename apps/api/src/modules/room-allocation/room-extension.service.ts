@@ -15,6 +15,7 @@ import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
+import { roomLabel } from '../../common/room-label';
 import { cursorFindManyArgs, PaginatedResult, resolveLimit, toPaginatedResult } from '../../common/pagination/paginate';
 import { FacultyService } from '../faculty';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
@@ -578,7 +579,7 @@ export class RoomExtensionService {
         roomId: r.roomId,
         createdAt: r.createdAt,
         allocatedCapacity: r.allocatedCapacity,
-        label: `${r.room.building}-${r.room.roomNumber}`,
+        label: roomLabel(r.room),
         building: r.room.building,
         floor: r.room.floor,
       })),
@@ -600,7 +601,7 @@ export class RoomExtensionService {
 
   private async roomLabels(client: PrismaService | Prisma.TransactionClient, roomIds: string[]): Promise<Map<string, string>> {
     const rooms = await client.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, building: true, roomNumber: true } });
-    return new Map(rooms.map((r) => [r.id, `${r.building}-${r.roomNumber}`]));
+    return new Map(rooms.map((r) => [r.id, roomLabel(r)]));
   }
 
   /** A request with the labels a reviewer needs and the live availability of the asked-for rooms. */
@@ -615,7 +616,7 @@ export class RoomExtensionService {
 
     const roomIds = [...new Set([...row.requestedRoomIds, ...row.approvedRoomIds])];
     const rooms = await this.prisma.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, building: true, roomNumber: true, capacity: true } });
-    const labels = new Map(rooms.map((r) => [r.id, `${r.building}-${r.roomNumber}`]));
+    const labels = new Map(rooms.map((r) => [r.id, roomLabel(r)]));
     const issues = row.status === RoomRequestStatus.PENDING ? await this.roomHolds.roomIssues(this.prisma, row.requestedRoomIds, slot, row.examSessionId) : [];
     const issueByRoom = new Map(issues.map((i) => [i.roomId, i.message]));
     const usable = await this.roomHolds.usableSeatCounts(this.prisma, row.requestedRoomIds);

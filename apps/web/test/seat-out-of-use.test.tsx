@@ -42,7 +42,7 @@ describe('out-of-use seats', () => {
         subjectStyles={new Map()}
       />,
     );
-    expect(screen.getByRole('img', { name: 'Row 1 · Seat 2, out of use: Damaged' })).toHaveTextContent('Damaged');
+    expect(screen.getByRole('img', { name: 'Row 1 · Column 2, out of use: Damaged' })).toHaveTextContent('Damaged');
     expect(screen.getByTestId('seat-summary')).toHaveTextContent('1 out of use (1 damaged)');
   });
 });

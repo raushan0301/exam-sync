@@ -26,7 +26,7 @@ describe('buildIncidentReportTable', () => {
       'R1',
       'Ada',
       'A-101',
-      'Row 1 · Seat 1',
+      'Row 1 · Column 1',
       'Verified false alarm',
       '2026-01-01T10:00:00.000Z',
     ]);

@@ -30,8 +30,8 @@ describe('SoftViolationSummary', () => {
     expect(kinds).toHaveTextContent('Same quiz 1');
     expect(kinds).toHaveTextContent('Same batch 1');
     expect(box).toHaveTextContent(/Expected with Sequential/);
-    expect(box).toHaveTextContent('Row 1 · Seat 1 & Row 1 · Seat 2');
-    expect(box).toHaveTextContent('Row 1 · Seat 1 & Row 2 · Seat 1');
+    expect(box).toHaveTextContent('Row 1 · Column 1 & Row 1 · Column 2');
+    expect(box).toHaveTextContent('Row 1 · Column 1 & Row 2 · Column 1');
     expect(box).toHaveTextContent('Show the 2 pairs');
   });
 });

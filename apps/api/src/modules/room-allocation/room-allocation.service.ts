@@ -15,6 +15,7 @@ import { NotificationsOutboxService } from '../../common/notifications-outbox/no
 import { RoomHoldsService, SharedHold } from '../../common/room-holds/room-holds.service';
 import { RoomSharesService } from '../../common/room-holds/room-shares.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
+import { roomLabel } from '../../common/room-label';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { ConflictEngineService, ConflictDetail } from '../conflict-engine';
 import { RoomsService } from '../rooms';
@@ -825,7 +826,7 @@ export class RoomAllocationService {
     });
     const label = (id: string) => {
       const room = rooms.find((r) => r.id === id);
-      return room ? `${room.building}-${room.roomNumber}` : '';
+      return room ? roomLabel(room) : '';
     };
     const admins = await tx.user.findMany({ where: { roles: { some: { role: { name: ROLE.ADMIN } } } }, select: { id: true } });
     const faculty = await tx.faculty.findMany({

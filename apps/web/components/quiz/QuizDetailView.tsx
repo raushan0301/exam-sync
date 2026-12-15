@@ -24,6 +24,7 @@ import { QuizRoomRequestPanel } from './QuizRoomRequestPanel';
 import { QuizRoomConflictPanel } from './QuizRoomConflictPanel';
 import { QuizAllocatedRoomsPanel } from './QuizAllocatedRoomsPanel';
 import { QuizRoomSharesPanel } from './QuizRoomSharesPanel';
+import { roomLabel } from '@/lib/room-labels';
 
 const LIFECYCLE: ExamSessionStatus[] = [
   'DRAFT',
@@ -298,7 +299,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
                 <Button
                   onClick={() => setApproveOpen(true)}
                   disabled={!!waitingShare}
-                  title={waitingShare ? `${waitingShare.ownerName} must agree to share ${waitingShare.room.building}-${waitingShare.room.roomNumber} first` : undefined}
+                  title={waitingShare ? `${waitingShare.ownerName} must agree to share ${roomLabel(waitingShare.room)} first` : undefined}
                 >
                   Approve
                 </Button>

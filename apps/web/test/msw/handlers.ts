@@ -2982,7 +2982,7 @@ export const handlers = [
     const planId = nextId('seating-plan');
     const failed = SEATING_GENERATE_HARD_VIOLATIONS;
     const violations = failed
-      ? [{ type: 'SEAT_DOUBLE_BOOKED', message: 'Row 1 · Seat 1 is assigned to two students.' }]
+      ? [{ type: 'SEAT_DOUBLE_BOOKED', message: 'Row 1 · Column 1 is assigned to two students.' }]
       : [{ type: 'ADJACENT_SAME_SUBJECT', message: 'Seats A1 and A2 share the same subject.' }];
 
     const plan: MockSeatingPlan = {

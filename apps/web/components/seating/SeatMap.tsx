@@ -62,6 +62,8 @@ export interface SeatMapProps {
    * that quiz's title; never clickable.
    */
   takenByOthers?: { seatId: string; quizTitle: string }[];
+  /** The session's quiz ids in order (`SeatingPlan.quizOrder`), so a paper has the same colour here as on the seating page. */
+  quizOrder?: string[];
 }
 
 /**
@@ -125,6 +127,7 @@ export function SeatMap({
   selectedSeatIds,
   onIncidentSeatClick,
   takenByOthers,
+  quizOrder,
 }: SeatMapProps) {
   const takenBySeatId = useMemo(() => new Map((takenByOthers ?? []).map((t) => [t.seatId, t.quizTitle])), [takenByOthers]);
   const takenTitles = useMemo(() => [...new Set((takenByOthers ?? []).map((t) => t.quizTitle))], [takenByOthers]);
@@ -142,16 +145,18 @@ export function SeatMap({
   }, [assignments]);
 
   const subjectColors = useMemo(() => {
-    // Subjects sorted by title get the palette in order, so different subjects never share a colour (up to six) and a
-    // subject keeps the same colour in every room of the session. (Hashing the id let two subjects collide.)
+    // Papers take the palette in the session's own order, exactly like the seating page (buildSubjectStyles), so a paper
+    // keeps its colour on every screen and in every room. Without that order, or for a paper missing from it, by title.
     const quizzes = new Map<string, string>();
     for (const a of assignments) quizzes.set(a.quiz.id, a.quiz.title);
-    const ordered = [...quizzes.entries()].sort(([idA, tA], [idB, tB]) => tA.localeCompare(tB) || idA.localeCompare(idB));
+    const extra = [...quizzes.entries()]
+      .filter(([id]) => !quizOrder?.includes(id))
+      .sort(([idA, tA], [idB, tB]) => tA.localeCompare(tB) || idA.localeCompare(idB))
+      .map(([id]) => id);
     const map = new Map<string, SeatTone>();
-    ordered.forEach(([id], i) => map.set(id, SUBJECT_PALETTE[i % SUBJECT_PALETTE.length]));
+    [...(quizOrder ?? []), ...extra].forEach((id, i) => map.set(id, SUBJECT_PALETTE[i % SUBJECT_PALETTE.length]));
     return map;
-  }, [assignments]);
-
+  }, [assignments, quizOrder]);
 
   const legendEntries = useMemo(() => {
     const seen = new Map<string, string>();

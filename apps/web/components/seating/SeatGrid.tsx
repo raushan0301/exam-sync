@@ -24,10 +24,10 @@ export interface SeatGridProps<S extends GridSeat> {
 const CELL_PX = { sm: { w: 32, h: 32 }, lg: { w: 44, h: 44 }, name: { w: 104, h: 58 }, tile: { w: 104, h: 62 } } as const;
 
 /**
- * Room seat layout shared by every seat grid: a "front of the room" bar, seat (column) numbers along the top, row
+ * Room seat layout shared by every seat grid: a "front of the room" bar, column numbers along the top, row
  * numbers down the left, and each seat placed at its real row/column, so gaps (missing or inactive seats) stay
  * aligned. Numbers start at 1 (the database's indexes start at 0). Seats themselves carry no codes: a seat is "Row 3 ·
- * Seat 12" — read off the two rulers (see lib/seat-name.ts).
+ * Column 12" — read off the two rulers (see lib/seat-name.ts).
  */
 export function SeatGrid<S extends GridSeat>({
   seats,
@@ -65,13 +65,13 @@ export function SeatGrid<S extends GridSeat>({
           </div>
         )}
 
-        {/* Seat numbers along the top. */}
+        {/* Column numbers along the top. */}
         {Array.from({ length: colCount }, (_, i) => (
           <div
             key={`ct${i}`}
             className={gutter}
             style={{ gridColumn: i + 2, gridRow: showFront ? 2 : 1 }}
-            title={`Seat ${minCol + i + 1}`}
+            title={`Column ${minCol + i + 1}`}
             aria-hidden="true"
           >
             {minCol + i + 1}

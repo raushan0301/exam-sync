@@ -49,7 +49,7 @@ describe('renderMessage', () => {
     const msg = renderMessage('SEAT_ASSIGNED', {
       room_label: 'E-E-306', seat_label: 'A2', session_name: 'Cyber quiz 1 — Exam', session_date: '2026-09-22',
     });
-    expect(msg.body).toBe('You have been assigned room E-E-306, seat A2 for "Cyber quiz 1 — Exam" on 2026-09-22.');
+    expect(msg.body).toBe('You have been assigned room E-E-306, row 1, column 2 for "Cyber quiz 1 — Exam" on 2026-09-22.');
   });
 
   it('renders INCIDENT_STATUS_UPDATED with the generic status wording when there is no specific message', () => {

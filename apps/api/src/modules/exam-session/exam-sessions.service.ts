@@ -26,6 +26,7 @@ import {
   toPaginatedResult,
 } from '../../common/pagination/paginate';
 import { ROLE } from '../../common/auth/auth.types';
+import { roomLabel } from '../../common/room-label';
 import { ConflictEngineService, ConflictCheckResult, ConflictDetail } from '../conflict-engine';
 import { QuizzesService, QuizOwnershipService } from '../quiz';
 import { FacultyService } from '../faculty';
@@ -253,6 +254,8 @@ export class ExamSessionsService {
       this.prisma.examSessionQuiz.findMany({
         where: { examSessionId: id, isActiveAttachment: true },
         include: { quiz: { include: { batches: { select: { batchId: true } } } } },
+        // A fixed order: seat maps give each paper its colour by this position (same order as SeatingPlan.quizOrder).
+        orderBy: [{ attachedAt: 'asc' }, { quizId: 'asc' }],
       }),
       this.prisma.examSessionRoom.findMany({
         where: { examSessionId: id },
@@ -614,7 +617,7 @@ export class ExamSessionsService {
       const roomsByInvigilator = new Map<string, string[]>();
       for (const duty of duties) {
         const rooms = roomsByInvigilator.get(duty.faculty.userId) ?? [];
-        rooms.push(`${duty.room.building}-${duty.room.roomNumber}`);
+        rooms.push(roomLabel(duty.room));
         roomsByInvigilator.set(duty.faculty.userId, rooms);
       }
       for (const [recipientId, rooms] of roomsByInvigilator) {
@@ -801,7 +804,7 @@ export class ExamSessionsService {
           payload: {
             exam_session_id: cancelled.id,
             session_name: cancelled.name,
-            room_label: `${duty.room.building}-${duty.room.roomNumber}`,
+            room_label: roomLabel(duty.room),
             cause: 'SESSION_CANCELLED',
             reason,
             ...(stillWatching.has(duty.id) ? { remaining_sessions: stillWatching.get(duty.id) } : {}),

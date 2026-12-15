@@ -1,3 +1,4 @@
+import { roomLabel } from '../../../common/room-label';
 import { seatNameFromLabel } from '../../../common/seat-name';
 import { ReportTable } from './report-table';
 
@@ -17,7 +18,7 @@ export function buildSeatingPlanReportTable(plans: SeatingPlanReportInputPlan[])
   for (const plan of plans) {
     for (const a of plan.assignments) {
       rows.push([
-        `${plan.room.building}-${plan.room.roomNumber}`,
+        roomLabel(plan.room),
         seatNameFromLabel(a.seat.seatLabel),
         a.student.rollNumber,
         a.student.name,

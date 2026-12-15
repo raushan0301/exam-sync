@@ -1,6 +1,7 @@
 'use client';
 
 import { Badge } from '@/components/ui';
+import { roomLabel } from '@/lib/room-labels';
 import type { AvailableRoomOption, RoomSuggestionAlternative, RoomSuggestionResult, RoomSuggestionStrategy, SuggestedRoom } from '@/lib/queries/types';
 import { buildCustomPlan, differsFromPlan, type CustomRoomPlan } from '@/lib/room-plan';
 import { SharedRoomNote } from './SharedRoomNote';
@@ -110,7 +111,7 @@ function ChoiceOption({
         <span className="font-medium text-text">{title}</span>
         <span className="text-xs text-text-muted">{detail}</span>
         <span className="text-xs text-text-muted">
-          {rooms.slice(0, 5).map((r) => `${r.building}-${r.roomNumber} (${r.allocated}/${r.capacity})${r.sharedWith?.length ? ' · shared' : ''}`).join(', ')}
+          {rooms.slice(0, 5).map((r) => `${roomLabel(r)} (${r.allocated}/${r.capacity})${r.sharedWith?.length ? ' · shared' : ''}`).join(', ')}
           {rooms.length > 5 ? ` + ${rooms.length - 5} more` : ''}
         </span>
       </span>
