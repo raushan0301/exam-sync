@@ -18,6 +18,7 @@ import { attachableQuizzes } from '@/lib/attachable-quizzes';
 import { queryKeys } from '@/lib/queries/queryKeys';
 import { formatTime } from '@/lib/format-time';
 import type { ConflictCheckResult, ExamSessionDetail, Quiz, QuizDetail } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 const TIME_REGEX = /^\d{2}:\d{2}(:\d{2})?$/;
 
@@ -282,15 +283,7 @@ export function NewSessionWizard() {
 
   return (
     <div className="flex flex-col gap-6">
-      <nav aria-label="Breadcrumb" className="flex items-center gap-3 border-b border-border pb-4 text-sm">
-        <Link href="/faculty/exam-sessions" className="flex items-center gap-1.5 font-medium text-text-muted hover:text-text">
-          <ArrowLeft size={15} aria-hidden="true" /> Exam Sessions
-        </Link>
-        <span className="text-text-subtle" aria-hidden="true">
-          /
-        </span>
-        <h1 className="text-xl font-semibold text-text">New exam session</h1>
-      </nav>
+      <PageHeader back={{ href: '/faculty/exam-sessions', label: 'Exam Sessions' }} title="New exam session" />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,720px)_minmax(0,1fr)] xl:gap-10">
         <div className="flex flex-col gap-5">
@@ -334,7 +327,7 @@ export function NewSessionWizard() {
                                 className="rounded-md border border-border bg-surface px-2.5 py-1.5 text-left text-xs hover:border-primary-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
                               >
                                 <span className="block font-medium text-text">{q.title}</span>
-                                <span className="font-mono text-text-muted">
+                                <span className="tabular-nums text-text-muted">
                                   {formatDate(slot.date)} · {slot.start}–{slot.end}
                                 </span>
                               </button>
@@ -369,7 +362,7 @@ export function NewSessionWizard() {
                       </FormField>
                       <div>
                         <p className="mb-1.5 text-sm font-medium text-text">Duration</p>
-                        <p className="flex h-10 items-center rounded-md border border-border bg-neutral-50 px-3 font-mono text-sm text-text" aria-live="polite">
+                        <p className="flex h-10 items-center rounded-md border border-border bg-neutral-50 px-3 tabular-nums text-sm text-text" aria-live="polite">
                           {formatDuration(windowMinutes)}
                         </p>
                       </div>
@@ -440,7 +433,7 @@ export function NewSessionWizard() {
                                 <Users size={12} aria-hidden="true" /> {q.studentCount ?? 0} students
                               </span>
                               {slot && (
-                                <span className="font-mono">
+                                <span className="tabular-nums">
                                   Approved for {formatDate(slot.date)} · {formatTime(q.preferredTime)}
                                 </span>
                               )}
@@ -500,7 +493,7 @@ export function NewSessionWizard() {
                   </div>
                   <div>
                     <dt className="text-xs font-semibold uppercase tracking-wide text-text-muted">When</dt>
-                    <dd className="mt-0.5 font-mono text-text">
+                    <dd className="mt-0.5 tabular-nums text-text">
                       {values.session_date && formatDate(values.session_date)} · {formatTime(values.start_time)} – {formatTime(values.end_time)} (
                       {formatDuration(windowMinutes)})
                     </dd>

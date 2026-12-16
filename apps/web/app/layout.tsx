@@ -1,10 +1,10 @@
-import { IBM_Plex_Sans, IBM_Plex_Mono } from 'next/font/google';
+import { IBM_Plex_Mono, Outfit } from 'next/font/google';
 import { Providers } from './providers';
 import '@/styles/globals.css';
 
-const ibmPlexSans = IBM_Plex_Sans({
+const outfit = Outfit({
   subsets: ['latin'],
-  weight: ['400', '500', '600'],
+  weight: ['400', '500', '600', '700'],
   variable: '--font-sans',
   display: 'swap',
   preload: false,
@@ -24,13 +24,13 @@ export const metadata = {
 };
 
 /**
- * Root layout — wires the global design-system CSS, IBM Plex font
+ * Root layout — wires the global design-system CSS, Outfit and IBM Plex Mono font
  * variables, and the client provider tree (React Query + Toasts).
  * Page-level shell/nav (sidebar/topbar per role) is M2 scope, not this.
  */
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${ibmPlexSans.variable} ${ibmPlexMono.variable}`}>
+    <html lang="en" className={`${outfit.variable} ${ibmPlexMono.variable}`}>
       <body>
         <Providers>{children}</Providers>
       </body>

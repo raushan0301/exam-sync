@@ -89,7 +89,7 @@ export function SoftViolationSummary({
                 </span>
                 <span className="flex flex-wrap gap-1">
                   {KIND_ORDER.filter((k) => p.kinds.has(k)).map((k) => (
-                    <span key={k} className="rounded bg-warning-bg px-1.5 py-px text-[11px] text-warning-text">
+                    <span key={k} className="rounded bg-warning-bg px-1.5 py-px text-2xs text-warning-text">
                       {KIND_LABEL[k].replace('Same ', '')}
                     </span>
                   ))}

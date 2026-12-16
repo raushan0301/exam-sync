@@ -2,13 +2,14 @@
 
 import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, GraduationCap, Lock, Plus } from 'lucide-react';
+import { GraduationCap, Lock, Plus } from 'lucide-react';
 import { ErrorState, SkeletonText, cn } from '@/components/ui';
 import { useMyFaculty } from '@/lib/queries/useFaculty';
 import { useFacultyAssignments } from '@/lib/queries/useFacultyAssignments';
 import { useNavCounts } from '@/lib/queries/useNavCounts';
 import { mapError } from '@/lib/error-mapping';
 import type { FacultyAssignment } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 const ROLE = { PRIMARY_INSTRUCTOR: 'Primary', CO_INSTRUCTOR: 'Co-faculty' } as const;
 
@@ -58,18 +59,16 @@ export default function FacultyAssignmentsPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
-        <div>
-          <Link href="/faculty/dashboard" className="inline-flex items-center gap-1 text-xs font-semibold text-primary-800 hover:underline">
-            <ArrowLeft size={12} aria-hidden="true" /> Dashboard
-          </Link>
-          <h1 className="mt-1 text-2xl font-semibold text-text">My Assignments</h1>
-          <p className="mt-1 text-sm text-text-muted">Subjects and batches you teach. You can create quizzes for these.</p>
-        </div>
-        <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-neutral-50 px-3 py-1.5 text-xs font-medium text-text-muted">
-          <Lock size={12} aria-hidden="true" /> Set by admin · Read-only
-        </span>
-      </header>
+      <PageHeader
+        back={{ href: '/faculty/dashboard', label: 'Dashboard' }}
+        title="My Assignments"
+        subtitle="Subjects and batches you teach. You can create quizzes for these."
+        actions={
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-text-muted">
+            <Lock size={13} aria-hidden="true" /> Set by admin · Read-only
+          </span>
+        }
+      />
 
       {me.isLoading || (me.data && query.isLoading) ? (
         <SkeletonText lines={6} />
@@ -150,7 +149,7 @@ export default function FacultyAssignmentsPage() {
                       {rows.map((a) => (
                         <li key={a.id} className={cn('flex flex-wrap items-center gap-3 px-5 py-3', newIds.has(a.id) && 'bg-info-bg/40')} data-testid="assignment-row">
                           <span className="w-36 text-sm font-semibold text-text">{batchName(a)}</span>
-                          <span className="w-24 font-mono text-xs text-text-muted">{a.studentCount ?? 0} students</span>
+                          <span className="w-24 tabular-nums text-xs text-text-muted">{a.studentCount ?? 0} students</span>
                           <RoleChip role={a.role} />
                           <span className="rounded bg-success-bg px-2 py-0.5 text-xs font-medium text-success-text">Active</span>
                           {newIds.has(a.id) && <span className="rounded bg-info-bg px-2 py-0.5 text-xs font-medium text-info-text">New since your last visit</span>}
@@ -197,7 +196,7 @@ export default function FacultyAssignmentsPage() {
                         <td className="px-5 py-3">
                           <RoleChip role={a.role} />
                         </td>
-                        <td className="px-5 py-3 font-mono">{a.academicYear}</td>
+                        <td className="px-5 py-3 tabular-nums">{a.academicYear}</td>
                         <td className="px-5 py-3">Sem {a.semester}</td>
                         <td className="px-5 py-3">
                           <span className="rounded bg-neutral-100 px-2 py-0.5 text-xs font-medium text-text-muted">Ended</span>

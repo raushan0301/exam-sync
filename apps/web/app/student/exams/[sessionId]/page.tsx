@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Ban, Calculator, CalendarPlus, Clock3, Hourglass, IdCard, SmartphoneNfc, FileQuestion } from 'lucide-react';
+import { Ban, Calculator, CalendarPlus, Clock3, Hourglass, IdCard, SmartphoneNfc, FileQuestion } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
@@ -73,11 +73,7 @@ function ExamDetail({ entry, now }: { entry: StudentScheduleEntry; now: number }
   return (
     <>
       <StudentPageHeader
-        back={
-          <Link href="/student/dashboard" className="mb-2 inline-flex items-center gap-1 text-xs font-medium text-text-muted hover:text-text">
-            <ArrowLeft size={14} aria-hidden="true" /> My exams
-          </Link>
-        }
+        back={{ href: '/student/dashboard', label: 'My exams' }}
         title={
           <span className="flex flex-wrap items-center gap-2">
             <CodeChip code={entry.quiz.subjectCode} />
@@ -115,7 +111,7 @@ function ExamDetail({ entry, now }: { entry: StudentScheduleEntry; now: number }
               }
             >
               <p className="text-2xl font-semibold text-text">{formatExamDate(entry.sessionDate)}</p>
-              <p className="mt-1 flex flex-wrap items-center gap-2 font-mono text-sm text-text">
+              <p className="mt-1 flex flex-wrap items-center gap-2 tabular-nums text-sm text-text">
                 {timeRange(entry)} IST
                 {minutes && <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-text-muted">{minutes} min</span>}
               </p>
@@ -139,7 +135,7 @@ function ExamDetail({ entry, now }: { entry: StudentScheduleEntry; now: number }
                 subtitle={`${entry.room.building} · Floor ${entry.room.floor}`}
                 testId="exam-where"
                 aside={
-                  <span className="rounded-md bg-neutral-100 px-3 py-1.5 font-mono text-xl font-semibold text-text">{entry.room.roomNumber}</span>
+                  <span className="rounded-md bg-neutral-100 px-3 py-1.5 tabular-nums text-xl font-semibold text-text">{entry.room.roomNumber}</span>
                 }
               >
                 {canMap && <SeatMap rows={entry.room.rows!} columns={entry.room.columns!} seat={entry.seatPosition!} />}

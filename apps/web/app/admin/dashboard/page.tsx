@@ -15,6 +15,7 @@ import { examToday } from '@/lib/student-exams';
 import { EXAM_UTC_OFFSET_MINUTES } from '@/lib/exam-clock';
 import { useNow } from '@/lib/useNow';
 import type { ExamSessionBoardRow, IncidentSeverity } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 const SEVERITIES: { key: IncidentSeverity; label: string; bar: string }[] = [
   { key: 'CRITICAL', label: 'Critical', bar: 'bg-danger-text' },
@@ -69,7 +70,7 @@ function Kpi({
   onRetry?: () => void;
 }) {
   return (
-    <Box className="flex flex-col p-5" testId={testId}>
+    <div className="flex flex-col bg-surface p-4 sm:p-5" data-testid={testId}>
       {loading ? (
         <Skeleton className="h-9 w-12" />
       ) : failed ? (
@@ -82,16 +83,16 @@ function Kpi({
           )}
         </span>
       ) : (
-        <span className="font-mono text-[32px] font-semibold leading-none text-text" data-testid={`${testId}-value`}>
+        <span className="text-3xl font-semibold leading-none text-text" data-testid={`${testId}-value`}>
           {value}
         </span>
       )}
-      <span className="mt-3 text-sm font-semibold text-text">{label}</span>
+      <span className="mt-3 text-sm font-medium text-text">{label}</span>
       <span className={cn('mt-0.5 text-xs', subTone === 'danger' ? 'font-medium text-danger-text' : 'text-text-muted')}>{sub}</span>
       <Link href={href} className="mt-4 text-sm font-semibold text-primary-800 hover:underline">
         Review
       </Link>
-    </Box>
+    </div>
   );
 }
 
@@ -106,7 +107,7 @@ function SessionProgress({ row }: { row: ExamSessionBoardRow }) {
       <span className="h-1.5 w-28 overflow-hidden rounded-full bg-neutral-200">
         <span className="block h-full rounded-full bg-success-text" style={{ width: `${pct}%` }} />
       </span>
-      <span className="font-mono text-xs text-text-muted">
+      <span className="tabular-nums text-xs text-text-muted">
         {present} / {total} present
       </span>
     </div>
@@ -161,7 +162,7 @@ function TodaysExams() {
             <tbody className="divide-y divide-border">
               {rows.map((r) => (
                 <tr key={r.id} className="hover:bg-neutral-50">
-                  <td className={cn(td, 'whitespace-nowrap font-mono text-xs')}>
+                  <td className={cn(td, 'whitespace-nowrap tabular-nums text-xs')}>
                     {hhmm(r.startTime)} – {hhmm(r.endTime)}
                   </td>
                   <td className={td}>
@@ -177,8 +178,8 @@ function TodaysExams() {
                       ))}
                     </span>
                   </td>
-                  <td className={cn(td, 'font-mono')}>{r.roomCount}</td>
-                  <td className={cn(td, 'font-mono')}>{r.studentCount}</td>
+                  <td className={cn(td, 'tabular-nums')}>{r.roomCount}</td>
+                  <td className={cn(td, 'tabular-nums')}>{r.studentCount}</td>
                   <td className={td}>{sessionChip(r.status)}</td>
                 </tr>
               ))}
@@ -211,8 +212,8 @@ const ICON_TONE = {
 function NeedsAttention({ items, loading, now }: { items: AttentionItem[]; loading: boolean; now: number }) {
   return (
     <Box className="flex flex-col" testId="needs-attention">
-      <div className="flex items-center justify-between border-b border-border px-5 py-4">
-        <h2 className="text-base font-semibold text-text">Needs your attention</h2>
+      <div className="flex items-center justify-between px-5 pb-2 pt-5">
+        <h2 className="text-lg font-semibold text-text">Needs your attention</h2>
         <span className="text-xs text-text-muted">Newest first</span>
       </div>
       {loading ? (
@@ -265,8 +266,8 @@ function ThisWeek({ now, counts, loading }: { now: number; counts: Record<string
   return (
     <Box className="p-5" testId="this-week">
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold text-text">This week</h2>
-        <span className="font-mono text-xs text-text-muted">{range}</span>
+        <h2 className="text-lg font-semibold text-text">This week</h2>
+        <span className="tabular-nums text-xs text-text-muted">{range}</span>
       </div>
       {loading ? (
         <Skeleton className="mt-6 h-14 w-full" />
@@ -281,10 +282,10 @@ function ThisWeek({ now, counts, loading }: { now: number; counts: Record<string
                 className={cn('flex flex-col items-center rounded-md py-2', isToday ? 'bg-primary-900 text-white' : 'bg-neutral-100 text-text')}
                 aria-label={`${new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' })}: ${n} exam${n === 1 ? '' : 's'}`}
               >
-                <span className={cn('text-[12px]', isToday ? 'text-white/80' : 'text-text-muted')}>
+                <span className={cn('text-2xs', isToday ? 'text-white/80' : 'text-text-muted')}>
                   {new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}
                 </span>
-                <span className="mt-0.5 font-mono text-base font-semibold">{n}</span>
+                <span className="mt-0.5 tabular-nums text-base font-semibold">{n}</span>
               </li>
             );
           })}
@@ -298,7 +299,7 @@ function SeverityBars({ counts, loading }: { counts: Record<string, number>; loa
   const max = Math.max(1, ...Object.values(counts));
   return (
     <Box className="p-5" testId="incidents-by-severity">
-      <h2 className="text-base font-semibold text-text">Open incidents by severity</h2>
+      <h2 className="text-lg font-semibold text-text">Open incidents by severity</h2>
       {loading ? (
         <Skeleton className="mt-4 h-20 w-full" />
       ) : (
@@ -309,7 +310,7 @@ function SeverityBars({ counts, loading }: { counts: Record<string, number>; loa
               <span className="h-1.5 overflow-hidden rounded-full bg-neutral-100">
                 <span className={cn('block h-full rounded-full', s.bar)} style={{ width: `${((counts[s.key] ?? 0) / max) * 100}%` }} />
               </span>
-              <span className="text-right font-mono text-text">{counts[s.key] ?? 0}</span>
+              <span className="text-right tabular-nums text-text">{counts[s.key] ?? 0}</span>
             </li>
           ))}
         </ul>
@@ -335,9 +336,9 @@ function RoomsToday({ now }: { now: number }) {
   return (
     <Box className="p-5" testId="rooms-today">
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold text-text">Rooms in use today</h2>
+        <h2 className="text-lg font-semibold text-text">Rooms in use today</h2>
         {!availability.isLoading && (
-          <span className="font-mono text-base font-semibold text-text">
+          <span className="tabular-nums text-lg font-semibold text-text">
             {used} / {entries.length}
           </span>
         )}
@@ -353,7 +354,7 @@ function RoomsToday({ now }: { now: number }) {
             {buildings.map(([name, b]) => (
               <li key={name} className="flex justify-between gap-3">
                 <span className="truncate text-text-muted">{name}</span>
-                <span className="font-mono text-text">
+                <span className="tabular-nums text-text">
                   {b.used} / {b.total}
                 </span>
               </li>
@@ -433,21 +434,22 @@ export default function AdminDashboardPage() {
   });
 
   return (
-    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold text-text md:text-[28px]">{greeting(now)}, Exam cell</h1>
-          <p className="mt-0.5 text-xs text-text-muted">{todayLabel(now)}</p>
-        </div>
-        <Link
-          href="/admin/reports"
-          className="inline-flex h-9 items-center gap-2 rounded-md border border-border-strong bg-surface px-3 text-sm font-medium text-text hover:bg-neutral-50"
-        >
-          <Download size={15} aria-hidden="true" /> Download reports
-        </Link>
-      </div>
+    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-6">
+      <PageHeader
+        eyebrow="Dashboard"
+        title={`${greeting(now)}, Exam cell`}
+        subtitle={todayLabel(now)}
+        actions={
+          <Link
+            href="/admin/reports"
+            className="inline-flex h-9 items-center gap-2 rounded-md border border-border-strong bg-surface px-3 text-sm font-medium text-text hover:bg-neutral-50"
+          >
+            <Download size={15} aria-hidden="true" /> Download reports
+          </Link>
+        }
+      />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border shadow-sm xl:grid-cols-4">
         <Kpi
           testId="kpi-approvals"
           value={sum?.approvals.waiting ?? 0}
@@ -483,12 +485,12 @@ export default function AdminDashboardPage() {
         />
       </div>
 
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
         <TodaysExams />
         <NeedsAttention items={attention} loading={loading} now={now} />
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
         <ThisWeek now={now} counts={sum?.week ?? {}} loading={loading} />
         <SeverityBars counts={severityCounts} loading={loading} />
         <RoomsToday now={now} />

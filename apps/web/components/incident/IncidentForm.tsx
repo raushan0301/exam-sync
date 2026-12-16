@@ -370,7 +370,7 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
               <div className="flex flex-col gap-3 rounded-lg border border-border bg-neutral-50 p-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">Student &amp; seat</p>
+                    <p className="text-2xs font-semibold uppercase tracking-wide text-text-muted">Student &amp; seat</p>
                     {first ? (
                       <>
                         <p className="truncate text-base font-semibold text-text" data-testid="incident-student">
@@ -388,7 +388,7 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
                     )}
                   </div>
                   {first && (
-                    <span className="shrink-0 rounded bg-danger-text px-1.5 py-0.5 font-mono text-xs font-semibold text-white">
+                    <span className="shrink-0 rounded bg-danger-text px-1.5 py-0.5 tabular-nums text-xs font-semibold text-white">
                       {seatNameFromLabel(first.seat.seatLabel)}
                     </span>
                   )}
@@ -438,7 +438,7 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
                         aria-checked={selected}
                         onClick={() => field.onChange(opt.value)}
                         className={cn(
-                          'flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-md border px-1.5 py-2 text-center text-[12px] font-medium leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
+                          'flex min-h-[64px] flex-col items-center justify-center gap-1 rounded-md border px-1.5 py-2 text-center text-2xs font-medium leading-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
                           selected
                             ? 'border-primary-800 bg-primary-50 text-primary-900 ring-1 ring-primary-800'
                             : 'border-border bg-surface text-text hover:bg-neutral-50',
@@ -499,7 +499,7 @@ export function IncidentForm({ form, onSubmit, submitLabel, submitting, rootErro
 
               <div className="flex items-center justify-between rounded-md border border-border bg-neutral-50 px-3 py-2 text-sm">
                 <span className="text-text-muted">Time</span>
-                <span className="font-mono text-text" data-testid="incident-time">
+                <span className="tabular-nums text-text" data-testid="incident-time">
                   {openedAt.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })} · recorded
                   when you submit
                 </span>

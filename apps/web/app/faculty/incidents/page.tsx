@@ -2,13 +2,14 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, ArrowLeft, FilterX, Lock, Paperclip, Search as SearchIcon, X } from 'lucide-react';
+import { AlertTriangle, FilterX, Lock, Paperclip, Search as SearchIcon, X } from 'lucide-react';
 import { ErrorState, IconButton, Pagination, SkeletonText, StatusBadge, cn } from '@/components/ui';
 import { useIncidentHistory, useIncidents } from '@/lib/queries/useIncidents';
 import type { Incident, IncidentHistoryEntry, IncidentStatus } from '@/lib/queries/types';
 import { INCIDENT_TYPE_OPTIONS, SEVERITY_OPTIONS } from '@/components/incident/IncidentForm';
 import { IncidentSeatHighlight } from '@/components/incident/IncidentSeatHighlight';
 import { seatNameFromLabel } from '@/lib/seat-name';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 const STATUS_OPTIONS: { value: IncidentStatus; label: string }[] = [
   { value: 'OPEN', label: 'Open' },
@@ -117,7 +118,7 @@ function Timeline({ incident }: { incident: Incident }) {
           <div className="min-w-0 text-sm">
             <p className="text-text">
               <span className="font-semibold">{HISTORY_LABEL[h.action] ?? statusLabel(h.newStatus)}</span>
-              <span className="font-mono text-xs text-text-muted"> · {stamp(h.createdAt)}</span>
+              <span className="tabular-nums text-xs text-text-muted"> · {stamp(h.createdAt)}</span>
             </p>
             <p className="text-xs text-text-muted">
               {h.action === 'CREATE' ? `Reported by you during ${incident.examSessionName}.` : 'Updated by an administrator.'}
@@ -184,7 +185,7 @@ function DetailPanel({ incident, onClose }: { incident: Incident; onClose: () =>
               <p className="font-mono text-xs text-text-muted">{[student?.roll, incident.examSessionName].filter(Boolean).join(' · ')}</p>
             </div>
             {placeLine(incident) && (
-              <span className="rounded bg-danger-text px-2 py-0.5 font-mono text-xs font-semibold text-white">{placeLine(incident)}</span>
+              <span className="rounded bg-danger-text px-2 py-0.5 tabular-nums text-xs font-semibold text-white">{placeLine(incident)}</span>
             )}
           </div>
           {incident.roomId && incident.seatId ? (
@@ -212,7 +213,7 @@ function DetailPanel({ incident, onClose }: { incident: Incident; onClose: () =>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">Attachments</h3>
           <ul className="flex flex-wrap gap-2">
             {files.map((f) => (
-              <li key={f} className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 font-mono text-xs text-text">
+              <li key={f} className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 tabular-nums text-xs text-text">
                 <Paperclip size={12} aria-hidden="true" />
                 {f}
               </li>
@@ -284,23 +285,20 @@ export default function FacultyIncidentsPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
-        <div>
-          <Link href="/faculty/dashboard" className="inline-flex items-center gap-1 text-xs font-medium text-text-muted hover:text-text">
-            <ArrowLeft size={14} aria-hidden="true" />
-            Dashboard
+      <PageHeader
+        back={{ href: '/faculty/dashboard', label: 'Dashboard' }}
+        title="My Reported Incidents"
+        subtitle="Incidents you've reported across your invigilation duties."
+        actions={
+          <Link
+            href="/faculty/incidents/new"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary-600 px-3 text-sm font-medium text-white hover:bg-primary-700"
+          >
+            <AlertTriangle size={16} aria-hidden="true" />
+            Report incident
           </Link>
-          <h1 className="mt-1 text-xl font-semibold text-text">My Reported Incidents</h1>
-          <p className="text-sm text-text-muted">Incidents you&apos;ve reported across your invigilation duties.</p>
-        </div>
-        <Link
-          href="/faculty/incidents/new"
-          className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary-600 px-3 text-sm font-medium text-white hover:bg-primary-700"
-        >
-          <AlertTriangle size={16} aria-hidden="true" />
-          Report incident
-        </Link>
-      </header>
+        }
+      />
 
       <div className="flex flex-wrap gap-2" aria-label="Incident counts">
         {kpis.map((k) => (
@@ -443,9 +441,9 @@ export default function FacultyIncidentsPage() {
                           </td>
                           <td className="px-4 py-3 align-top">
                             <p className="text-text">{i.examSessionName}</p>
-                            {placeLine(i) && <p className="font-mono text-xs text-text-muted">{placeLine(i)}</p>}
+                            {placeLine(i) && <p className="tabular-nums text-xs text-text-muted">{placeLine(i)}</p>}
                           </td>
-                          <td className="px-4 py-3 align-top font-mono text-text-muted">{stamp(i.createdAt)}</td>
+                          <td className="px-4 py-3 align-top tabular-nums text-text-muted">{stamp(i.createdAt)}</td>
                           <td className="px-4 py-3 align-top">
                             <StatusBadge status={i.status} />
                           </td>

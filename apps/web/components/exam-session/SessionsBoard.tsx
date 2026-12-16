@@ -9,6 +9,7 @@ import { useCursorPager } from '@/components/data-table/useCursorPager';
 import { useExamSessionBoard } from '@/lib/queries/useExamSessionBoard';
 import { formatTimeRange } from '@/lib/format-time';
 import type { ExamSessionBoard, ExamSessionBoardRow, ExamSessionBoardTab, ExamSessionStatus } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 type Role = 'ADMIN' | 'FACULTY';
 
@@ -137,7 +138,7 @@ function SummaryCard({
         </span>
       </div>
       <p className="mt-2 flex items-baseline gap-2">
-        <span className="font-mono text-2xl font-semibold text-text">{value}</span>
+        <span className="tabular-nums text-2xl font-semibold text-text">{value}</span>
         {tag && (
           <span
             className={cn(
@@ -145,7 +146,7 @@ function SummaryCard({
               tagTone === 'warning' && 'text-warning-text',
               tagTone === 'info' && 'text-info-text',
               tagTone === 'success' && 'text-success-text',
-              (!tagTone || tagTone === 'muted') && 'font-mono text-text-muted',
+              (!tagTone || tagTone === 'muted') && 'tabular-nums text-text-muted',
             )}
           >
             {tag}
@@ -180,7 +181,7 @@ function Lifecycle({ status, pendingSuspension }: { status: ExamSessionStatus; p
           />
         ))}
       </div>
-      <p className="mt-1 font-mono text-xs text-text-muted">
+      <p className="mt-1 tabular-nums text-xs text-text-muted">
         {done}/{LIFECYCLE.length}
         <span className="sr-only"> lifecycle steps</span>
       </p>
@@ -281,21 +282,20 @@ export function SessionsBoard({ role, basePath }: SessionsBoardProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-text sm:text-3xl">Exam Sessions</h1>
-          <p className="mt-1 text-sm text-text-muted">
-            {isAdmin
-              ? 'Every exam session across all faculty. Faculty run them; you approve rooms and suspensions.'
-              : 'Plan, seat and run your exams.'}
-          </p>
-        </div>
-        {!isAdmin && (
-          <Button onClick={() => router.push(`${basePath}/new`)}>
-            <Plus className="h-4 w-4" aria-hidden="true" /> New exam session
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        eyebrow={isAdmin ? 'Exam cell' : 'Faculty'}
+        title="Exam Sessions"
+        subtitle={
+          isAdmin ? 'Every exam session across all faculty. Faculty run them; you approve rooms and suspensions.' : 'Plan, seat and run your exams.'
+        }
+        actions={
+          !isAdmin && (
+            <Button onClick={() => router.push(`${basePath}/new`)}>
+              <Plus className="h-4 w-4" aria-hidden="true" /> New exam session
+            </Button>
+          )
+        }
+      />
 
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4" aria-label="Summary">
         <SummaryCard
@@ -376,7 +376,7 @@ export function SessionsBoard({ role, basePath }: SessionsBoardProps) {
               >
                 {t.label}
                 {t.value === 'needs_action' && summary && summary.needsAction > 0 && (
-                  <span className="ml-1.5 rounded-full bg-warning-bg px-1.5 py-0.5 font-mono text-[12px] text-warning-text">
+                  <span className="ml-1.5 rounded-full bg-warning-bg px-1.5 py-0.5 tabular-nums text-2xs text-warning-text">
                     {summary.needsAction}
                   </span>
                 )}
@@ -528,7 +528,7 @@ export function SessionsBoard({ role, basePath }: SessionsBoardProps) {
                           )}
                         </div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 align-top font-mono text-xs text-text">
+                      <td className="whitespace-nowrap px-4 py-3.5 align-top tabular-nums text-xs text-text">
                         <div className={cn(overdue && 'text-warning-text')}>
                           {day === today ? 'Today' : formatDate(row.sessionDate)}
                           {overdue && <span className="ml-1 font-sans font-medium">· overdue</span>}
@@ -536,10 +536,10 @@ export function SessionsBoard({ role, basePath }: SessionsBoardProps) {
                         <div className="mt-0.5 text-text-muted">{formatTimeRange(row.startTime, row.endTime)}</div>
                       </td>
                       {isAdmin && <td className="px-4 py-3.5 align-top text-text-muted">{row.ownerName ?? '—'}</td>}
-                      <td className="whitespace-nowrap px-4 py-3.5 align-top font-mono text-xs text-text">
+                      <td className="whitespace-nowrap px-4 py-3.5 align-top tabular-nums text-xs text-text">
                         {row.roomCount === 0 ? <span className="text-text-subtle">—</span> : `${row.roomCount} room${row.roomCount === 1 ? '' : 's'}`}
                       </td>
-                      <td className="px-4 py-3.5 align-top font-mono text-xs text-text">{row.studentCount}</td>
+                      <td className="px-4 py-3.5 align-top tabular-nums text-xs text-text">{row.studentCount}</td>
                       <td className="px-4 py-3.5 align-top">
                         <div className="flex flex-col items-start gap-1 whitespace-nowrap">
                           <StatusBadge status={row.status} />

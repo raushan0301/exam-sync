@@ -46,7 +46,7 @@ export function AllocatedRoomsCard({ session, overview, invigilators = [], onReq
             Request more rooms
           </Button>
         ) : (
-          <span className="font-mono text-xs text-text-muted">
+          <span className="tabular-nums text-xs text-text-muted">
             {session.rooms.length} room{session.rooms.length === 1 ? '' : 's'} · {students} of {capacity} seats
           </span>
         )
@@ -70,8 +70,8 @@ export function AllocatedRoomsCard({ session, overview, invigilators = [], onReq
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-base font-semibold text-text">{room.roomNumber}</span>
-                  <span className={cn('rounded-sm px-1.5 py-0.5 text-[12px] font-medium', chip.className)}>{chip.label}</span>
+                  <span className="tabular-nums text-base font-semibold text-text">{room.roomNumber}</span>
+                  <span className={cn('rounded-sm px-1.5 py-0.5 text-2xs font-medium', chip.className)}>{chip.label}</span>
                   <span className="text-xs text-text-muted">
                     {room.building} · {floorLabel(room.floor)}
                   </span>
@@ -86,14 +86,14 @@ export function AllocatedRoomsCard({ session, overview, invigilators = [], onReq
                 >
                   <div className="h-full rounded-full bg-success-text" style={{ width: `${fill}%` }} />
                 </div>
-                <p className="mt-1 font-mono text-xs text-text-muted">
+                <p className="mt-1 tabular-nums text-xs text-text-muted">
                   {filled} / {room.capacity} seats filled{seated ? '' : ` · ${room.allocatedCapacity} students planned`}
                 </p>
               </div>
               {lead ? (
                 <div className="flex shrink-0 items-center gap-2 text-xs text-text">
                   <span
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-700 text-[12px] font-semibold text-white"
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-700 text-2xs font-semibold text-white"
                     aria-hidden="true"
                   >
                     {initials(lead.facultyName ?? '?')}
@@ -112,7 +112,7 @@ export function AllocatedRoomsCard({ session, overview, invigilators = [], onReq
         {session.backupRoom && (
           <li className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border px-4 py-3 text-sm">
             <span>
-              <span className="font-mono font-semibold text-text">{session.backupRoom.roomNumber}</span>{' '}
+              <span className="tabular-nums font-semibold text-text">{session.backupRoom.roomNumber}</span>{' '}
               <span className="text-xs text-text-muted">
                 {session.backupRoom.building} · {floorLabel(session.backupRoom.floor)}
               </span>

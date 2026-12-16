@@ -89,13 +89,13 @@ export function DateBlock({ date, tone = 'neutral' }: { date: string; tone?: 'ne
   return (
     <span
       className={cn(
-        'flex h-12 w-14 shrink-0 flex-col items-center justify-center rounded-md font-mono leading-none',
+        'flex h-12 w-14 shrink-0 flex-col items-center justify-center rounded-md tabular-nums leading-none',
         tone === 'danger' ? 'bg-danger-bg text-danger-text' : 'bg-neutral-100 text-text',
       )}
       aria-hidden="true"
     >
       <span className="text-base font-semibold">{day}</span>
-      <span className="mt-0.5 text-[11px] font-semibold tracking-wide">{month}</span>
+      <span className="mt-0.5 text-2xs font-semibold tracking-wide">{month}</span>
     </span>
   );
 }
@@ -194,7 +194,7 @@ export function SeatMap({
 export function BoardLine({ hint }: { hint?: string }) {
   return (
     <div className="flex flex-col items-center gap-1" aria-hidden="true">
-      <span className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-text-subtle">
+      <span className="flex items-center gap-1 text-2xs font-medium uppercase tracking-wide text-text-subtle">
         <Presentation size={12} /> Board{hint ? <span className="normal-case tracking-normal"> · {hint}</span> : null}
       </span>
       <span className="h-1.5 w-full max-w-sm rounded-full bg-primary-200" />
@@ -218,10 +218,10 @@ export function SectionCard({
   testId?: string;
 }) {
   return (
-    <section className={cn('rounded-lg border border-border bg-surface p-4 sm:p-5', className)} data-testid={testId}>
+    <section className={cn('rounded-xl border border-border bg-surface p-5 shadow-card sm:p-6', className)} data-testid={testId}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-base font-semibold text-text">{title}</h2>
+          <h2 className="text-lg font-semibold text-text">{title}</h2>
           {subtitle && <p className="mt-0.5 text-sm text-text-muted">{subtitle}</p>}
         </div>
         {aside}

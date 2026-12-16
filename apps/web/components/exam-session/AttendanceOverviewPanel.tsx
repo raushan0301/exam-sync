@@ -87,7 +87,7 @@ export function AttendanceOverviewPanel({ session }: AttendanceOverviewPanelProp
               className="h-10 w-full rounded-md border border-border bg-surface pl-9 pr-3 text-sm text-text placeholder:text-text-subtle focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-200"
             />
           </label>
-          <p className="font-mono text-xs text-text-muted" data-testid="attendance-overview-counts">
+          <p className="tabular-nums text-xs text-text-muted" data-testid="attendance-overview-counts">
             Present {present} · Absent {absent} · Total {all.length}
           </p>
         </div>

@@ -71,7 +71,7 @@ function Panel({ title, aside, children, className }: { title: string; aside?: R
 function Field({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
   return (
     <div className={wide ? 'sm:col-span-3' : undefined}>
-      <dt className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">{label}</dt>
+      <dt className="text-2xs font-semibold uppercase tracking-wide text-text-muted">{label}</dt>
       <dd className="mt-1 text-sm text-text">{children}</dd>
     </div>
   );
@@ -243,7 +243,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
+      <header className="flex flex-wrap items-start justify-between gap-4 pb-1">
         <div className="min-w-0">
           <nav aria-label="Breadcrumb" className="text-xs text-text-muted">
             <Link href={listHref} className="font-semibold text-primary-800 hover:underline">
@@ -252,11 +252,11 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
             <span aria-hidden="true"> › </span>
             <span>{quiz.title}</span>
           </nav>
-          <h1 className="mt-1 text-2xl font-semibold text-text">{quiz.title}</h1>
+          <h1 className="mt-1.5 text-2xl font-semibold md:text-3xl text-text">{quiz.title}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="quiz-chips">
             {subject && <span className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-xs text-text">{subject.code}</span>}
             {typeLabel && <span className="rounded bg-info-bg px-2 py-0.5 text-xs font-medium text-info-text">{typeLabel}</span>}
-            {quiz.durationMinutes && <span className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-xs text-text">{quiz.durationMinutes} min</span>}
+            {quiz.durationMinutes && <span className="rounded bg-neutral-100 px-2 py-0.5 tabular-nums text-xs text-text">{quiz.durationMinutes} min</span>}
             <StatusBadge status={quiz.status} />
           </div>
         </div>
@@ -388,11 +388,11 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
                 <Field label="Academic year">{quiz.academicYear}</Field>
                 <Field label="Semester">Sem {quiz.semester}</Field>
                 <Field label="Students">
-                  <span className="font-mono">{quiz.studentCount ?? '—'}</span>
+                  <span className="tabular-nums">{quiz.studentCount ?? '—'}</span>
                 </Field>
                 <Field label="Exam type">{typeLabel ?? '—'}</Field>
                 <Field label="Preferred date & time">
-                  <span className="font-mono">
+                  <span className="tabular-nums">
                     {quiz.preferredDate ? day(quiz.preferredDate) : '—'} · {formatTime(quiz.preferredTime)}
                     {quiz.durationMinutes ? ` (${quiz.durationMinutes} min)` : ''}
                   </span>
@@ -419,7 +419,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
                     <div>
                       <p className="text-sm font-semibold text-text">{session.name ?? 'Exam session'}</p>
                       {session.sessionDate && (
-                        <p className="font-mono text-xs text-text-muted">
+                        <p className="tabular-nums text-xs text-text-muted">
                           {day(session.sessionDate)}
                           {session.startTime && session.endTime ? ` · ${formatTime(session.startTime)} – ${formatTime(session.endTime)}` : ''}
                         </p>
@@ -508,7 +508,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
                       <div className="min-w-0">
                         <p className="text-sm">
                           <span className={cn('font-semibold', look.text)}>{look.label}</span>{' '}
-                          <span className="font-mono text-xs text-text-muted">{stamp(entry.createdAt)}</span>
+                          <span className="tabular-nums text-xs text-text-muted">{stamp(entry.createdAt)}</span>
                         </p>
                         {entry.actorName && <p className="text-xs text-text-muted">{entry.actorName}</p>}
                         {entry.reason && (
@@ -530,7 +530,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
                   <div>
                     <p className="text-sm">
                       <span className="font-semibold text-text">Created</span>{' '}
-                      <span className="font-mono text-xs text-text-muted">{stamp(quiz.createdAt)}</span>
+                      <span className="tabular-nums text-xs text-text-muted">{stamp(quiz.createdAt)}</span>
                     </p>
                     {history.length === 0 && <p className="text-xs text-text-muted">No approval activity yet.</p>}
                   </div>

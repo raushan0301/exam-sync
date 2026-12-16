@@ -69,7 +69,7 @@ function PastCard({ entry }: { entry: StudentScheduleEntry }) {
             <CodeChip code={entry.quiz.subjectCode} muted={!!entry.detained} />
             <span className="truncate">{entry.quiz.title}</span>
           </p>
-          <p className="mt-1 font-mono text-xs text-text-muted">
+          <p className="mt-1 tabular-nums text-xs text-text-muted">
             {timeRange(entry)} · {where}
           </p>
         </div>
@@ -82,7 +82,7 @@ function PastCard({ entry }: { entry: StudentScheduleEntry }) {
 }
 
 function PastTable({ groups }: { groups: { label: string; items: StudentScheduleEntry[] }[] }) {
-  const th = 'px-4 py-2.5 text-left text-[12px] font-semibold uppercase tracking-wide text-text-muted';
+  const th = 'px-4 py-2.5 text-left text-2xs font-semibold uppercase tracking-wide text-text-muted';
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-surface">
       <table className="w-full text-sm">
@@ -102,14 +102,14 @@ function PastTable({ groups }: { groups: { label: string; items: StudentSchedule
               <th
                 colSpan={6}
                 scope="colgroup"
-                className="border-y border-border px-4 py-1.5 text-left text-[12px] font-semibold uppercase tracking-wide text-text-muted"
+                className="border-y border-border px-4 py-1.5 text-left text-2xs font-semibold uppercase tracking-wide text-text-muted"
               >
                 {g.label}
               </th>
             </tr>
             {g.items.map((e) => (
               <tr key={examKey(e)} className="hover:bg-neutral-50" data-testid="past-exam">
-                <td className="px-4 py-3 font-mono text-xs text-text">
+                <td className="px-4 py-3 tabular-nums text-xs text-text">
                   {formatExamDate(e.sessionDate, 'medium')}
                   <br />
                   <span className="text-text-muted">{timeRange(e)}</span>
@@ -122,7 +122,7 @@ function PastTable({ groups }: { groups: { label: string; items: StudentSchedule
                     {e.quiz.title}
                   </Link>
                 </td>
-                <td className="px-4 py-3 font-mono text-xs text-text">{e.room?.roomNumber ?? '—'}</td>
+                <td className="px-4 py-3 tabular-nums text-xs text-text">{e.room?.roomNumber ?? '—'}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-xs text-text">{seatNameFromLabel(e.seatLabel) ?? '—'}</td>
                 <td className="px-4 py-3" title={e.detained ? (detainReasonText(e) ?? undefined) : undefined}>
                   <AttendanceChip status={e.attendanceStatus} detained={!!e.detained} />

@@ -19,7 +19,7 @@ function whoText(h: SharedHold): string {
 function RoomName({ room }: { room: { building: string; roomNumber: string } }) {
   return (
     <span className="flex flex-wrap items-baseline gap-x-2">
-      <span className="font-mono text-base font-semibold text-text">{room.roomNumber}</span>
+      <span className="tabular-nums text-base font-semibold text-text">{room.roomNumber}</span>
       <span className="text-xs text-text-muted">{room.building}</span>
     </span>
   );
@@ -71,7 +71,7 @@ export function ShareRoomSection({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                     <RoomName room={r} />
-                    <span className="font-mono text-sm font-semibold text-success-text">{seats(r.capacity)} free for you</span>
+                    <span className="tabular-nums text-sm font-semibold text-success-text">{seats(r.capacity)} free for you</span>
                   </div>
                   {others.map((h) => (
                     <p key={h.quizId} className="mt-0.5 text-xs text-text-muted">
@@ -103,7 +103,7 @@ export function ShareRoomSection({
               <li key={r.roomId} className="flex items-start gap-2">
                 <Lock size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
                 <span>
-                  <span className="font-mono font-semibold text-text">{r.roomNumber}</span> ({r.building}):{' '}
+                  <span className="tabular-nums font-semibold text-text">{r.roomNumber}</span> ({r.building}):{' '}
                   {r.reason === 'FULL' ? 'no seats left.' : 'already has two exams, which is the most a room can hold.'}
                   {r.sharedWith.map((h) => (
                     <span key={h.quizId} className="block">

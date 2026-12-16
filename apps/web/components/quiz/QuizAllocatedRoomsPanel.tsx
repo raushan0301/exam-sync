@@ -24,7 +24,7 @@ export function QuizAllocatedRoomsPanel({ quiz }: QuizAllocatedRoomsPanelProps) 
           <li key={r.id} className="rounded-lg border border-border bg-neutral-50 p-4 text-sm">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="font-mono text-base font-semibold text-primary-900">{r.roomNumber}</p>
+                <p className="tabular-nums text-base font-semibold text-primary-900">{r.roomNumber}</p>
                 <p className="text-xs text-text-muted">
                   {r.building} · Floor {r.floor}
                 </p>
@@ -33,7 +33,7 @@ export function QuizAllocatedRoomsPanel({ quiz }: QuizAllocatedRoomsPanelProps) 
             </div>
             <div className="mt-3 flex justify-between text-xs">
               <span className="text-text-muted">Seats used</span>
-              <span className="font-mono text-text">
+              <span className="tabular-nums text-text">
                 {r.allocatedCapacity} / {r.capacity} seats
               </span>
             </div>

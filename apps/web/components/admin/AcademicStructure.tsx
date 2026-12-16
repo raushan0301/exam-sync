@@ -324,7 +324,7 @@ function cells(
       return (
         <>
           <td className={td}>
-            <MonoTag>{d.code}</MonoTag>
+            <MonoTag className="font-mono">{d.code}</MonoTag>
           </td>
           <td className={cn(td, 'font-medium')}>{d.name}</td>
           <td className={num}>{n(d.programCount)}</td>
@@ -339,7 +339,7 @@ function cells(
       return (
         <>
           <td className={td}>
-            <MonoTag>{p.code}</MonoTag>
+            <MonoTag className="font-mono">{p.code}</MonoTag>
           </td>
           <td className={cn(td, 'font-medium')}>{p.name}</td>
           <td className={cn(td, 'text-text-muted')}>{deptById.get(p.departmentId)?.code ?? '—'}</td>
@@ -366,7 +366,7 @@ function cells(
       return (
         <>
           <td className={td}>
-            <MonoTag>{s.code}</MonoTag>
+            <MonoTag className="font-mono">{s.code}</MonoTag>
           </td>
           <td className={cn(td, 'font-medium')}>{s.name}</td>
           <td className={cn(td, 'text-text-muted')}>{deptById.get(s.departmentId)?.code ?? '—'}</td>
@@ -632,7 +632,7 @@ function EditPanel({
             </select>
           </Field>
         )}
-        <p className="flex gap-2 rounded-md bg-info-bg px-3 py-2.5 text-sm text-info-text">
+        <p className="flex gap-2 text-sm text-text-muted">
           <Info size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
           {NOTE[tab]}
         </p>

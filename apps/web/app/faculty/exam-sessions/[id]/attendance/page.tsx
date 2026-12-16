@@ -10,6 +10,7 @@ import { useInvigilationDuties } from '@/lib/queries/useInvigilationDuties';
 import { useExamSessionRoster } from '@/lib/queries/useExamSessionRoster';
 import { DETAIN_REASON_LABELS } from '@/lib/queries/types';
 import { mapError } from '@/lib/error-mapping';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 /**
  * FACULTY attendance-marking page — the invigilator physically in the
@@ -81,7 +82,7 @@ export default function FacultyAttendanceMarkingPage() {
   if (session.status !== 'IN_PROGRESS') {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="text-xl font-semibold text-text">{session.name} — Attendance</h1>
+        <PageHeader eyebrow="Invigilation" title={`${session.name} — Attendance`} />
         <Card>
           <EmptyState
             title="Attendance marking is not available yet"
@@ -98,10 +99,7 @@ export default function FacultyAttendanceMarkingPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold text-text">{session.name} — Attendance</h1>
-        <StatusBadge status={session.status} />
-      </div>
+      <PageHeader eyebrow="Invigilation" title={`${session.name} — Attendance`} aside={<StatusBadge status={session.status} />} />
       {session.rooms.length === 0 ? (
         <EmptyState title="No rooms allocated" description="This session has no allocated rooms yet." />
       ) : visibleRooms.length === 0 ? (

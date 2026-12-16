@@ -47,14 +47,14 @@ function QueueCard({ quiz, selected, onSelect, now }: { quiz: Quiz; selected: bo
             {quiz.subject?.code && <CodeChip code={quiz.subject.code} />}
             <span className="truncate text-sm font-semibold text-text">{quiz.title}</span>
           </span>
-          <span className={cn('shrink-0 text-[12px] font-semibold', ageTone(quiz.updatedAt, now))}>submitted {timeAgo(quiz.updatedAt, now)}</span>
+          <span className={cn('shrink-0 text-2xs font-semibold', ageTone(quiz.updatedAt, now))}>submitted {timeAgo(quiz.updatedAt, now)}</span>
         </span>
         <span className="truncate text-xs text-text-muted">
           {quiz.facultyName ?? 'Faculty'}
           {quiz.batchLabels?.length ? ` · Batches ${quiz.batchLabels.join(', ')}` : ''}
         </span>
         <span className="flex items-center justify-between gap-2 text-xs">
-          <span className="font-mono text-text">
+          <span className="tabular-nums text-text">
             {quiz.preferredDate ? `${longDate(quiz.preferredDate)} · ${hhmm(quiz.preferredTime)}` : 'No date yet'}
           </span>
           <span className="text-text-muted">{quiz.studentCount ?? 0} students</span>
@@ -112,20 +112,10 @@ export default function ApprovalQueuePage() {
     <div className="flex min-h-full flex-col bg-surface">
       <div className="flex flex-col gap-3 border-b border-border px-4 py-4">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="flex items-center gap-2 whitespace-nowrap text-lg font-semibold text-text">
+          <h1 className="flex items-center gap-2 whitespace-nowrap text-xl font-semibold text-text">
             Approval queue
             {!isLoading && <Chip tone="warning">{all.length} waiting</Chip>}
           </h1>
-          <FilterSelect
-            label="Order"
-            value={order}
-            onChange={(v) => setOrder(v as 'oldest' | 'newest')}
-            className="w-[132px] shrink-0"
-            options={[
-              { value: 'oldest', label: 'Oldest first' },
-              { value: 'newest', label: 'Newest first' },
-            ]}
-          />
         </div>
         {departments.length > 1 && (
           <div className="flex flex-wrap gap-1.5" aria-label="Department">
@@ -139,7 +129,25 @@ export default function ApprovalQueuePage() {
             ))}
           </div>
         )}
-        <SearchField value={search} onChange={setSearch} label="Filter the queue" placeholder="Filter by quiz, subject, or faculty…" />
+        <div className="flex gap-2">
+          <SearchField
+            value={search}
+            onChange={setSearch}
+            label="Filter the queue"
+            placeholder="Search…"
+            className="flex-1"
+          />
+          <FilterSelect
+            label="Order"
+            value={order}
+            onChange={(v) => setOrder(v as 'oldest' | 'newest')}
+            className="w-[138px] shrink-0"
+            options={[
+              { value: 'oldest', label: 'Oldest first' },
+              { value: 'newest', label: 'Newest first' },
+            ]}
+          />
+        </div>
       </div>
       {isLoading ? (
         <div className="flex flex-col gap-2 p-4">

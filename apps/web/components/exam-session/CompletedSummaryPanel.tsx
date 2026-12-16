@@ -61,7 +61,7 @@ function Kpi({
   const toneClass = { text: 'text-text', success: 'text-success-text', danger: 'text-danger-text', warning: 'text-warning-text' }[tone];
   return (
     <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
-      <p className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">{label}</p>
+      <p className="text-2xs font-semibold uppercase tracking-wide text-text-muted">{label}</p>
       <p className={cn('mt-2 text-3xl font-semibold tabular-nums', toneClass)}>{value}</p>
       <p className="mt-1 truncate text-xs text-text-muted" title={note}>
         {note}
@@ -225,7 +225,7 @@ export function CompletedSummaryPanel({ session, isAdmin, onShowIncidents }: Com
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[520px] text-sm">
                     <thead>
-                      <tr className="border-b border-border text-left text-[12px] uppercase tracking-wide text-text-muted">
+                      <tr className="border-b border-border text-left text-2xs uppercase tracking-wide text-text-muted">
                         <th scope="col" className="py-2 pr-3 font-semibold">
                           Room
                         </th>
@@ -246,15 +246,15 @@ export function CompletedSummaryPanel({ session, isAdmin, onShowIncidents }: Com
                     <tbody>
                       {live.rooms.map((room) => (
                         <tr key={room.roomId} className="border-b border-border last:border-0" data-testid="summary-room-row">
-                          <th scope="row" className="py-2.5 pr-3 text-left font-mono font-semibold text-text">
+                          <th scope="row" className="py-2.5 pr-3 text-left tabular-nums font-semibold text-text">
                             {roomLabel(room)}
                           </th>
                           <td className="py-2.5 pr-3 text-text">{room.invigilators[0]?.name ?? <span className="text-text-muted">—</span>}</td>
-                          <td className="py-2.5 pr-3 font-mono text-success-text">
+                          <td className="py-2.5 pr-3 tabular-nums text-success-text">
                             {room.present} / {room.seated}
                           </td>
-                          <td className={cn('py-2.5 pr-3 font-mono', room.absent ? 'text-danger-text' : 'text-text-muted')}>{room.absent}</td>
-                          <td className={cn('py-2.5 font-mono', room.unmarked ? 'text-warning-text' : 'text-text-muted')}>{room.unmarked}</td>
+                          <td className={cn('py-2.5 pr-3 tabular-nums', room.absent ? 'text-danger-text' : 'text-text-muted')}>{room.absent}</td>
+                          <td className={cn('py-2.5 tabular-nums', room.unmarked ? 'text-warning-text' : 'text-text-muted')}>{room.unmarked}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -282,14 +282,14 @@ export function CompletedSummaryPanel({ session, isAdmin, onShowIncidents }: Com
                         className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-neutral-50 px-3 py-2"
                         data-testid="summary-incident"
                       >
-                        <span className={cn('rounded px-1.5 py-0.5 text-[12px] font-semibold', SEVERITY_CHIP[i.severity].className)}>
+                        <span className={cn('rounded px-1.5 py-0.5 text-2xs font-semibold', SEVERITY_CHIP[i.severity].className)}>
                           {SEVERITY_CHIP[i.severity].label}
                         </span>
                         <span className="text-sm font-medium text-text">{typeLabel(i.type)}</span>
-                        <span className="font-mono text-xs text-text-muted">
+                        <span className="tabular-nums text-xs text-text-muted">
                           {[i.studentLabel, [i.roomNumber, seatNameFromLabel(i.seatLabel)].filter(Boolean).join(' · ')].filter(Boolean).join(' · ')}
                         </span>
-                        <span className={cn('ml-auto rounded px-1.5 py-0.5 text-[12px] font-medium', STATUS_CHIP[i.status].className)}>
+                        <span className={cn('ml-auto rounded px-1.5 py-0.5 text-2xs font-medium', STATUS_CHIP[i.status].className)}>
                           {STATUS_CHIP[i.status].label}
                         </span>
                       </li>
@@ -312,7 +312,7 @@ export function CompletedSummaryPanel({ session, isAdmin, onShowIncidents }: Com
                         </span>
                         <span className="text-text-muted"> · {e.actorName}</span>
                       </span>
-                      <span className="shrink-0 font-mono text-xs text-text-muted">{dateTime(e.at, false)}</span>
+                      <span className="shrink-0 tabular-nums text-xs text-text-muted">{dateTime(e.at, false)}</span>
                     </li>
                   ))}
                 </ol>

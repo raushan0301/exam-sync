@@ -60,7 +60,7 @@ export function NotificationsBell({ primaryRole }: { primaryRole: string | null 
       {unreadCount > 0 && (
         <span
           aria-hidden="true"
-          className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white"
+          className="absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-2xs font-semibold leading-none text-white"
         >
           {unreadCount > 9 ? '9+' : unreadCount}
         </span>
@@ -77,7 +77,7 @@ export function NotificationsBell({ primaryRole }: { primaryRole: string | null 
             <Bell size={14} aria-hidden="true" />
             Notifications
             {unreadCount > 0 && (
-              <span className="rounded-full bg-danger-text px-1.5 text-[11px] font-semibold leading-4 text-white">{unreadCount > 99 ? '99+' : unreadCount}</span>
+              <span className="rounded-full bg-danger-text px-1.5 text-2xs font-semibold leading-4 text-white">{unreadCount > 99 ? '99+' : unreadCount}</span>
             )}
           </div>
 

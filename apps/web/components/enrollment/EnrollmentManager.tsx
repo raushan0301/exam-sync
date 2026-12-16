@@ -12,6 +12,7 @@ import { useBulkEnroll, useBulkImportEnrollments, downloadEnrollmentTemplate } f
 import { fetchImportJob } from '@/lib/mutations/useStudentMutations';
 import { BulkImportModal } from '@/components/bulk-import/BulkImportModal';
 import { mapError } from '@/lib/error-mapping';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 /**
  * Enrollment tool (ADMIN and FACULTY): pick subjects + academic year/semester, pick one or more sections, then
@@ -141,20 +142,18 @@ export function EnrollmentManager({ allowBulkImport = false }: EnrollmentManager
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold text-text">Enrollments</h1>
-          <p className="text-sm text-text-muted">
-            Enroll students in one or more subjects for a given academic year/semester.
-            {facultyMode && ' Only the subjects and sections you teach are listed.'}
-          </p>
-        </div>
-        {allowBulkImport && (
-          <Button variant="secondary" leadingIcon={<Upload size={16} aria-hidden="true" />} onClick={() => setBulkImportOpen(true)}>
-            Bulk Import
-          </Button>
-        )}
-      </div>
+      <PageHeader
+        eyebrow={facultyMode ? 'Faculty' : 'People'}
+        title="Enrollments"
+        subtitle={`Enroll students in one or more subjects for a given academic year/semester.${facultyMode ? ' Only the subjects and sections you teach are listed.' : ''}`}
+        actions={
+          allowBulkImport && (
+            <Button variant="secondary" leadingIcon={<Upload size={16} aria-hidden="true" />} onClick={() => setBulkImportOpen(true)}>
+              Bulk Import
+            </Button>
+          )
+        }
+      />
 
       <Card>
         <div className="flex flex-col gap-4">

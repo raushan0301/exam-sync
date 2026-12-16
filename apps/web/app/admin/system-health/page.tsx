@@ -191,7 +191,7 @@ export default function AdminSystemHealthPage() {
       </div>
 
       {h && (
-        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <Box testId="background-jobs">
             <div className="border-b border-border px-5 py-4">
               <h2 className="text-base font-semibold text-text">Background jobs</h2>
@@ -255,7 +255,7 @@ export default function AdminSystemHealthPage() {
                   <li key={`${e.source}|${e.message}`} className="flex items-start gap-3 px-5 py-3">
                     <Chip tone={e.critical ? 'danger' : 'neutral'}>{e.source}</Chip>
                     <div className="min-w-0 flex-1">
-                      <p className="break-words font-mono text-xs text-text">{e.message}</p>
+                      <p className="break-words tabular-nums text-xs text-text">{e.message}</p>
                       <p className="mt-0.5 text-xs text-text-muted">Last {timeAgo(e.lastAt, now)}</p>
                     </div>
                     {e.count > 1 && (

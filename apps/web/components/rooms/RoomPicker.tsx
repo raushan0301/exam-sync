@@ -167,7 +167,7 @@ export function RoomPicker({
           <span className="font-semibold text-text">
             {totalStudents} student{totalStudents === 1 ? '' : 's'} need seats · {seated} of {totalStudents} covered
           </span>
-          <span className={`font-mono text-xs ${remaining === 0 ? 'text-success-text' : 'text-text-muted'}`}>{percent}%</span>
+          <span className={`tabular-nums text-xs ${remaining === 0 ? 'text-success-text' : 'text-text-muted'}`}>{percent}%</span>
         </div>
         <div
           className="h-2 w-full overflow-hidden rounded-full bg-neutral-200"
@@ -296,12 +296,12 @@ function RoomCard({ room, checked, onToggle, extra }: { room: AvailableRoomOptio
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <span className="flex flex-wrap items-baseline gap-x-2">
-              <span className="font-mono text-base font-semibold text-text">{room.roomNumber}</span>
+              <span className="tabular-nums text-base font-semibold text-text">{room.roomNumber}</span>
               <span className="text-xs text-text-muted">
                 {room.building} · {floorLabel(room.floor)}
               </span>
             </span>
-            <span className="font-mono text-sm font-semibold text-success-text">{room.capacity} free</span>
+            <span className="tabular-nums text-sm font-semibold text-success-text">{room.capacity} free</span>
           </span>
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
             <span>

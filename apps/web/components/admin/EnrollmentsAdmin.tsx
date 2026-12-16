@@ -65,6 +65,7 @@ export function EnrollmentsAdmin() {
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5">
       <AdminPageHeader
+        eyebrow="People"
         title="Enrollments"
         subtitle="Put students on a subject for an academic year and semester."
         actions={
@@ -244,7 +245,7 @@ function EnrollBySection() {
                       s.id === subjectId ? 'bg-primary-50' : 'hover:bg-neutral-50',
                     )}
                   >
-                    <MonoTag>{s.code}</MonoTag>
+                    <MonoTag className="font-mono">{s.code}</MonoTag>
                     <span className="min-w-0 flex-1 truncate text-text">{s.name}</span>
                     {s.id === subjectId && <CheckCircle2 size={16} className="shrink-0 text-primary-800" aria-hidden="true" />}
                   </button>
@@ -507,7 +508,7 @@ function CurrentEnrollments() {
         ) : items.length === 0 ? (
           <p className="px-5 py-14 text-center text-sm text-text-muted">No enrollments match these filters.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[820px]">
               <thead className="bg-neutral-50">
                 <tr className="border-b border-border">
@@ -530,7 +531,7 @@ function CurrentEnrollments() {
                     <td className={td}>{e.studentName}</td>
                     <td className={cn(td, 'text-text-muted')}>{e.batchLabel}</td>
                     <td className={td}>
-                      <MonoTag>{e.subjectCode}</MonoTag> <span className="text-text-muted">{e.subjectName}</span>
+                      <MonoTag className="font-mono">{e.subjectCode}</MonoTag> <span className="text-text-muted">{e.subjectName}</span>
                     </td>
                     <td className={cn(td, 'whitespace-nowrap text-text-muted')}>
                       {e.academicYear} · Sem {e.semester}

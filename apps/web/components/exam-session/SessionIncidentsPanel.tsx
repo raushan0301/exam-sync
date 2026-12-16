@@ -33,7 +33,7 @@ const OPEN_STATUSES: IncidentStatus[] = ['OPEN', 'UNDER_REVIEW', 'ESCALATED'];
 const typeLabel = (type: string) => INCIDENT_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type;
 
 function Chip({ className, children }: { className: string; children: React.ReactNode }) {
-  return <span className={cn('inline-flex items-center rounded px-1.5 py-0.5 text-[12px] font-semibold', className)}>{children}</span>;
+  return <span className={cn('inline-flex items-center rounded px-1.5 py-0.5 text-2xs font-semibold', className)}>{children}</span>;
 }
 
 function clock(iso: string): string {
@@ -101,7 +101,7 @@ export function SessionIncidentsPanel({ session, isAdmin }: SessionIncidentsPane
         <div className={cn('grid gap-4', selected && '2xl:grid-cols-[minmax(0,1fr)_380px]')}>
           <div className="overflow-x-auto rounded-lg border border-border">
             <table className="w-full min-w-[600px] text-left text-sm">
-              <thead className="bg-neutral-50 text-[12px] font-semibold uppercase tracking-wide text-text-muted">
+              <thead className="bg-neutral-50 text-2xs font-semibold uppercase tracking-wide text-text-muted">
                 <tr>
                   <th className="px-3 py-2">Severity</th>
                   <th className="px-3 py-2">Type</th>
@@ -152,8 +152,8 @@ export function SessionIncidentsPanel({ session, isAdmin }: SessionIncidentsPane
                           <span className="text-text-subtle">—</span>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 font-mono text-xs text-text">{inc.roomNumber ?? '—'}</td>
-                      <td className="px-3 py-2.5 font-mono text-xs text-text">{clock(inc.createdAt)}</td>
+                      <td className="px-3 py-2.5 tabular-nums text-xs text-text">{inc.roomNumber ?? '—'}</td>
+                      <td className="px-3 py-2.5 tabular-nums text-xs text-text">{clock(inc.createdAt)}</td>
                       <td className="px-3 py-2.5">
                         <Chip className={STATUS_CHIP[inc.status].className}>{STATUS_CHIP[inc.status].label}</Chip>
                       </td>
@@ -262,7 +262,7 @@ function IncidentDetail({ incident, isAdmin, onClose }: { incident: Incident; is
 
       {isAdmin && (
         <div>
-          <p className="mb-2 text-[12px] font-semibold uppercase tracking-wide text-text-muted">Status history</p>
+          <p className="mb-2 text-2xs font-semibold uppercase tracking-wide text-text-muted">Status history</p>
           {history.isLoading ? (
             <SkeletonText lines={2} />
           ) : (
@@ -273,7 +273,7 @@ function IncidentDetail({ incident, isAdmin, onClose }: { incident: Incident; is
                     <span className="font-semibold">{HISTORY_LABEL[h.action] ?? h.action}</span>
                     {(h.resolution || h.notes) && <span className="text-text-muted"> · {h.resolution ?? h.notes}</span>}
                   </span>
-                  <span className="shrink-0 font-mono text-text-muted">{clock(h.createdAt)}</span>
+                  <span className="shrink-0 tabular-nums text-text-muted">{clock(h.createdAt)}</span>
                 </li>
               ))}
             </ol>
@@ -312,7 +312,7 @@ function IncidentDetail({ incident, isAdmin, onClose }: { incident: Incident; is
               );
             })}
           </div>
-          <p className="text-[12px] text-text-subtle">
+          <p className="text-2xs text-text-subtle">
             Review first; then resolve, dismiss or escalate. Resolve and dismiss need a note and close the incident.
           </p>
         </div>
@@ -328,7 +328,7 @@ function IncidentDetail({ incident, isAdmin, onClose }: { incident: Incident; is
         loading={update.isPending}
         onConfirm={() => confirm && run(confirm)}
       />
-      {!isAdmin && <p className="text-[12px] text-text-subtle">An admin reviews and closes incidents.</p>}
+      {!isAdmin && <p className="text-2xs text-text-subtle">An admin reviews and closes incidents.</p>}
     </aside>
   );
 }

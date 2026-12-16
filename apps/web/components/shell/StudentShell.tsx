@@ -6,11 +6,13 @@ import { usePathname } from 'next/navigation';
 import { Bell, BookOpen, CalendarDays, History, KeyRound, LogOut, UserRound, type LucideIcon } from 'lucide-react';
 import { cn } from '@/components/ui/utils';
 import { NotificationsBell } from '@/components/shell/NotificationsBell';
+import { BrandLink, CountBadge, initialsOf, navItemClass } from '@/components/shell/shell-parts';
 import { useIdentity } from '@/lib/identity/IdentityProvider';
 import { useLogout } from '@/lib/mutations/useLogout';
 import { useNavCounts } from '@/lib/queries/useNavCounts';
 import { useStudentProfile } from '@/lib/queries/useStudentProfile';
 import { STUDENT_NAV, isNavGroup, isNavItemActive, type NavLeaf } from '@/lib/navigation';
+import { PageHeader, type PageHeaderProps } from '@/components/ui/PageHeader';
 
 const ICONS: Record<string, LucideIcon> = {
   '/student/dashboard': CalendarDays,
@@ -30,27 +32,7 @@ function useActive(href: string | undefined): boolean {
   return isNavItemActive(pathname, href) || (EXTRA_ACTIVE[href] ?? []).some((p) => isNavItemActive(pathname, p));
 }
 
-export function initialsOf(name: string | null | undefined, email?: string | null): string {
-  const source = name?.trim() || email?.split('@')[0] || '';
-  const parts = source.split(/[\s._-]+/).filter(Boolean);
-  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
-}
-
-function Badge({ count, label, className }: { count: number; label: string; className?: string }) {
-  if (count <= 0) return null;
-  return (
-    <span
-      role="status"
-      aria-label={`${count} ${label}`}
-      className={cn(
-        'flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white',
-        className,
-      )}
-    >
-      {count > 99 ? '99+' : count}
-    </span>
-  );
-}
+export { initialsOf };
 
 function useBadge(item: NavLeaf): number {
   const { data: counts } = useNavCounts();
@@ -65,14 +47,11 @@ function SideLink({ item }: { item: NavLeaf }) {
     <Link
       href={item.href ?? '#'}
       aria-current={active ? 'page' : undefined}
-      className={cn(
-        'flex min-h-[40px] items-center gap-3 rounded-md px-3 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500',
-        active ? 'bg-primary-50 font-semibold text-primary-800' : 'text-text-muted hover:bg-neutral-100 hover:text-text',
-      )}
+      className={navItemClass(active, 'min-h-[44px]')}
     >
       <Icon size={18} aria-hidden="true" />
       {item.label}
-      <Badge count={count} label={`unread in ${item.label}`} className="ml-auto" />
+      <CountBadge count={count} label={`unread in ${item.label}`} className="ml-auto" />
     </Link>
   );
 }
@@ -86,14 +65,14 @@ function TabLink({ item }: { item: NavLeaf }) {
       href={item.href ?? '#'}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'relative flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[12px] font-medium',
+        'relative flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-2xs font-medium',
         active ? 'text-primary-800' : 'text-text-muted',
       )}
     >
       {active && <span aria-hidden="true" className="absolute inset-x-3 top-0 h-0.5 rounded-full bg-primary-700" />}
       <span className="relative">
         <Icon size={20} aria-hidden="true" strokeWidth={active ? 2.4 : 2} />
-        <Badge count={count} label={`unread in ${item.label}`} className="absolute -right-3 -top-2" />
+        <CountBadge count={count} label={`unread in ${item.label}`} className="absolute -right-3 -top-2" />
       </span>
       {item.label}
     </Link>
@@ -195,17 +174,6 @@ function AccountMenu({ variant }: { variant: 'card' | 'avatar' }) {
   );
 }
 
-function Logo() {
-  return (
-    <Link href="/student/dashboard" className="flex items-center gap-2.5">
-      <span className="flex h-8 w-8 items-center justify-center rounded-md bg-primary-900 text-xs font-bold text-white" aria-hidden="true">
-        ES
-      </span>
-      <span className="text-md font-semibold text-text">Exam-Sync</span>
-    </Link>
-  );
-}
-
 /**
  * Student shell (screens 26–30): desktop has a slim left sidebar (icons + labels, profile card at the bottom); phones
  * get a top bar (logo, bell, avatar) and a bottom tab bar — My exams, Past, Subjects, Notifications.
@@ -215,7 +183,7 @@ export function StudentShell({ children }: { children: ReactNode }) {
     <div className="fixed inset-0 flex bg-background print:static">
       <aside className="hidden w-[232px] shrink-0 flex-col border-r border-border bg-surface md:flex" aria-label="Student navigation">
         <div className="px-5 py-5">
-          <Logo />
+          <BrandLink href="/student/dashboard" />
         </div>
         <nav aria-label="Primary" className="flex flex-col gap-1 px-3">
           {LEAVES.map((item) => (
@@ -228,8 +196,8 @@ export function StudentShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface px-4 md:hidden">
-          <Logo />
+        <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-surface px-4 md:hidden">
+          <BrandLink href="/student/dashboard" />
           <div className="flex items-center gap-1">
             <NotificationsBell primaryRole="STUDENT" />
             <AccountMenu variant="avatar" />
@@ -246,44 +214,25 @@ export function StudentShell({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * Page header used by every student page: title, optional subtitle and chips; on desktop it also carries the bell
- * (phones have it in the top bar).
- */
-export function StudentPageHeader({
-  title,
-  subtitle,
-  aside,
-  actions,
-  back,
-}: {
-  title: ReactNode;
-  subtitle?: ReactNode;
-  aside?: ReactNode;
-  actions?: ReactNode;
-  back?: ReactNode;
-}) {
+/** Page header used by every student page; on desktop it also carries the bell (phones have it in the top bar). */
+export function StudentPageHeader({ eyebrow = 'Student', actions, ...props }: PageHeaderProps) {
   return (
-    <header className="border-b border-border bg-surface px-4 py-4 md:px-8 md:py-5">
-      {back}
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="text-2xl font-semibold leading-tight text-text md:text-[28px]">{title}</h1>
-            {aside}
-          </div>
-          {subtitle && <div className="mt-1 text-sm text-text-muted">{subtitle}</div>}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {actions}
-          <div className="hidden md:block">
-            <NotificationsBell primaryRole="STUDENT" />
-          </div>
-        </div>
-      </div>
-    </header>
+    <div className="mx-auto w-full max-w-[1200px] px-4 pt-6 md:px-8 md:pt-9">
+      <PageHeader
+        eyebrow={eyebrow}
+        {...props}
+        actions={
+          <>
+            {actions}
+            <span className="hidden h-11 w-11 items-center justify-center rounded-md border border-border bg-surface md:flex">
+              <NotificationsBell primaryRole="STUDENT" />
+            </span>
+          </>
+        }
+      />
+    </div>
   );
 }
 
 /** Content area padding shared by student pages. */
-export const studentContent = 'mx-auto w-full max-w-[1200px] px-4 py-5 md:px-8 md:py-6';
+export const studentContent = 'mx-auto w-full max-w-[1200px] px-4 py-5 md:px-8 md:pb-10 md:pt-6';

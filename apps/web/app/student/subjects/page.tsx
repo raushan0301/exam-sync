@@ -21,7 +21,7 @@ function batchLabel(p: StudentProfile): string {
 }
 
 function ProfileCard({ profile }: { profile: StudentProfile }) {
-  const field = 'text-[12px] font-semibold uppercase tracking-wide text-text-muted';
+  const field = 'text-2xs font-semibold uppercase tracking-wide text-text-muted';
   return (
     <section className="rounded-lg border border-border bg-surface p-4 sm:p-5" aria-label="Profile" data-testid="student-profile">
       <div className="flex items-center gap-4">

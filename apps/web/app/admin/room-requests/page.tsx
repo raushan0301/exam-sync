@@ -59,7 +59,7 @@ function CapacityBar({ current, added, students }: { current: number; added: num
     <Box className="bg-neutral-50 p-4" testId="capacity-bar">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-sm font-semibold text-text">Capacity with selected rooms</span>
-        <span className="font-mono text-sm text-text">
+        <span className="tabular-nums text-sm text-text">
           {current} + {added} = <strong>{total}</strong> / {students} students
         </span>
       </div>
@@ -114,8 +114,8 @@ function RoomChoice({
       )}
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline justify-between gap-2">
-          <span className="font-mono text-base font-semibold text-text">{label}</span>
-          <span className="font-mono text-sm text-text-muted">{seats} seats</span>
+          <span className="tabular-nums text-base font-semibold text-text">{label}</span>
+          <span className="tabular-nums text-sm text-text-muted">{seats} seats</span>
         </span>
         <span className={cn('mt-1 flex items-center gap-1 text-xs font-medium', ok ? 'text-success-text' : 'text-danger-text')}>
           {ok ? <CheckCircle2 size={13} aria-hidden="true" /> : <XCircle size={13} aria-hidden="true" />}
@@ -171,7 +171,7 @@ function ReviewPanel({ requestId, onClose }: { requestId: string; onClose: () =>
         <h2 className="text-xl font-semibold text-text">{request.examSessionName}</h2>
         <StatusChip status={request.status} label={STATUS_LABEL[request.status]} />
       </div>
-      <p className="mt-1 font-mono text-xs text-text-muted">
+      <p className="mt-1 tabular-nums text-xs text-text-muted">
         {longDate(request.examSessionDate)} · {hhmm(request.examSessionStartTime)} – {hhmm(request.examSessionEndTime)} · {request.facultyName}
       </p>
     </div>
@@ -292,7 +292,7 @@ function ReviewPanel({ requestId, onClose }: { requestId: string; onClose: () =>
             <ul className="mt-2 flex flex-col divide-y divide-border rounded-md border border-border" data-testid="current-rooms">
               {request.currentRooms.map((room) => (
                 <li key={room.roomId} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-                  <span className="font-mono text-text">
+                  <span className="tabular-nums text-text">
                     {roomName(room.label)} <span className="text-text-muted">· {room.allocated} seats</span>
                   </span>
                   <span className={cn('text-xs', room.finalized ? 'text-success-text' : 'text-text-muted')}>
@@ -305,7 +305,7 @@ function ReviewPanel({ requestId, onClose }: { requestId: string; onClose: () =>
 
           {pending && (
             <>
-              <div className="flex gap-3 rounded-lg bg-info-bg px-4 py-3 text-sm text-info-text">
+              <div className="flex gap-3 rounded-md bg-neutral-100 px-4 py-3 text-sm text-text">
                 <Info size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
                 <p>
                   Approving adds these rooms and re-splits the {request.studentsToPlace} students of rooms that are not finalized yet
@@ -366,7 +366,7 @@ function FirstRoomRequests({ rows }: { rows: ReturnType<typeof useFirstRoomReque
         <h2 className="text-sm font-semibold text-text">New sessions waiting for rooms</h2>
         <p className="text-xs text-text-muted">First room request for the session — open it to check availability and approve or send back.</p>
       </div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[760px]">
           <thead className="border-b border-border bg-neutral-50">
             <tr>
@@ -387,7 +387,7 @@ function FirstRoomRequests({ rows }: { rows: ReturnType<typeof useFirstRoomReque
                   <Link href={`/admin/exam-sessions/${r.id}#rooms`} className="font-semibold text-text hover:underline">
                     {r.name}
                   </Link>
-                  <span className="block font-mono text-xs text-text-muted">
+                  <span className="block tabular-nums text-xs text-text-muted">
                     {shortDate(r.sessionDate)} · {hhmm(r.startTime)} – {hhmm(r.endTime)}
                   </span>
                 </td>
@@ -395,11 +395,11 @@ function FirstRoomRequests({ rows }: { rows: ReturnType<typeof useFirstRoomReque
                 <td className={td}>
                   <span className="flex flex-wrap gap-1">
                     {r.subjects.map((sub) => (
-                      <MonoTag key={sub.id}>{sub.code}</MonoTag>
+                      <MonoTag key={sub.id} className="font-mono">{sub.code}</MonoTag>
                     ))}
                   </span>
                 </td>
-                <td className={cn(td, 'font-mono')}>{r.studentCount}</td>
+                <td className={cn(td, 'tabular-nums')}>{r.studentCount}</td>
                 <td className={td}>
                   <StatusChip status="PENDING" label="Awaiting rooms" />
                 </td>
@@ -439,7 +439,7 @@ export default function AdminRoomRequestsPage() {
 
   const list = (
     <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-7">
-      <AdminPageHeader title="Room requests" subtitle="Faculty requests for a new session's rooms, and for extra rooms when students don't fit during seating" />
+      <AdminPageHeader eyebrow="Requests" title="Room requests" subtitle="Faculty requests for a new session's rooms, and for extra rooms when students don't fit during seating" />
       <UnderlineTabs
         label="Request status"
         tabs={TABS.map((t) => ({ ...t, count: t.value === 'PENDING' ? pendingTotal : undefined, tone: 'warning' as const }))}
@@ -472,7 +472,7 @@ export default function AdminRoomRequestsPage() {
               : 'No room requests here.'}
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[760px]">
               <thead className="border-b border-border bg-neutral-50">
                 <tr>
@@ -498,7 +498,7 @@ export default function AdminRoomRequestsPage() {
                         <button type="button" className="text-left font-semibold text-text hover:underline" onClick={() => setSelectedId(r.id)}>
                           {r.examSessionName}
                         </button>
-                        <span className="block font-mono text-xs text-text-muted">
+                        <span className="block tabular-nums text-xs text-text-muted">
                           {shortDate(r.examSessionDate)} · {hhmm(r.examSessionStartTime)} – {hhmm(r.examSessionEndTime)}
                         </span>
                       </td>
@@ -516,7 +516,7 @@ export default function AdminRoomRequestsPage() {
                           ))}
                         </span>
                       </td>
-                      <td className={cn(td, 'whitespace-nowrap font-mono text-xs text-text-muted')}>{timeAgo(r.createdAt, now)}</td>
+                      <td className={cn(td, 'whitespace-nowrap tabular-nums text-xs text-text-muted')}>{timeAgo(r.createdAt, now)}</td>
                       <td className={td}>
                         <StatusChip status={r.status} label={STATUS_LABEL[r.status]} />
                       </td>

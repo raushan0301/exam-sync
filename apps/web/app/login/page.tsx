@@ -8,6 +8,7 @@ import { z } from 'zod';
 import Link from 'next/link';
 import { AlertCircle, AlertTriangle, Armchair, BellRing, CheckCircle2, Eye, EyeOff, Loader2, Smartphone, WifiOff } from 'lucide-react';
 import { cn } from '@/components/ui/utils';
+import { SeatPattern } from '@/components/shell/SeatPattern';
 import { useLogin } from '@/lib/mutations/useLogin';
 import { useIdentity } from '@/lib/identity/IdentityProvider';
 import { ApiError, NetworkError } from '@/lib/api-client';
@@ -125,9 +126,10 @@ function LoginPageInner() {
 
         <div className="flex flex-1 items-center justify-center py-8">
           <div className="w-full max-w-[400px]">
-            <div className="rounded-xl border border-border bg-surface p-6 sm:p-8">
-              <h1 className="text-2xl font-semibold text-text">Sign in</h1>
-              <p className="mt-1 text-sm text-text-muted">Use your university email</p>
+            <div>
+              <p className="text-2xs font-semibold uppercase tracking-[0.12em] text-primary-700">Examination portal</p>
+              <h1 className="mt-1.5 text-3xl font-semibold text-text">Sign in</h1>
+              <p className="mt-1.5 text-base text-text-muted">Use your university email</p>
 
               <div className="mt-5 flex flex-col gap-3 empty:hidden">
                 {changed && !banner && (
@@ -146,7 +148,7 @@ function LoginPageInner() {
                 )}
               </div>
 
-              <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="mt-5 flex flex-col gap-4">
+              <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="mt-7 flex flex-col gap-5">
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="login-email" className="text-sm font-semibold text-text">
                     Email
@@ -207,7 +209,7 @@ function LoginPageInner() {
                 <button
                   type="submit"
                   disabled={login.isPending}
-                  className="flex h-11 items-center justify-center gap-2 rounded-md bg-primary-900 text-sm font-semibold text-white transition-colors hover:bg-primary-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-wait disabled:opacity-80"
+                  className="flex h-12 items-center justify-center gap-2 rounded-md bg-primary-900 text-base font-semibold text-white transition-colors hover:bg-primary-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 disabled:cursor-wait disabled:opacity-80"
                 >
                   {login.isPending && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
                   {login.isPending ? 'Signing in…' : 'Sign in'}
@@ -229,7 +231,7 @@ function LoginPageInner() {
 }
 
 const inputClass =
-  'h-11 w-full rounded-md border bg-surface px-3 text-base text-text placeholder:text-text-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:bg-neutral-50';
+  'h-12 w-full rounded-md border bg-surface px-3.5 text-base text-text placeholder:text-text-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:bg-neutral-50';
 
 function Logo({ inverted }: { inverted?: boolean }) {
   return (
@@ -257,10 +259,13 @@ const FEATURES = [
 /** Desktop-only brand side: logo, one line, three features. Hidden on phones, where the card is all that matters. */
 function BrandPanel() {
   return (
-    <aside className="hidden w-[55%] shrink-0 flex-col justify-between bg-primary-900 p-12 text-white lg:flex xl:p-16">
-      <Logo inverted />
-      <div className="max-w-md">
-        <p className="text-4xl font-semibold leading-tight">Your exams, rooms and seats — in one place</p>
+    <aside className="relative hidden w-[55%] shrink-0 flex-col justify-between overflow-hidden bg-primary-900 p-12 text-white lg:flex xl:p-16">
+      <SeatPattern className="absolute inset-0 h-full w-full [mask-image:linear-gradient(100deg,transparent_38%,black_85%)]" />
+      <div className="relative">
+        <Logo inverted />
+      </div>
+      <div className="relative max-w-md">
+        <p className="text-[2.75rem] font-semibold leading-[1.1]">Your exams, rooms and seats — in one place</p>
         <ul className="mt-8 flex flex-col gap-4">
           {FEATURES.map(({ Icon, text }) => (
             <li key={text} className="flex items-center gap-3 text-md text-primary-50">
@@ -272,7 +277,7 @@ function BrandPanel() {
           ))}
         </ul>
       </div>
-      <p className="text-xs text-primary-100/80">Exam-Sync · Thapar Institute</p>
+      <p className="relative text-xs text-primary-100/80">Exam-Sync · Thapar Institute</p>
     </aside>
   );
 }

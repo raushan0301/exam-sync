@@ -4,16 +4,46 @@ import { useEffect, useState, useRef } from 'react';
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Menu, ChevronDown, ChevronRight, LogOut, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bell,
+  BookOpen,
+  CalendarDays,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Share2,
+  ShieldCheck,
+  type LucideIcon,
+} from 'lucide-react';
 import { cn } from '@/components/ui/utils';
 import { Drawer } from '@/components/ui/Drawer';
 import { IconButton } from '@/components/ui/IconButton';
 import { NotificationsBell } from '@/components/shell/NotificationsBell';
+import { BrandLink, CountBadge, initialsOf, navItemClass } from '@/components/shell/shell-parts';
 import { useIdentity } from '@/lib/identity/IdentityProvider';
 import { useLogout } from '@/lib/mutations/useLogout';
 import { useMarkNavSeen } from '@/lib/mutations/useMarkNavSeen';
+import { useMyFaculty } from '@/lib/queries/useFaculty';
 import { useNavCounts } from '@/lib/queries/useNavCounts';
 import { dashboardPathForRole, isNavGroup, isNavItemActive, type NavEntry, type NavLeaf } from '@/lib/navigation';
+
+const ICONS: Record<string, LucideIcon> = {
+  '/faculty/dashboard': LayoutDashboard,
+  '/faculty/quizzes': FileText,
+  '/faculty/assignments': BookOpen,
+  '/faculty/room-shares': Share2,
+  '/faculty/exam-sessions': CalendarDays,
+  '/faculty/invigilation-duties': ShieldCheck,
+  '/faculty/notifications': Bell,
+};
+const GROUP_ICONS: Record<string, LucideIcon> = { Incidents: AlertTriangle };
 
 export interface AppShellProps {
   nav: NavEntry[];
@@ -21,20 +51,6 @@ export interface AppShellProps {
   hasSidebar: boolean;
   sidebarStorageKey?: string;
   children: ReactNode;
-}
-
-/** Small red count pill; renders nothing for 0 / unknown so quiet items stay clean. */
-function CountBadge({ count, label }: { count: number; label: string }) {
-  if (count <= 0) return null;
-  return (
-    <span
-      role="status"
-      aria-label={`${count} ${label}`}
-      className="ml-auto flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white"
-    >
-      {count > 99 ? '99+' : count}
-    </span>
-  );
 }
 
 function badgeLabel(item: NavLeaf): string {
@@ -60,6 +76,7 @@ function NavLink({ item, onNavigate, siblingHrefs }: { item: NavLeaf; onNavigate
   const { data: counts } = useNavCounts();
   const count = item.badgeKey ? (counts?.[item.badgeKey] ?? 0) : 0;
   useClearBadgeWhenOpen(item, active, count);
+  const Icon = ICONS[item.href ?? ''];
 
   if (!item.href) {
     return (
@@ -78,20 +95,55 @@ function NavLink({ item, onNavigate, siblingHrefs }: { item: NavLeaf; onNavigate
       href={item.href}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      className={cn(
-        'flex min-h-[44px] items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors duration-150 ease focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500',
-        active ? 'bg-primary-50 font-medium text-primary-700' : 'text-text hover:bg-neutral-100',
-      )}
+      className={navItemClass(active, 'min-h-[44px] py-2')}
     >
+      {Icon && <Icon size={18} aria-hidden="true" className="shrink-0" />}
       {item.label}
       <CountBadge count={count} label={badgeLabel(item)} />
     </Link>
   );
 }
 
-function NavTree({ nav, onNavigate }: { nav: NavEntry[]; collapsed?: boolean; onNavigate?: () => void }) {
+/** Collapsed sidebar: icons only, each still named for screen readers and on hover. */
+function RailLink({ item, icon: Icon, label, activeHrefs, badgeCount }: { item: NavLeaf; icon: LucideIcon; label: string; activeHrefs: (string | undefined)[]; badgeCount: number }) {
+  const pathname = usePathname();
+  const active = activeHrefs.some((h) => isNavItemActive(pathname, h));
+  useClearBadgeWhenOpen(item, isNavItemActive(pathname, item.href, activeHrefs), badgeCount);
   return (
-    <nav aria-label="Primary" className="flex flex-col gap-1 px-2">
+    <Link href={item.href ?? '#'} aria-label={label} title={label} aria-current={active ? 'page' : undefined} className={navItemClass(active, 'relative h-11 w-11 justify-center')}>
+      <Icon size={19} aria-hidden="true" className="shrink-0" />
+      <CountBadge count={badgeCount} label={`waiting in ${label}`} className="absolute -right-1 -top-1" />
+    </Link>
+  );
+}
+
+function NavRail({ nav }: { nav: NavEntry[] }) {
+  const { data: counts } = useNavCounts();
+  const countOf = (i: NavLeaf) => (i.badgeKey ? (counts?.[i.badgeKey] ?? 0) : 0);
+  return (
+    <nav aria-label="Primary" className="flex flex-col items-center gap-1">
+      {nav.map((entry) => {
+        const items = isNavGroup(entry) ? entry.items : [entry];
+        const Icon = isNavGroup(entry) ? GROUP_ICONS[entry.label] : ICONS[entry.href ?? ''];
+        if (!Icon || !items[0]) return null;
+        return (
+          <RailLink
+            key={entry.label}
+            item={items[0]}
+            icon={Icon}
+            label={entry.label}
+            activeHrefs={items.map((i) => i.href)}
+            badgeCount={items.reduce((n, i) => n + countOf(i), 0)}
+          />
+        );
+      })}
+    </nav>
+  );
+}
+
+function NavTree({ nav, onNavigate }: { nav: NavEntry[]; onNavigate?: () => void }) {
+  return (
+    <nav aria-label="Primary" className="flex flex-col gap-1 px-3">
       {nav.map((entry) =>
         isNavGroup(entry) ? (
           <NavGroupItem key={entry.label} entry={entry} onNavigate={onNavigate} />
@@ -106,6 +158,7 @@ function NavTree({ nav, onNavigate }: { nav: NavEntry[]; collapsed?: boolean; on
 function NavGroupItem({ entry, onNavigate }: { entry: { label: string; items: NavLeaf[] }; onNavigate?: () => void }) {
   const pathname = usePathname();
   const { data: counts } = useNavCounts();
+  const Icon = GROUP_ICONS[entry.label];
   const groupTotal = entry.items.reduce((sum, i) => sum + (i.badgeKey ? (counts?.[i.badgeKey] ?? 0) : 0), 0);
   const containsActive = entry.items.some((i) => isNavItemActive(pathname, i.href));
   const [open, setOpen] = useState(containsActive);
@@ -130,9 +183,10 @@ function NavGroupItem({ entry, onNavigate }: { entry: { label: string; items: Na
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex min-h-[44px] w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-medium text-text hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
+        className={navItemClass(false, 'min-h-[44px] w-full py-2 text-left')}
         aria-expanded={open}
       >
+        {Icon && <Icon size={18} aria-hidden="true" className="shrink-0" />}
         <span className="flex flex-1 items-center gap-2">
           {entry.label}
           {/* Children already show their own numbers when open; the total is for the closed group. */}
@@ -141,7 +195,7 @@ function NavGroupItem({ entry, onNavigate }: { entry: { label: string; items: Na
         {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
       </button>
       {open && (
-        <div className="ml-2 flex flex-col gap-0.5 border-l border-border pl-2">
+        <div className="ml-5 flex flex-col gap-0.5 border-l border-border pl-2">
           {entry.items.map((item) => (
             <NavLink key={item.label} item={item} onNavigate={onNavigate} siblingHrefs={entry.items.map((i) => i.href)} />
           ))}
@@ -165,6 +219,9 @@ function TopBar({
   showCollapseButton?: boolean;
 }) {
   const { user, primaryRole } = useIdentity();
+  const isFaculty = primaryRole === 'FACULTY';
+  const me = useMyFaculty(isFaculty);
+  const name = me.data?.name ?? user?.email ?? '—';
   const logout = useLogout();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -178,7 +235,7 @@ function TopBar({
   }, []);
 
   return (
-    <header className="relative z-drawer flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface px-3 sm:px-4">
+    <header className="relative z-drawer flex h-16 shrink-0 items-center justify-between border-b border-border bg-surface px-3 sm:px-4">
       <div className="flex items-center gap-2">
         {showMenuButton && <IconButton icon={<Menu size={20} />} aria-label="Open navigation menu" onClick={onMenuClick} className="md:hidden" />}
         {showCollapseButton && (
@@ -189,48 +246,49 @@ function TopBar({
             className="hidden md:inline-flex"
           />
         )}
-        <Link
-          href={dashboardPathForRole(primaryRole)}
-          className="flex min-h-[44px] items-center rounded-md px-1 text-sm font-semibold text-text hover:text-primary-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
-        >
-          Exam-Sync
-        </Link>
+        <BrandLink href={dashboardPathForRole(primaryRole)} chip={isFaculty ? 'Faculty · Thapar Institute' : undefined} className="px-1" />
       </div>
 
       <div className="flex items-center gap-2">
-        <NotificationsBell primaryRole={primaryRole} />
+        <span className="flex h-11 w-11 items-center justify-center rounded-md border border-border">
+          <NotificationsBell primaryRole={primaryRole} />
+        </span>
         <div className="relative" ref={menuRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((o) => !o)}
-            className="flex min-h-[44px] items-center gap-2 rounded-md px-2 py-1 text-sm text-text hover:bg-neutral-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
+            className="flex min-h-[44px] items-center gap-2 rounded-md border border-border bg-surface px-1.5 text-sm font-medium text-text hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
           >
-            {/* Phones: initials only — a full email crowded the bell and title off the header. */}
-            <span
-              aria-hidden="true"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-900 text-xs font-semibold uppercase text-white sm:hidden"
-            >
-              {emailInitials(user?.email)}
+            <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-900 text-xs font-semibold text-white">
+              {initialsOf(me.data?.name, user?.email)}
             </span>
-            <span className="sr-only sm:not-sr-only sm:max-w-[200px] sm:truncate">{user?.email ?? '—'}</span>
-            <ChevronDown size={14} aria-hidden="true" />
+            {/* Phones: initials only — a full name crowded the bell and title off the header. */}
+            <span className="sr-only sm:not-sr-only sm:max-w-[200px] sm:truncate">{name}</span>
+            <ChevronDown size={14} aria-hidden="true" className="hidden sm:block" />
           </button>
           {menuOpen && (
-            <div role="menu" className="absolute right-0 z-dropdown mt-1 w-56 rounded-md border border-border bg-surface py-1 shadow-elevated">
-              <div className="border-b border-border px-3 py-2 text-xs text-text-muted">
-                <p className="truncate font-medium text-text sm:hidden">{user?.email ?? '—'}</p>
-                {primaryRole ?? 'Unknown role'}
+            <div role="menu" className="absolute right-0 z-dropdown mt-1 w-60 rounded-md border border-border bg-surface py-1 shadow-elevated">
+              <div className="border-b border-border px-3 py-2">
+                <p className="truncate text-sm font-medium text-text">{name}</p>
+                {me.data?.name && <p className="truncate text-xs text-text-muted">{user?.email}</p>}
               </div>
+              <Link
+                role="menuitem"
+                href="/change-password"
+                onClick={() => setMenuOpen(false)}
+                className="flex min-h-[44px] items-center gap-2 px-3 text-sm text-text hover:bg-neutral-100"
+              >
+                <KeyRound size={15} aria-hidden="true" /> Change password
+              </Link>
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => logout.mutate()}
-                className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-text hover:bg-neutral-100"
+                className="flex min-h-[44px] w-full items-center gap-2 px-3 text-left text-sm text-danger-text hover:bg-neutral-100"
               >
-                <LogOut size={14} aria-hidden="true" />
-                Log out
+                <LogOut size={15} aria-hidden="true" /> Sign out
               </button>
             </div>
           )}
@@ -238,14 +296,6 @@ function TopBar({
       </div>
     </header>
   );
-}
-
-/** "jaskirat.singh@x" → "JS"; "rao@x" → "RA". */
-function emailInitials(email: string | undefined): string {
-  const local = (email ?? '').split('@')[0];
-  const parts = local.split(/[._-]+/).filter(Boolean);
-  if (parts.length >= 2) return parts[0][0] + parts[1][0];
-  return local.slice(0, 2) || '?';
 }
 
 function BottomBarLink({ entry }: { entry: NavLeaf }) {
@@ -268,7 +318,7 @@ function BottomBarLink({ entry }: { entry: NavLeaf }) {
         <span
           role="status"
           aria-label={`${count} ${badgeLabel(entry)}`}
-          className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white"
+          className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-danger-text px-1 text-2xs font-semibold leading-none text-white"
         >
           {count > 99 ? '99+' : count}
         </span>
@@ -277,8 +327,8 @@ function BottomBarLink({ entry }: { entry: NavLeaf }) {
   );
 }
 
-const SIDEBAR_EXPANDED_WIDTH = 240;
-const SIDEBAR_COLLAPSED_WIDTH = 64;
+const SIDEBAR_EXPANDED_WIDTH = 248;
+const SIDEBAR_COLLAPSED_WIDTH = 72;
 
 export function AppShell({ nav, hasSidebar, sidebarStorageKey = 'exam_sync_sidebar_collapsed', children }: AppShellProps) {
   const [collapsed, setCollapsed] = useState(false);
@@ -318,10 +368,10 @@ export function AppShell({ nav, hasSidebar, sidebarStorageKey = 'exam_sync_sideb
       <div className="flex min-h-0 flex-1 overflow-hidden print:overflow-visible">
         {hasSidebar && (
           <aside
-            className="hidden shrink-0 overflow-y-auto border-r border-border bg-surface py-3 transition-[width] duration-150 ease md:block"
+            className="hidden shrink-0 overflow-y-auto border-r border-border bg-surface py-4 transition-[width] duration-150 ease md:block print:hidden"
             style={{ width: collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH }}
           >
-            {collapsed ? <div className="px-2 text-center text-xs text-text-subtle">…</div> : <NavTree nav={nav} />}
+            {collapsed ? <NavRail nav={nav} /> : <NavTree nav={nav} />}
           </aside>
         )}
 

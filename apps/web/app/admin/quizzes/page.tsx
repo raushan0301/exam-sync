@@ -125,6 +125,7 @@ export default function AdminQuizzesPage() {
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5">
       <AdminPageHeader
+        eyebrow="Quizzes"
         title="All quizzes"
         subtitle="All faculty quizzes across departments"
         actions={
@@ -217,10 +218,10 @@ export default function AdminQuizzesPage() {
                       </span>
                     </td>
                     <td className={cn(td, 'whitespace-nowrap')}>{x.facultyName ?? '—'}</td>
-                    <td className={cn(td, 'font-mono text-xs')}>{(x.batchLabels ?? []).join(', ') || '—'}</td>
+                    <td className={cn(td, 'tabular-nums text-xs')}>{(x.batchLabels ?? []).join(', ') || '—'}</td>
                     <td className={td}>{typeLabel(x.quizType)}</td>
-                    <td className={cn(td, 'whitespace-nowrap')}>{when(x) ? <span className="font-mono">{when(x)}</span> : <span className="text-text-muted">Not scheduled</span>}</td>
-                    <td className={cn(td, 'font-mono')}>{x.studentCount ?? '—'}</td>
+                    <td className={cn(td, 'whitespace-nowrap')}>{when(x) ? <span className="tabular-nums">{when(x)}</span> : <span className="text-text-muted">Not scheduled</span>}</td>
+                    <td className={cn(td, 'tabular-nums')}>{x.studentCount ?? '—'}</td>
                     <td className={td}>
                       <StatusChip status={x.status} />
                     </td>
@@ -237,7 +238,7 @@ export default function AdminQuizzesPage() {
                         <span className="text-text-muted">—</span>
                       )}
                     </td>
-                    <td className={cn(td, 'whitespace-nowrap font-mono text-xs text-text-muted')}>{timeAgo(x.updatedAt, now)}</td>
+                    <td className={cn(td, 'whitespace-nowrap tabular-nums text-xs text-text-muted')}>{timeAgo(x.updatedAt, now)}</td>
                   </tr>
                 ))}
               </tbody>

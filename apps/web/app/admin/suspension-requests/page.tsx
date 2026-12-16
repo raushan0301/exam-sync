@@ -105,7 +105,7 @@ function ReviewPanel({ request, onClose, now }: { request: SuspensionRequest; on
             <h2 className="text-xl font-semibold text-text">{request.examSessionName}</h2>
             <StatusChip status={request.status} />
           </div>
-          <p className="mt-1 font-mono text-xs text-text-muted">
+          <p className="mt-1 tabular-nums text-xs text-text-muted">
             Requested by {request.facultyName} · {timeAgo(request.createdAt, now)}
           </p>
         </div>
@@ -138,13 +138,13 @@ function ReviewPanel({ request, onClose, now }: { request: SuspensionRequest; on
                 {
                   label: 'Date & time',
                   value: (
-                    <span className="font-mono">
+                    <span className="tabular-nums">
                       {longDate(request.examSessionDate)} · {hhmm(request.examSessionStartTime)} – {hhmm(request.examSessionEndTime)}
                     </span>
                   ),
                 },
                 { label: 'Subjects', value: <span className="font-mono">{impact.codes.join(', ') || '—'}</span> },
-                { label: 'Rooms', value: <span className="font-mono">{impact.rooms.join(', ') || 'None allocated yet'}</span> },
+                { label: 'Rooms', value: <span className="tabular-nums">{impact.rooms.join(', ') || 'None allocated yet'}</span> },
                 {
                   label: 'Affected',
                   value: `${impact.students} student${impact.students === 1 ? '' : 's'} · ${impact.invigilators.length} invigilator${impact.invigilators.length === 1 ? '' : 's'}`,
@@ -252,7 +252,7 @@ export default function AdminSuspensionRequestsPage() {
 
   const list = (
     <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-7">
-      <AdminPageHeader title="Suspension requests" subtitle="Faculty requests to cancel an exam session due to emergencies" />
+      <AdminPageHeader eyebrow="Requests" title="Suspension requests" subtitle="Faculty requests to cancel an exam session due to emergencies" />
       <UnderlineTabs
         label="Request status"
         tabs={TABS.map((t) => ({ ...t, count: t.value === 'PENDING' ? pendingCount.data?.items.length : undefined, tone: 'warning' as const }))}
@@ -300,7 +300,7 @@ export default function AdminSuspensionRequestsPage() {
                       <button type="button" className="text-left font-semibold text-text hover:underline" onClick={() => setSelectedId(r.id)}>
                         {r.examSessionName}
                       </button>
-                      <span className="block font-mono text-xs text-text-muted">
+                      <span className="block tabular-nums text-xs text-text-muted">
                         {shortDate(r.examSessionDate)} · {hhmm(r.examSessionStartTime)} – {hhmm(r.examSessionEndTime)}
                       </span>
                     </td>
@@ -308,7 +308,7 @@ export default function AdminSuspensionRequestsPage() {
                     <td className={td}>
                       <span className="line-clamp-1 max-w-[280px] text-text-muted">{r.reason}</span>
                     </td>
-                    <td className={cn(td, 'whitespace-nowrap font-mono text-xs text-text-muted')}>{timeAgo(r.createdAt, now)}</td>
+                    <td className={cn(td, 'whitespace-nowrap tabular-nums text-xs text-text-muted')}>{timeAgo(r.createdAt, now)}</td>
                     <td className={td}>
                       <StatusChip status={r.status} />
                     </td>

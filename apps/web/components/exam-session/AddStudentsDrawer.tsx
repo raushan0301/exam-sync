@@ -214,7 +214,7 @@ export function AddStudentsDrawer({ session, open, onOpenChange }: AddStudentsDr
                         aria-label={`Section ${b.label}`}
                       />
                       <span className="flex-1 font-medium text-text">{b.label}</span>
-                      <span className="font-mono text-xs text-text-muted">
+                      <span className="tabular-nums text-xs text-text-muted">
                         {b.total}
                         {b.onRoster > 0 && <span className="text-text-subtle"> · {addable} new</span>}
                       </span>

@@ -274,7 +274,7 @@ function TeachingTab({ faculty }: { faculty: Faculty }) {
               {a.subject?.code && <CodeChip code={a.subject.code} />}
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold text-text">{a.subject?.name ?? 'Subject'}</span>
-                <span className="block font-mono text-xs text-text-muted">
+                <span className="block tabular-nums text-xs text-text-muted">
                   {a.batchLabel ?? '—'} · {a.academicYear} · Sem {a.semester} · {ROLE_LABEL[a.role]}
                   {a.studentCount != null ? ` · ${a.studentCount} students` : ''}
                 </span>
@@ -334,7 +334,7 @@ function DutiesTab({ faculty }: { faculty: Faculty }) {
     <li className="flex items-center gap-3 px-3 py-3">
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold text-text">{d.examSession.name}</span>
-        <span className="block font-mono text-xs text-text-muted">
+        <span className="block tabular-nums text-xs text-text-muted">
           {shortDate(d.examSession.sessionDate)} · {hhmm(d.examSession.startTime)} – {hhmm(d.examSession.endTime)}
         </span>
       </span>
@@ -418,7 +418,7 @@ function FacultyPanel({
               <p className="font-mono text-sm text-text-muted">{faculty.employeeCode}</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <StatusChip status={peopleStatus(faculty)} />
-                {(dept?.code ?? faculty.departmentCode) && <MonoTag>{dept?.code ?? faculty.departmentCode}</MonoTag>}
+                {(dept?.code ?? faculty.departmentCode) && <MonoTag className="font-mono">{dept?.code ?? faculty.departmentCode}</MonoTag>}
               </div>
             </div>
           </div>
@@ -539,6 +539,7 @@ export default function FacultyPage() {
   const list = (
     <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-7">
       <AdminPageHeader
+        eyebrow="People"
         title="Faculty"
         subtitle="Teaching staff, what they teach and their invigilation duties"
         actions={

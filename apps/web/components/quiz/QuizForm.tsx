@@ -106,9 +106,9 @@ export const EXAM_TYPES: { value: string; label: string }[] = [
 
 function FormSection({ step, title, aside, children }: { step: number; title: string; aside?: ReactNode; children: ReactNode }) {
   return (
-    <section className="rounded-xl border border-border bg-surface p-5 shadow-sm">
-      <header className="mb-4 flex items-baseline justify-between gap-3 border-b border-border pb-3">
-        <h2 className="text-base font-semibold text-text">
+    <section className="rounded-xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <header className="mb-5 flex items-baseline justify-between gap-3">
+        <h2 className="text-lg font-semibold text-text">
           {step}. {title}
         </h2>
         {aside && <span className="text-xs text-text-muted">{aside}</span>}
@@ -122,7 +122,7 @@ function SummaryRow({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-xs">
       <dt className="text-text-muted">{label}</dt>
-      <dd className="text-right font-mono text-text">{value || '—'}</dd>
+      <dd className="text-right tabular-nums text-text">{value || '—'}</dd>
     </div>
   );
 }
@@ -505,7 +505,7 @@ export function QuizForm({
             </FormField>
             <p className="-mt-2 flex justify-between text-xs text-text-muted">
               <span>Shown with the exam to students and invigilators.</span>
-              <span className="font-mono">{(values.instructions ?? '').length} characters</span>
+              <span className="tabular-nums">{(values.instructions ?? '').length} characters</span>
             </p>
           </FormSection>
         </div>

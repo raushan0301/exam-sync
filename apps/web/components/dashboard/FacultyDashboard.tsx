@@ -17,6 +17,7 @@ import { describeNotification } from '@/lib/notification-text';
 import { formatTime } from '@/lib/format-time';
 import { mapError } from '@/lib/error-mapping';
 import type { ExamSessionStatus, InvigilatorDuty, QuizStatus } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 const BASE = '/faculty/exam-sessions';
 
@@ -48,12 +49,12 @@ function relative(iso: string): string {
   return days === 1 ? 'Yesterday' : new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
 }
 
-const QUIZ_BAR: { status: QuizStatus; label: string; bar: string; text: string }[] = [
-  { status: 'DRAFT', label: 'Draft', bar: 'bg-neutral-300', text: 'text-text-muted' },
-  { status: 'SUBMITTED', label: 'Submitted', bar: 'bg-info-text', text: 'text-info-text' },
-  { status: 'APPROVED', label: 'Approved', bar: 'bg-success-text', text: 'text-success-text' },
-  { status: 'REJECTED', label: 'Rejected', bar: 'bg-danger-text', text: 'text-danger-text' },
-  { status: 'SUSPENDED', label: 'Suspended', bar: 'bg-warning-text', text: 'text-warning-text' },
+const QUIZ_BAR: { status: QuizStatus; label: string; bar: string }[] = [
+  { status: 'DRAFT', label: 'Draft', bar: 'bg-neutral-300' },
+  { status: 'SUBMITTED', label: 'Submitted', bar: 'bg-info-text' },
+  { status: 'APPROVED', label: 'Approved', bar: 'bg-success-text' },
+  { status: 'REJECTED', label: 'Rejected', bar: 'bg-danger-text' },
+  { status: 'SUSPENDED', label: 'Suspended', bar: 'bg-warning-text' },
 ];
 
 const ROLE_LABEL = { LEAD_INVIGILATOR: 'Lead', ASSISTANT_INVIGILATOR: 'Assistant' } as const;
@@ -61,7 +62,7 @@ const ROLE_LABEL = { LEAD_INVIGILATOR: 'Lead', ASSISTANT_INVIGILATOR: 'Assistant
 function Panel({ title, aside, children, label }: { title: string; aside?: ReactNode; children: ReactNode; label?: string }) {
   return (
     <section aria-label={label ?? title} className="rounded-xl border border-border bg-surface shadow-sm">
-      <header className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+      <header className="flex items-center justify-between gap-3 px-5 pb-2 pt-5">
         <h2 className="text-lg font-semibold text-text">{title}</h2>
         {aside}
       </header>
@@ -76,14 +77,13 @@ function Kpi({ label, value, note, tone = 'neutral', href }: { label: string; va
       href={href}
       data-testid="faculty-kpi"
       className={cn(
-        'flex flex-col rounded-xl border p-5 shadow-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500',
-        tone === 'danger' ? 'border-danger-border bg-danger-bg hover:border-danger-text' : 'border-border bg-surface hover:border-primary-300',
+        'flex flex-col bg-surface p-5 transition-colors hover:bg-neutral-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500',
       )}
     >
-      <span className={cn('text-xs font-semibold uppercase tracking-wide', tone === 'danger' ? 'text-danger-text' : 'text-text-muted')}>{label}</span>
+      <span className="text-sm text-text-muted">{label}</span>
       <span
         className={cn(
-          'mt-2 font-mono text-3xl font-semibold',
+          'mt-2 text-3xl font-semibold',
           tone === 'danger' ? 'text-danger-text' : tone === 'warning' ? 'text-warning-text' : 'text-text',
         )}
       >
@@ -114,27 +114,27 @@ function TodayCard({ item, primary }: { item: TodayItem; primary: boolean }) {
           primary ? 'bg-primary-900 text-white' : 'bg-primary-50 text-primary-900',
         )}
       >
-        <span className="text-[11px] font-semibold uppercase tracking-wide opacity-80">{item.rooms.length > 1 ? 'Rooms' : 'Room'}</span>
+        <span className="text-2xs font-semibold uppercase tracking-wide opacity-80">{item.rooms.length > 1 ? 'Rooms' : 'Room'}</span>
         {item.rooms.length === 0 ? (
           <>
-            <span className="font-mono text-2xl font-semibold">—</span>
-            <span className="text-[10px] opacity-80">Not allocated yet</span>
+            <span className="tabular-nums text-2xl font-semibold">—</span>
+            <span className="text-2xs opacity-80">Not allocated yet</span>
           </>
         ) : item.rooms.length === 1 ? (
-          <span className="font-mono text-2xl font-semibold">{item.rooms[0]}</span>
+          <span className="tabular-nums text-2xl font-semibold">{item.rooms[0]}</span>
         ) : (
-          <span className="flex flex-col items-center font-mono text-sm font-semibold leading-tight" data-testid="today-rooms">
+          <span className="flex flex-col items-center tabular-nums text-sm font-semibold leading-tight" data-testid="today-rooms">
             {item.rooms.slice(0, item.rooms.length > 3 ? 2 : 3).map((r) => (
               <span key={r}>{r}</span>
             ))}
-            {item.rooms.length > 3 && <span className="text-[11px] font-normal opacity-80">+{item.rooms.length - 2} more</span>}
+            {item.rooms.length > 3 && <span className="text-2xs font-normal opacity-80">+{item.rooms.length - 2} more</span>}
           </span>
         )}
       </div>
       <div className="min-w-0 flex-1">
         <HeaderChip tone={item.chipTone}>{item.chip}</HeaderChip>
         <p className="mt-1 truncate text-base font-semibold text-text">{item.title}</p>
-        <p className="font-mono text-xs text-text-muted">{item.time}</p>
+        <p className="tabular-nums text-xs text-text-muted">{item.time}</p>
       </div>
       <Link
         href={item.action.href}
@@ -254,33 +254,29 @@ export function FacultyDashboard() {
   const name = me.data?.name;
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
-        <div>
-          <h1 className="text-2xl font-semibold text-text">
-            {greeting()}
-            {name ? `, ${name}` : ''}
-          </h1>
-          <p className="mt-1 text-sm text-text-muted">
-            {new Date().toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Link
-            href={BASE}
-            className="inline-flex h-9 items-center rounded-md border border-border bg-surface px-4 text-sm font-medium text-text hover:bg-neutral-50"
-          >
-            All sessions
-          </Link>
-          <Link
-            href={`${BASE}/new`}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary-700 px-4 text-sm font-medium text-white hover:bg-primary-800"
-          >
-            <Plus size={16} aria-hidden="true" />
-            New exam session
-          </Link>
-        </div>
-      </header>
+    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-8">
+      <PageHeader
+        eyebrow="Dashboard"
+        title={`${greeting()}${name ? `, ${name}` : ''}`}
+        subtitle={new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })}
+        actions={
+          <>
+            <Link
+              href={BASE}
+              className="inline-flex h-9 items-center rounded-md border border-border bg-surface px-4 text-sm font-medium text-text hover:bg-neutral-50"
+            >
+              All sessions
+            </Link>
+            <Link
+              href={`${BASE}/new`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary-700 px-4 text-sm font-medium text-white hover:bg-primary-800"
+            >
+              <Plus size={16} aria-hidden="true" />
+              New exam session
+            </Link>
+          </>
+        }
+      />
 
       <section aria-label="Today" className="flex flex-col gap-3">
         <div className="flex items-baseline justify-between">
@@ -294,7 +290,7 @@ export function FacultyDashboard() {
         {todayBoard.isLoading || duties.isLoading ? (
           <SkeletonText lines={2} />
         ) : todayItems.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-border bg-surface px-4 py-3 text-sm text-text-muted" data-testid="today-empty">
+          <p className="text-base text-text-muted" data-testid="today-empty">
             Nothing scheduled today
             {upcoming[0] ? ` · next: ${upcoming[0].title} on ${dayLabel(upcoming[0].date)}` : ''}
           </p>
@@ -307,7 +303,7 @@ export function FacultyDashboard() {
         )}
       </section>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border shadow-sm lg:grid-cols-4">
         <Kpi label="Quizzes awaiting admin" value={quizzes.isLoading ? '–' : quizCount('SUBMITTED')} note="Submitted for approval" href="/faculty/quizzes?status=SUBMITTED" />
         <Kpi
           label="Quizzes needing changes"
@@ -376,10 +372,10 @@ export function FacultyDashboard() {
                 {upcoming.map((u) => (
                   <li key={u.key} data-testid="upcoming-item">
                     <Link href={u.href} className="flex items-center gap-4 px-5 py-3 hover:bg-neutral-50">
-                      <span className="w-16 shrink-0 rounded-md bg-neutral-100 px-2 py-1 text-center font-mono text-sm font-semibold text-text">{dayLabel(u.date)}</span>
+                      <span className="w-16 shrink-0 rounded-md bg-neutral-100 px-2 py-1 text-center tabular-nums text-sm font-semibold text-text">{dayLabel(u.date)}</span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold text-text">{u.title}</span>
-                        <span className="block font-mono text-xs text-text-muted">{u.meta}</span>
+                        <span className="block tabular-nums text-xs text-text-muted">{u.meta}</span>
                       </span>
                       <StatusBadge status={u.status} />
                     </Link>
@@ -408,8 +404,11 @@ export function FacultyDashboard() {
                   <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
                     {QUIZ_BAR.map((s) => (
                       <div key={s.status} className="flex justify-between">
-                        <dt className={s.text}>{s.label}</dt>
-                        <dd className="font-mono font-semibold text-text">{quizCount(s.status)}</dd>
+                        <dt className="flex items-center gap-2 text-text-muted">
+                          <span className={cn('h-2 w-2 rounded-full', s.bar)} aria-hidden="true" />
+                          {s.label}
+                        </dt>
+                        <dd className="tabular-nums font-semibold text-text">{quizCount(s.status)}</dd>
                       </div>
                     ))}
                   </dl>

@@ -297,16 +297,16 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
   return (
     <div className="flex flex-col gap-6">
       {/* ── Header ── */}
-      <header className="flex flex-col gap-5 border-b border-border pb-6">
+      <header className="flex flex-col gap-5 pb-1">
         <Breadcrumb items={[{ label: 'Exam Sessions', href: listHref }, { label: session.name }]} />
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold text-text sm:text-3xl">{session.name}</h1>
+            <h1 className="text-2xl font-semibold md:text-3xl text-text">{session.name}</h1>
             <span className="inline-flex items-center gap-1.5 rounded border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text">
               <CalendarDays size={14} aria-hidden="true" />
               {formatSessionDate(session.sessionDate)}
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded border border-border bg-surface px-2.5 py-1 font-mono text-xs text-text">
+            <span className="inline-flex items-center gap-1.5 rounded border border-border bg-surface px-2.5 py-1 tabular-nums text-xs text-text">
               <Clock size={14} aria-hidden="true" />
               {formatTimeRange(session.startTime, session.endTime)}
             </span>
@@ -413,7 +413,7 @@ export function ExamSessionDetailView({ sessionId, role = 'FACULTY' }: ExamSessi
           ))}
         </nav>
 
-        <div ref={sectionsRef} className="flex min-w-0 flex-1 flex-col gap-6">
+        <div ref={sectionsRef} className="flex min-w-0 flex-1 flex-col gap-10">
           <Section id="overview" title="Overview" hideTitle>
             <SessionOverview session={session} overview={overview} facts={facts} pendingRoomRequest={!!pendingRoomRequest} />
           </Section>
@@ -606,7 +606,7 @@ function SectionNavButton({ item, active, onClick }: { item: NavItem; active: bo
         {item.icon}
       </span>
       <span className="flex-1 text-left">{item.label}</span>
-      {item.count !== undefined && <span className="font-mono text-xs text-text-muted">{item.count}</span>}
+      {item.count !== undefined && <span className="tabular-nums text-xs text-text-muted">{item.count}</span>}
       <span className={cn('h-2 w-2 rounded-full', TONE_DOT[item.tone])} aria-hidden="true" />
     </button>
   );
@@ -659,9 +659,10 @@ function Section({
           <Card padding="dense">{body}</Card>
         )
       ) : (
-        <Card header={<h2 className="text-sm font-semibold text-text">{title}</h2>} padding="dense">
+        <>
+          <h2 className="mb-3 text-xl font-semibold text-text">{title}</h2>
           {body}
-        </Card>
+        </>
       )}
     </section>
   );

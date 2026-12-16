@@ -226,7 +226,7 @@ function StudentPanel({
             {student.email && <p className="truncate text-sm text-text-muted">{student.email}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               <StatusChip status={student.status === 'INACTIVE' ? 'INACTIVE' : invited ? 'INVITED' : 'ACTIVE'} />
-              {program && <MonoTag>{program.code}</MonoTag>}
+              {program && <MonoTag className="font-mono">{program.code}</MonoTag>}
               <MonoTag>{batchLabel(batches.get(student.batchId))}</MonoTag>
             </div>
           </div>
@@ -298,7 +298,7 @@ function StudentPanel({
                     <span className="block truncate text-sm font-semibold text-text">
                       {e.quiz.subjectCode} · {e.quiz.title}
                     </span>
-                    <span className="font-mono text-xs text-text-muted">
+                    <span className="tabular-nums text-xs text-text-muted">
                       {shortDate(e.sessionDate)} · {timeRange(e)}
                     </span>
                   </span>
@@ -327,10 +327,10 @@ function StudentPanel({
             <div className="mt-2 rounded-lg border border-border p-3">
               <div className="flex items-baseline justify-between">
                 <span className="text-sm text-text">
-                  <span className="font-mono text-lg font-semibold">{present}</span> present ·{' '}
-                  <span className="font-mono text-lg font-semibold">{absent}</span> absent
+                  <span className="tabular-nums text-lg font-semibold">{present}</span> present ·{' '}
+                  <span className="tabular-nums text-lg font-semibold">{absent}</span> absent
                 </span>
-                <span className="font-mono text-sm text-text-muted">{Math.round((present / marked.length) * 100)}%</span>
+                <span className="tabular-nums text-sm text-text-muted">{Math.round((present / marked.length) * 100)}%</span>
               </div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-danger-bg" aria-hidden="true">
                 <div className="h-full rounded-full bg-success-text" style={{ width: `${(present / marked.length) * 100}%` }} />
@@ -403,6 +403,7 @@ export default function StudentsPage() {
   const list = (
     <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-7">
       <AdminPageHeader
+        eyebrow="People"
         title="Students"
         subtitle="Student records, their subjects and exams"
         actions={
@@ -505,8 +506,8 @@ export default function StudentsPage() {
                       </span>
                     </td>
                     <td className={td}>{programs.get(s.programId)?.code ?? '—'}</td>
-                    <td className={cn(td, 'whitespace-nowrap font-mono text-xs')}>{batchLabel(batches.get(s.batchId))}</td>
-                    <td className={cn(td, 'font-mono')}>{s.subjectCount ?? '—'}</td>
+                    <td className={cn(td, 'whitespace-nowrap tabular-nums text-xs')}>{batchLabel(batches.get(s.batchId))}</td>
+                    <td className={cn(td, 'tabular-nums')}>{s.subjectCount ?? '—'}</td>
                     <td className={td}>
                       <StatusChip status={peopleStatus(s)} />
                     </td>

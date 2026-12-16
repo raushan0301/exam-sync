@@ -248,10 +248,10 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
       ) : session.rooms.length === 0 ? (
         <EmptyState title="No rooms yet" description="Invigilators are assigned per room once rooms are allocated." />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-surface">
+        <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
           <div
             className={cn(
-              'hidden gap-4 border-b border-border bg-neutral-50 px-4 py-2.5 text-[12px] font-semibold uppercase tracking-wide text-text-muted 2xl:grid',
+              'hidden gap-4 border-b border-border bg-neutral-50 px-4 py-2.5 text-2xs font-semibold uppercase tracking-wide text-text-muted 2xl:grid',
               ROW_GRID,
             )}
             aria-hidden="true"
@@ -515,7 +515,7 @@ export function InvigilatorPanel({ session, readOnly = false }: InvigilatorPanel
 function Avatar({ name }: { name: string }) {
   return (
     <span
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-700 text-[12px] font-semibold text-white"
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-700 text-2xs font-semibold text-white"
       aria-hidden="true"
     >
       {initials(name)}
@@ -550,7 +550,7 @@ function RoomRow({
       data-testid={`invigilator-room-${room.id}`}
     >
       <div className="min-w-0">
-        <p className="font-mono text-sm font-semibold text-text">{room.roomNumber}</p>
+        <p className="tabular-nums text-sm font-semibold text-text">{room.roomNumber}</p>
         <p className="text-xs text-text-muted">
           {room.building} · {floorLabel(room.floor)}
         </p>
@@ -560,7 +560,7 @@ function RoomRow({
           </Badge>
         )}
       </div>
-      <p className="self-center font-mono text-xs text-text-muted">{room.capacity} seats</p>
+      <p className="self-center tabular-nums text-xs text-text-muted">{room.capacity} seats</p>
       <div className="min-w-0 self-center">
         {invigilators.length === 0 ? (
           <div className={PERSON_GRID}>

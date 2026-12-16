@@ -242,7 +242,7 @@ export default function RoomsPage() {
         </Box>
       ) : view === 'table' ? (
         <Box className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[1000px]">
               <thead className="border-b border-border bg-neutral-50">
                 <tr>
@@ -263,23 +263,23 @@ export default function RoomsPage() {
                 {items.map((r) => (
                   <tr key={r.id} className="cursor-pointer hover:bg-neutral-50" onClick={() => router.push(`/admin/rooms/${r.id}`)} data-testid="room-row">
                     <td className={cn(td, 'py-4')}>
-                      <Link href={`/admin/rooms/${r.id}`} className="font-mono text-base font-semibold text-text hover:underline" onClick={(e) => e.stopPropagation()}>
+                      <Link href={`/admin/rooms/${r.id}`} className="tabular-nums text-base font-semibold text-text hover:underline" onClick={(e) => e.stopPropagation()}>
                         {r.roomNumber}
                       </Link>
                     </td>
                     <td className={td}>{r.building}</td>
                     <td className={cn(td, 'whitespace-nowrap')}>{floorLabel(r.floor)}</td>
                     <td className={cn(td, 'whitespace-nowrap')}>{r.capacity} seats</td>
-                    <td className={cn(td, 'font-mono')}>
+                    <td className={cn(td, 'tabular-nums')}>
                       {r.rows} × {r.columns}
                     </td>
                     <td className={td}>
                       {(r.accessibleSeats ?? 0) > 0 ? (
-                        <span className="inline-flex items-center gap-1 font-mono" aria-label={`${r.accessibleSeats} accessible seats`}>
+                        <span className="inline-flex items-center gap-1 tabular-nums" aria-label={`${r.accessibleSeats} accessible seats`}>
                           <Accessibility size={14} aria-hidden="true" /> {r.accessibleSeats}
                         </span>
                       ) : (
-                        <span className="font-mono text-text-muted">0</span>
+                        <span className="tabular-nums text-text-muted">0</span>
                       )}
                     </td>
                     <td className={td}>
@@ -301,7 +301,7 @@ export default function RoomsPage() {
             <li key={r.id}>
               <Box className="flex h-full flex-col gap-3 p-4">
                 <div className="flex items-start justify-between gap-2">
-                  <Link href={`/admin/rooms/${r.id}`} className="font-mono text-lg font-semibold text-text hover:underline">
+                  <Link href={`/admin/rooms/${r.id}`} className="tabular-nums text-lg font-semibold text-text hover:underline">
                     {r.roomNumber}
                   </Link>
                   <RowMenu room={r} onEdit={() => openEdit(r)} onStatus={(to) => setStatusChange({ room: r, to })} />
@@ -311,12 +311,12 @@ export default function RoomsPage() {
                 </p>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
                   <StatusChip status={r.status} />
-                  <span className="font-mono text-text">{r.capacity} seats</span>
-                  <span className="font-mono text-text-muted">
+                  <span className="tabular-nums text-text">{r.capacity} seats</span>
+                  <span className="tabular-nums text-text-muted">
                     {r.rows} × {r.columns}
                   </span>
                   {(r.accessibleSeats ?? 0) > 0 && (
-                    <span className="inline-flex items-center gap-1 font-mono text-text">
+                    <span className="inline-flex items-center gap-1 tabular-nums text-text">
                       <Accessibility size={13} aria-hidden="true" /> {r.accessibleSeats}
                     </span>
                   )}

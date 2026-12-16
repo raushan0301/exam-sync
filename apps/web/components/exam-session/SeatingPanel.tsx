@@ -287,13 +287,13 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
         <SectionCard
           title="Seating strategy"
           aside={
-            <span className="rounded bg-info-bg px-2 py-1 text-xs font-medium text-info-text">
+            <span className="text-sm text-text-muted">
               {readyCount} of {session.rooms.length} plan{session.rooms.length === 1 ? '' : 's'} validated
             </span>
           }
         >
           <div className="flex flex-col gap-4">
-            <p className="-mt-2 text-xs text-text-muted">
+            <p className="-mt-3 text-sm text-text-muted">
               Choose how students{subjectNames.length > 1 ? ` from ${subjectNames.join(' and ')}` : ''} are arranged across the approved rooms.
               {finalizedCount > 0 && ` ${finalizedCount} of ${session.rooms.length} rooms are finalized and stay as they are.`}
             </p>
@@ -414,7 +414,7 @@ export function SeatingPanel({ session, readOnly = false, paused = false, onRequ
                   on ? 'border-primary-600 font-semibold text-text' : 'border-transparent text-text-muted hover:text-text',
                 )}
               >
-                <span className="font-mono">{room.roomNumber}</span>
+                <span className="tabular-nums">{room.roomNumber}</span>
                 <HeaderChip tone={chip.tone}>
                   {status === 'FINALIZED' && <Lock size={11} className="mr-1" aria-hidden="true" />}
                   {chip.label}
@@ -662,7 +662,7 @@ function RoomSeatingCard({
       <section aria-label={`Room ${room.roomNumber} seat map`} className="min-w-0 rounded-xl border border-border bg-surface p-4 shadow-sm">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="font-mono text-base font-semibold text-text">Room {room.roomNumber}</h3>
+            <h3 className="tabular-nums text-base font-semibold text-text">Room {room.roomNumber}</h3>
             <p className="text-xs text-text-muted">
               {room.building} · Floor {room.floor} · {studentsHere} students allocated
               {activeSeats > 0 ? ` · ${activeSeats} seats` : ''}
@@ -752,7 +752,7 @@ function RoomSeatingCard({
 
       {/* Right: generate controls before a plan exists, validation + actions after. */}
       <aside
-        className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-4 shadow-sm"
+        className="flex flex-col gap-4 rounded-xl border border-border bg-surface p-5 shadow-sm"
         aria-label={`Room ${room.roomNumber} validation`}
       >
         {!plan && !planId && !currentPlanQuery.isLoading && readOnly && (
@@ -763,16 +763,16 @@ function RoomSeatingCard({
         )}
         {!plan && !planId && !currentPlanQuery.isLoading && !readOnly && (
           <>
-            <h3 className="border-b border-border pb-3 text-lg font-semibold text-text">Generate this room</h3>
+            <h3 className="text-lg font-semibold text-text">Generate this room</h3>
             {generateForm}
           </>
         )}
 
         {plan && (
           <>
-            <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-lg font-semibold text-text">Validation</h3>
-              <span className={cn('font-mono text-xs font-semibold', hardViolations.length ? 'text-danger-text' : 'text-success-text')}>
+              <span className={cn('tabular-nums text-xs font-semibold', hardViolations.length ? 'text-danger-text' : 'text-success-text')}>
                 {hardViolations.length} blocker{hardViolations.length === 1 ? '' : 's'}
               </span>
             </div>
@@ -781,7 +781,7 @@ function RoomSeatingCard({
               Strategy: <span className="font-medium text-text">{strategyLabel(plan.strategy)}</span>
             </p>
             {plan.sharedSeating && (
-              <p className="flex items-start gap-2 rounded-md border border-info-border bg-info-bg px-3 py-2 text-xs text-info-text" data-testid="shared-seating-note">
+              <p className="flex items-start gap-2 text-xs text-text-muted" data-testid="shared-seating-note">
                 <Users size={14} className="mt-px shrink-0" aria-hidden="true" />
                 <span>
                   {plan.sharedSeating === 'TOGETHER'
@@ -801,7 +801,7 @@ function RoomSeatingCard({
               </Alert>
             )}
 
-            <div className="flex items-center gap-3 rounded-lg border border-border bg-neutral-50 p-3">
+            <div className="flex items-start gap-3">
               <ScoreRing percent={scorePercent} />
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-text">Soft constraint score {scorePercent != null ? `${scorePercent}/100` : '—'}</p>
@@ -858,7 +858,7 @@ function RoomSeatingCard({
             </ConstraintGroup>
 
             {plan.status === 'VALIDATED' && diagonalNotes.length > 0 && (
-              <p className="flex items-start gap-2 rounded-md border border-border bg-neutral-50 px-3 py-2 text-xs text-text-muted" data-testid="diagonal-note">
+              <p className="flex items-start gap-2 text-xs text-text-muted" data-testid="diagonal-note">
                 <Info size={14} className="mt-px shrink-0" aria-hidden="true" />
                 <span>
                   <span className="font-medium text-text">
@@ -896,7 +896,7 @@ function RoomSeatingCard({
             ) : (
               <div className="flex flex-col gap-2 border-t border-border pt-3">
                 {plan.status === 'FINALIZED' && (
-                  <p className="flex items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-xs text-text-muted">
+                  <p className="flex items-center gap-2 text-xs text-text-muted">
                     <Lock size={14} aria-hidden="true" />
                     Finalized — the seat map is locked and students can see their seat.
                   </p>
@@ -1018,7 +1018,7 @@ function isNeighbourViolation(v: unknown): boolean {
 function ConstraintGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <p className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">{title}</p>
+      <p className="text-2xs font-semibold uppercase tracking-wide text-text-muted">{title}</p>
       {children}
     </div>
   );
@@ -1028,8 +1028,8 @@ function ConstraintLine({ tone, icon, children }: { tone: 'success'; icon: React
   return (
     <p
       className={cn(
-        'flex items-center gap-2 rounded-md border px-3 py-2 text-xs font-medium',
-        tone === 'success' && 'border-success-border bg-success-bg text-success-text',
+        'flex items-center gap-2 text-sm',
+        tone === 'success' && 'text-success-text',
       )}
     >
       {icon}

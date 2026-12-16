@@ -12,7 +12,7 @@ const COLOR_CLASSES: Record<AlertColor, string> = {
   success: 'bg-success-bg border-success-border text-success-text',
   warning: 'bg-warning-bg border-warning-border text-warning-text',
   danger: 'bg-danger-bg border-danger-border text-danger-text',
-  info: 'bg-info-bg border-info-border text-info-text',
+  info: 'bg-neutral-100 border-transparent text-text',
   neutral: 'bg-statusneutral-bg border-statusneutral-border text-statusneutral-text',
 };
 

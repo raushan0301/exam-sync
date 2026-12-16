@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Ban, CheckCircle2, CircleDot, Hourglass, PauseCircle, PenLine, Undo2, X, XCircle, type LucideIcon } from 'lucide-react';
 import { cn } from '@/components/ui/utils';
 import { Chip, type ChipTone } from '@/components/student/StudentBits';
+import { PageHeader, type PageHeaderProps } from '@/components/ui/PageHeader';
 
 export { Chip, CodeChip } from '@/components/student/StudentBits';
 export type { ChipTone } from '@/components/student/StudentBits';
@@ -60,7 +61,7 @@ export function Avatar({ name, size = 'md', tone = 'dark' }: { name: string | nu
       aria-hidden="true"
       className={cn(
         'flex shrink-0 items-center justify-center rounded-full font-semibold',
-        size === 'sm' && 'h-8 w-8 text-[12px]',
+        size === 'sm' && 'h-8 w-8 text-2xs',
         size === 'md' && 'h-9 w-9 text-xs',
         size === 'lg' && 'h-12 w-12 text-base',
         tone === 'dark' ? 'bg-primary-900 text-white' : 'bg-primary-50 text-primary-800',
@@ -73,37 +74,11 @@ export function Avatar({ name, size = 'md', tone = 'dark' }: { name: string | nu
 
 /** Uppercase field / section label. */
 export function Label({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cn('text-[12px] font-semibold uppercase tracking-[0.06em] text-text-muted', className)}>{children}</p>;
+  return <p className={cn('text-2xs font-semibold uppercase tracking-[0.06em] text-text-muted', className)}>{children}</p>;
 }
 
-export function AdminPageHeader({
-  title,
-  count,
-  subtitle,
-  actions,
-  aside,
-  className,
-}: {
-  title: ReactNode;
-  count?: ReactNode;
-  subtitle?: ReactNode;
-  actions?: ReactNode;
-  aside?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div className={cn('flex flex-wrap items-start justify-between gap-3', className)}>
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <h1 className="text-2xl font-semibold leading-tight text-text md:text-[28px]">{title}</h1>
-          {count != null && <span className="text-lg font-medium text-text-muted">· {count}</span>}
-          {aside}
-        </div>
-        {subtitle && <div className="mt-1 text-sm text-text-muted">{subtitle}</div>}
-      </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-    </div>
-  );
+export function AdminPageHeader({ eyebrow = 'Exam cell', ...props }: PageHeaderProps) {
+  return <PageHeader eyebrow={eyebrow} {...props} />;
 }
 
 export interface UnderlineTab<T extends string> {
@@ -145,7 +120,7 @@ export function UnderlineTabs<T extends string>({
           >
             {t.label}
             {t.count != null && (
-              <span className={cn('rounded px-1.5 py-px text-[12px] font-semibold', CHIP_TONES[t.tone ?? 'neutral'])}>{t.count}</span>
+              <span className={cn('rounded px-1.5 py-px text-2xs font-semibold', CHIP_TONES[t.tone ?? 'neutral'])}>{t.count}</span>
             )}
           </button>
         );
@@ -191,7 +166,7 @@ export function FilterPill({
       {count != null && (
         <span
           className={cn(
-            'flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[12px] font-semibold',
+            'flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-2xs font-semibold',
             tone === 'danger' ? 'bg-danger-text text-white' : active ? 'bg-primary-900 text-white' : CHIP_TONES[tone],
           )}
         >
@@ -372,14 +347,14 @@ export function Panel({
 /** Bordered white card used for list tables and panel sections. */
 export function Box({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) {
   return (
-    <div className={cn('rounded-lg border border-border bg-surface', className)} data-testid={testId}>
+    <div className={cn('rounded-xl border border-border bg-surface shadow-card', className)} data-testid={testId}>
       {children}
     </div>
   );
 }
 
 /** Table header cell classes, shared so every admin table reads the same. */
-export const th = 'px-4 py-2.5 text-left text-[12px] font-semibold uppercase tracking-[0.06em] text-text-muted';
+export const th = 'px-4 py-2.5 text-left text-2xs font-semibold uppercase tracking-[0.06em] text-text-muted';
 export const td = 'px-4 py-3 align-middle text-sm text-text';
 
 type StatusMeta = { tone: ChipTone; label: string; Icon: LucideIcon };
@@ -439,7 +414,7 @@ export function SeverityChip({ severity }: { severity: string }) {
 
 /** Mono "A-101 · B4" style tag. */
 export function MonoTag({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cn('inline-flex items-center rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-xs text-text', className)}>{children}</span>;
+  return <span className={cn('inline-flex items-center rounded bg-neutral-100 px-1.5 py-0.5 tabular-nums text-xs text-text', className)}>{children}</span>;
 }
 
 /** Key/value grid used in panels. */
@@ -448,7 +423,7 @@ export function Facts({ items, cols = 2 }: { items: { label: string; value: Reac
     <dl className={cn('grid gap-x-6 gap-y-4', cols === 3 ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2')}>
       {items.map((it) => (
         <div key={it.label} className="min-w-0">
-          <dt className="text-[12px] font-semibold uppercase tracking-[0.06em] text-text-muted">{it.label}</dt>
+          <dt className="text-2xs font-semibold uppercase tracking-[0.06em] text-text-muted">{it.label}</dt>
           <dd className="mt-1 break-words text-sm text-text">{it.value}</dd>
         </div>
       ))}

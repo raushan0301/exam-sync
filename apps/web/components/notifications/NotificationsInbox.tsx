@@ -5,7 +5,6 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   Armchair,
-  ArrowLeft,
   Ban,
   Bell,
   BellOff,
@@ -36,6 +35,7 @@ import {
   type NotificationTone,
 } from '@/lib/notification-meta';
 import type { Notification } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 type StudentFilter = keyof typeof STUDENT_FILTER_EVENTS;
 type Tab = 'ALL' | 'UNREAD' | Exclude<NotificationCategory, 'OTHER'> | StudentFilter;
@@ -289,16 +289,7 @@ export function NotificationsInbox({ role = 'FACULTY' }: { role?: InboxRole }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border pb-4">
-        <div>
-          <Link href={DASHBOARD_HREF[role]} className="inline-flex items-center gap-1 text-xs font-medium text-text-muted hover:text-text">
-            <ArrowLeft size={14} aria-hidden="true" />
-            Dashboard
-          </Link>
-          <h1 className="mt-1 text-xl font-semibold text-text">Notifications</h1>
-        </div>
-        {markAllButton}
-      </header>
+      <PageHeader back={{ href: DASHBOARD_HREF[role], label: 'Dashboard' }} title="Notifications" actions={markAllButton} />
 
       <div role="tablist" aria-label="Notification categories" className="flex gap-1 overflow-x-auto border-b border-border">
         {tabs.map((t) => (

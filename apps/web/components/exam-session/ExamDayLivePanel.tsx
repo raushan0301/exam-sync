@@ -77,7 +77,7 @@ export function ExamDayLivePanel({ session, readOnly, onStart, onComplete, start
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-semibold text-text">{running ? 'Exam day — live' : 'Exam day — before start'}</h2>
-          <span className="inline-flex items-center gap-1.5 rounded border border-border bg-neutral-50 px-2 py-1 font-mono text-xs text-text">
+          <span className="inline-flex items-center gap-1.5 rounded border border-border bg-neutral-50 px-2 py-1 tabular-nums text-xs text-text">
             <Clock size={13} aria-hidden="true" />
             {formatTimeRange(session.startTime, session.endTime)}
           </span>
@@ -98,7 +98,7 @@ export function ExamDayLivePanel({ session, readOnly, onStart, onComplete, start
               aria-live="off"
               data-testid="exam-countdown"
               className={cn(
-                'inline-flex h-9 items-center gap-2 rounded-md px-3 font-mono text-sm font-semibold',
+                'inline-flex h-9 items-center gap-2 rounded-md px-3 tabular-nums text-sm font-semibold',
                 countdown.tone === 'dark' && 'bg-primary-900 text-white',
                 countdown.tone === 'warning' && 'border border-warning-border bg-warning-bg text-warning-text',
                 countdown.tone === 'muted' && 'border border-border bg-neutral-50 text-text',
@@ -181,8 +181,8 @@ function Totals({ totals }: { totals: LiveAttendanceCounts }) {
     >
       {cells.map((c) => (
         <div key={c.label}>
-          <dt className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">{c.label}</dt>
-          <dd className={cn('font-mono text-2xl font-semibold', c.className)}>
+          <dt className="text-2xs font-semibold uppercase tracking-wide text-text-muted">{c.label}</dt>
+          <dd className={cn('tabular-nums text-2xl font-semibold', c.className)}>
             {c.value}
             {c.suffix && <span className="text-text">{c.suffix}</span>}
           </dd>
@@ -231,7 +231,7 @@ function RoomCard({ room, running, href }: { room: LiveRoom; running: boolean; h
   return (
     <li className="rounded-xl border border-border bg-surface p-4 shadow-sm" data-testid={`live-room-${room.roomId}`}>
       <div className="flex flex-wrap items-center gap-3">
-        <span className="rounded-md bg-primary-50 px-2 py-1 font-mono text-sm font-semibold text-primary-800">{room.roomNumber}</span>
+        <span className="rounded-md bg-primary-50 px-2 py-1 tabular-nums text-sm font-semibold text-primary-800">{room.roomNumber}</span>
         <span className="min-w-0 flex-1 truncate text-sm text-text">
           <span className="text-text-muted">Invigilator: </span>
           {lead ? (
@@ -279,7 +279,7 @@ function RoomCard({ room, running, href }: { room: LiveRoom; running: boolean; h
         <span className="h-full bg-warning-text" style={{ width: pct(room.late) }} />
         <span className="h-full bg-info-text" style={{ width: pct(room.other) }} />
       </div>
-      <p className="mt-2 font-mono text-xs text-text-muted" data-testid="room-attendance-line">
+      <p className="mt-2 tabular-nums text-xs text-text-muted" data-testid="room-attendance-line">
         {running ? (
           <>
             Present {room.present} · Absent {room.absent}
@@ -330,15 +330,15 @@ function IncidentFeed({
           {incidents.map((i) => (
             <li key={i.id} className="rounded-lg border border-border bg-neutral-50 p-3 text-sm">
               <div className="flex items-start justify-between gap-2">
-                <span className={cn('rounded px-1.5 py-0.5 text-[12px] font-semibold', SEVERITY[i.severity].className)}>
+                <span className={cn('rounded px-1.5 py-0.5 text-2xs font-semibold', SEVERITY[i.severity].className)}>
                   {SEVERITY[i.severity].label} · {typeLabel(i.type)}
                 </span>
-                <time className="shrink-0 font-mono text-xs text-text-muted" dateTime={i.createdAt}>
+                <time className="shrink-0 tabular-nums text-xs text-text-muted" dateTime={i.createdAt}>
                   {clock(i.createdAt)}
                 </time>
               </div>
               {(i.studentLabel || i.roomNumber) && (
-                <p className="mt-2 font-mono text-xs text-text">
+                <p className="mt-2 tabular-nums text-xs text-text">
                   {i.studentLabel && <span className="font-semibold">{i.studentLabel}</span>}
                   {i.studentLabel && i.roomNumber && ' · '}
                   {i.roomNumber && `Room ${i.roomNumber}${i.seatLabel ? ` · ${seatNameFromLabel(i.seatLabel)}` : ''}`}

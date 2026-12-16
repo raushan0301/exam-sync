@@ -60,7 +60,7 @@ export interface AttendanceSeatGridProps {
  * marked), the roll number and the student's name. Tapping an occupied tile switches Present ↔ Absent. A search dims the other tiles.
  */
 export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenByOthers, search, onSeatClick }: AttendanceSeatGridProps) {
-  const tile = 'flex h-full w-full flex-col justify-between rounded-md border px-1.5 py-1 text-left font-mono text-[12px] leading-tight';
+  const tile = 'flex h-full w-full flex-col justify-between rounded-md border px-1.5 py-1 text-left tabular-nums text-2xs leading-tight';
   return (
     <SeatGrid
       seats={seats}
@@ -80,7 +80,7 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
               title={`${name} — used by ${takenBy}`}
               className={`${tile.replace('justify-between', 'justify-center')} border-dashed border-neutral-400 bg-neutral-200 text-text-subtle`}
             >
-              <span className="line-clamp-2 font-sans text-[11px]">{takenBy}</span>
+              <span className="line-clamp-2 font-sans text-2xs">{takenBy}</span>
             </div>
           );
         }
@@ -92,7 +92,7 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
               title={`${name}, empty`}
               className={`${tile.replace('justify-between', 'justify-center')} items-center border-dashed border-neutral-300 bg-surface text-text-subtle`}
             >
-              <span className="font-sans text-[11px]">Empty</span>
+              <span className="font-sans text-2xs">Empty</span>
             </div>
           );
         }
@@ -117,7 +117,7 @@ export function AttendanceSeatGrid({ seats, assignmentBySeatId, statusOf, takenB
               <span className="truncate">{a.student.rollNumber}</span>
               <Icon size={13} className="shrink-0" aria-hidden="true" />
             </span>
-            <span className="truncate font-sans text-[11px] opacity-80" data-testid="seat-student-name">
+            <span className="truncate font-sans text-2xs opacity-80" data-testid="seat-student-name">
               {a.student.name}
             </span>
           </button>
@@ -149,7 +149,7 @@ export function AttendanceList({ rows, statusOf, onSet }: AttendanceListProps) {
           <li key={a.seatId} className="flex items-center gap-3 px-3 py-2" data-testid="attendance-row">
             <span className="w-16 shrink-0 whitespace-pre-line text-xs font-semibold leading-tight text-text">{seatNameFromLabel(seatLabel).replace(' · ', '\n')}</span>
             <span
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[12px] font-semibold text-text-muted"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-2xs font-semibold text-text-muted"
               aria-hidden="true"
             >
               {initials(a.student.name)}
@@ -172,7 +172,7 @@ export function AttendanceList({ rows, statusOf, onSet }: AttendanceListProps) {
                     aria-label={`${STATUS_LABEL[s]}: ${a.student.name}`}
                     onClick={() => !on && onSet(a, s)}
                     className={cn(
-                      'h-11 w-11 rounded-md border font-mono text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
+                      'h-11 w-11 rounded-md border tabular-nums text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
                       on
                         ? s === 'PRESENT'
                           ? 'border-success-text bg-success-text text-white'

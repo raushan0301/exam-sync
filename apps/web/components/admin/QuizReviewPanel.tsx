@@ -78,7 +78,7 @@ function History({ entries }: { entries: QuizApprovalHistoryEntry[] }) {
                 {h.actorName && h.action !== 'REJECTED' && h.action !== 'SUBMITTED' ? <span className="text-text-muted"> by {h.actorName}</span> : null}
               </span>
             </span>
-            <span className="shrink-0 font-mono text-xs text-text-muted">{stamp(h.createdAt)}</span>
+            <span className="shrink-0 tabular-nums text-xs text-text-muted">{stamp(h.createdAt)}</span>
           </li>
         );
       })}
@@ -218,7 +218,7 @@ export function QuizReviewPanel({ quizId, row, onClose, onDone }: { quizId: stri
                 {
                   label: 'Students & batches',
                   value: (
-                    <span className="font-mono">
+                    <span className="tabular-nums">
                       {quiz.studentCount ?? '—'}
                       {row?.batchLabels?.length ? ` · ${row.batchLabels.join(', ')}` : ''}
                     </span>
@@ -226,13 +226,13 @@ export function QuizReviewPanel({ quizId, row, onClose, onDone }: { quizId: stri
                 },
                 {
                   label: 'Preferred slot',
-                  value: <span className="font-mono">{quiz.preferredDate ? `${longDate(quiz.preferredDate)} · ${hhmm(quiz.preferredTime)}` : '—'}</span>,
+                  value: <span className="tabular-nums">{quiz.preferredDate ? `${longDate(quiz.preferredDate)} · ${hhmm(quiz.preferredTime)}` : '—'}</span>,
                 },
                 {
                   label: 'Preferred room(s)',
-                  value: requested.length ? <span className="font-mono">{requested.map((r) => `${r.roomNumber} (${r.capacity})`).join(', ')}</span> : '—',
+                  value: requested.length ? <span className="tabular-nums">{requested.map((r) => `${r.roomNumber} (${r.capacity})`).join(', ')}</span> : '—',
                 },
-                { label: 'Backup room', value: backup ? <span className="font-mono">{`${backup.roomNumber} (${backup.capacity})`}</span> : '—' },
+                { label: 'Backup room', value: backup ? <span className="tabular-nums">{`${backup.roomNumber} (${backup.capacity})`}</span> : '—' },
               ]}
             />
           </Box>

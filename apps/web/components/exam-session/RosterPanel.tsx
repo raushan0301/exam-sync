@@ -318,7 +318,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
         </Alert>
       )}
 
-      <div className="overflow-hidden rounded-lg border border-border bg-surface">
+      <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
           <div className="relative">
             <SearchIcon size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted" aria-hidden="true" />
@@ -347,7 +347,7 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
                   }`}
                 >
                   {v.label}
-                  {n !== undefined && <span className="font-mono"> {n}</span>}
+                  {n !== undefined && <span className="tabular-nums"> {n}</span>}
                 </button>
               );
             })}
@@ -518,11 +518,11 @@ export function RosterPanel({ session, readOnly = false }: RosterPanelProps) {
                           <span className="truncate">{e.quizTitle}</span>
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-primary-800">
+                      <td className="whitespace-nowrap px-3 py-3 tabular-nums text-xs text-primary-800">
                         {e.seat ? (
                           <>
                             {e.seat.room} · {seatNameFromLabel(e.seat.seatLabel)}
-                            {!e.seat.finalized && <span className="ml-1.5 font-sans text-[12px] text-text-subtle">(draft)</span>}
+                            {!e.seat.finalized && <span className="ml-1.5 font-sans text-2xs text-text-subtle">(draft)</span>}
                           </>
                         ) : (
                           <span className="text-text-subtle">—</span>

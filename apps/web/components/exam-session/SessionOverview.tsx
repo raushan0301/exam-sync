@@ -73,9 +73,9 @@ function KpiTile({
   tone?: 'muted' | 'warning' | 'success';
 }) {
   return (
-    <div className="rounded-lg border border-border bg-surface p-5 shadow-card">
+    <div className="rounded-xl border border-border bg-surface p-5 shadow-card">
       <p className="text-xs font-semibold uppercase tracking-wide text-text-muted">{label}</p>
-      <p className="mt-2 font-mono text-3xl font-semibold text-text">{value}</p>
+      <p className="mt-2 tabular-nums text-3xl font-semibold text-text">{value}</p>
       <p
         className={cn(
           'mt-1 text-xs',
@@ -200,12 +200,12 @@ export function SessionOverview({ session, overview, facts, pendingRoomRequest }
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
-        <section className="rounded-lg border border-border bg-surface p-5 shadow-card" aria-labelledby="readiness-heading">
-          <div className="flex items-baseline justify-between border-b border-border pb-3">
+        <section className="rounded-xl border border-border bg-surface p-5 shadow-card" aria-labelledby="readiness-heading">
+          <div className="flex items-baseline justify-between pb-1">
             <h3 id="readiness-heading" className="text-base font-semibold text-text">
               Session readiness
             </h3>
-            <span className="font-mono text-xs text-text-muted">{doneCount}/6 complete</span>
+            <span className="tabular-nums text-xs text-text-muted">{doneCount}/6 complete</span>
           </div>
           <ul>
             <ReadinessItem
@@ -266,8 +266,8 @@ export function SessionOverview({ session, overview, facts, pendingRoomRequest }
           </ul>
         </section>
 
-        <section className="rounded-lg border border-border bg-surface p-5 shadow-card" aria-labelledby="activity-heading">
-          <div className="flex items-baseline justify-between border-b border-border pb-3">
+        <section className="rounded-xl border border-border bg-surface p-5 shadow-card" aria-labelledby="activity-heading">
+          <div className="flex items-baseline justify-between pb-1">
             <h3 id="activity-heading" className="text-base font-semibold text-text">
               Activity timeline
             </h3>
@@ -287,7 +287,7 @@ export function SessionOverview({ session, overview, facts, pendingRoomRequest }
                       <p className="text-sm text-text">
                         <span className="font-semibold">{a.actorName}</span> {a.summary}.
                       </p>
-                      <p className="mt-0.5 font-mono text-xs text-text-muted">{activityTime(a.at)}</p>
+                      <p className="mt-0.5 tabular-nums text-xs text-text-muted">{activityTime(a.at)}</p>
                     </div>
                   </li>
                 ))}

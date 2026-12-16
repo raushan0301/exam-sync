@@ -9,6 +9,7 @@ import { useQuizzes } from '@/lib/queries/useQuizzes';
 import { useMoveQuizHistory } from '@/lib/mutations/useQuizMutations';
 import { mapError } from '@/lib/error-mapping';
 import type { Quiz, QuizStatus } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 type Tab = 'ALL' | QuizStatus;
 
@@ -51,13 +52,13 @@ const quizTypeLabel = (t: string | null) => (t ? (QUIZ_TYPE_LABEL[t] ?? t.charAt
 
 function FilterSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[] }) {
   return (
-    <label className="relative">
+    <label className="relative min-w-0 max-w-full">
       <span className="sr-only">{label}</span>
       <select
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-9 rounded-md border border-border bg-surface pl-3 pr-8 text-sm text-text focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+        className="h-9 max-w-full rounded-md border border-border bg-surface pl-3 pr-8 text-sm text-text focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
       >
         <option value="">{label}: All</option>
         {options.map((o) => (
@@ -154,7 +155,7 @@ function QuizTable({ rows, label }: { rows: Quiz[]; label: string }) {
                   <span className="font-mono text-text">{x.subject?.code ?? '—'}</span>
                   {x.subject?.name && <p className="text-xs text-text-muted">{x.subject.name}</p>}
                 </td>
-                <td className="px-4 py-3 align-top font-mono text-text-muted">
+                <td className="px-4 py-3 align-top tabular-nums text-text-muted">
                   {x.academicYear} · Sem {x.semester}
                 </td>
                 <td className="px-4 py-3 align-top">
@@ -166,7 +167,7 @@ function QuizTable({ rows, label }: { rows: Quiz[]; label: string }) {
                     >
                       {x.examSession.name ?? 'Exam session'}
                       {x.examSession.sessionDate && (
-                        <span className="block font-mono text-xs font-normal text-text-muted">
+                        <span className="block tabular-nums text-xs font-normal text-text-muted">
                           {[sessionDay(x.examSession.sessionDate), SESSION_STATE[x.examSession.status]].filter(Boolean).join(' · ')}
                         </span>
                       )}
@@ -275,13 +276,7 @@ export default function FacultyQuizzesPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-text">My Quizzes</h1>
-          <p className="mt-1 text-sm text-text-muted">Create quizzes for the subjects you teach and send them for approval.</p>
-        </div>
-        {newQuiz}
-      </header>
+      <PageHeader eyebrow="Faculty" title="My Quizzes" subtitle="Create quizzes for the subjects you teach and send them for approval." actions={newQuiz} />
 
       <section aria-label="Quizzes" className="rounded-xl border border-border bg-surface shadow-sm">
         <div role="tablist" aria-label="Quiz status" className="flex gap-1 overflow-x-auto border-b border-border px-4">
@@ -298,7 +293,7 @@ export default function FacultyQuizzesPage() {
               )}
             >
               {t.label}
-              <span className={cn('rounded px-1.5 font-mono text-xs', t.chip)}>{isLoading ? '–' : counts(t.value)}</span>
+              <span className={cn('rounded px-1.5 tabular-nums text-xs', t.chip)}>{isLoading ? '–' : counts(t.value)}</span>
             </button>
           ))}
         </div>
@@ -365,7 +360,7 @@ export default function FacultyQuizzesPage() {
             <div>
               <h2 id="quiz-history" className="flex items-center gap-2 text-base font-semibold text-text">
                 History
-                <span className="rounded bg-neutral-100 px-1.5 font-mono text-xs font-medium text-text-muted">{history.length}</span>
+                <span className="rounded bg-neutral-100 px-1.5 tabular-nums text-xs font-medium text-text-muted">{history.length}</span>
               </h2>
               <p className="text-xs text-text-muted">Suspended quizzes, rejected ones you moved here, and quizzes whose exam is over</p>
             </div>

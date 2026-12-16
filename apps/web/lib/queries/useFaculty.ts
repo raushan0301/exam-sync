@@ -48,11 +48,11 @@ export function useFaculty(params: UseFacultyParams = {}) {
  * Assignments" can learn their own faculty id to call their own
  * faculty-scoped GETs. 404s for a non-faculty actor.
  */
-export function useMyFaculty() {
+export function useMyFaculty(enabled = true) {
   return useQuery({
     queryKey: ['faculty', 'me'] as const,
     queryFn: () => apiFetch<Faculty>('/faculty/me'),
-    enabled: hasStoredSession(),
+    enabled: hasStoredSession() && enabled,
     staleTime: 5 * 60_000,
     retry: false,
   });

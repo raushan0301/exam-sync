@@ -82,7 +82,7 @@ export function QuizAttachPanel({ session, readOnly = false }: QuizAttachPanelPr
       ) : (
         <ul className="flex flex-col gap-2">
           {session.quizzes.map((quiz) => (
-            <li key={quiz.id} className="flex items-center justify-between rounded border border-border px-3 py-2 text-sm">
+            <li key={quiz.id} className="flex items-center justify-between rounded-lg border border-border bg-surface px-4 py-3 text-sm shadow-card">
               <span className="text-text">{quiz.title}</span>
               {editable && (
                 <Button

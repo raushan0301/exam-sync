@@ -35,7 +35,7 @@ function SeatPosition({ label }: { label: string | null }) {
   const name = seatNameFromLabel(label);
   return (
     <div className="mt-1 text-center" data-testid="next-exam-seat">
-      <span className={n ? 'sr-only' : 'font-mono text-xl font-semibold'}>{name}</span>
+      <span className={n ? 'sr-only' : 'tabular-nums text-xl font-semibold'}>{name}</span>
       {n && (
         <div className="flex justify-center gap-3 sm:gap-5" aria-hidden="true">
           {[
@@ -43,8 +43,8 @@ function SeatPosition({ label }: { label: string | null }) {
             ['Column', n.seat],
           ].map(([what, value]) => (
             <span key={what} className="flex flex-col items-center">
-              <span className="font-mono text-[clamp(1.5rem,8vw,2.25rem)] font-semibold leading-tight">{value}</span>
-              <span className="text-[12px] text-primary-100">{what}</span>
+              <span className="tabular-nums text-[clamp(1.5rem,8vw,2.25rem)] font-semibold leading-tight">{value}</span>
+              <span className="text-2xs text-primary-100">{what}</span>
             </span>
           ))}
         </div>
@@ -63,7 +63,7 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
     <section
       aria-label="Next exam"
       data-testid="next-exam"
-      className={cn('rounded-xl border-2 bg-surface p-4 sm:p-6', denied ? 'border-danger-border' : 'border-primary-900')}
+      className={cn('rounded-2xl border bg-surface p-5 shadow-md sm:p-7', denied ? 'border-danger-border' : 'border-border')}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         {countdown ? (
@@ -83,18 +83,18 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
             <CodeChip code={entry.quiz.subjectCode} />
             {entry.quiz.subjectName}
           </p>
-          <h2 className="mt-2 text-2xl font-semibold leading-tight text-text sm:text-[28px]">{entry.quiz.title}</h2>
-          <p className="mt-1 font-mono text-sm text-text">
+          <h2 className="mt-2 text-2xl font-semibold leading-tight text-text sm:text-3xl">{entry.quiz.title}</h2>
+          <p className="mt-1 tabular-nums text-sm text-text">
             {formatExamDate(entry.sessionDate, 'medium')} · {timeRange(entry)} IST
           </p>
         </div>
 
         {seated ? (
           <div className="grid min-w-0 grow basis-[380px] grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-3">
-            <div className="min-w-0 rounded-lg border border-border bg-neutral-50 px-3 py-3 sm:px-4">
-              <p className="text-[12px] font-semibold uppercase tracking-wide text-text-muted">Room</p>
+            <div className="min-w-0 rounded-lg bg-neutral-100 px-3 py-3 sm:px-4">
+              <p className="text-2xs font-semibold uppercase tracking-wide text-text-muted">Room</p>
               <p
-                className="mt-1 whitespace-nowrap font-mono text-[clamp(1.375rem,8vw,2.25rem)] font-semibold leading-tight text-text"
+                className="mt-1 whitespace-nowrap tabular-nums text-[clamp(1.375rem,8vw,2.25rem)] font-semibold leading-tight text-text"
                 data-testid="next-exam-room"
               >
                 {entry.room!.roomNumber}
@@ -104,7 +104,7 @@ function NextExamHero({ entry, now }: { entry: StudentScheduleEntry; now: number
               </p>
             </div>
             <div className="flex flex-col items-center justify-center rounded-lg bg-primary-900 px-2 py-3 text-white sm:px-4">
-              <p className="text-[12px] font-semibold uppercase tracking-wide text-primary-100">Seat</p>
+              <p className="text-2xs font-semibold uppercase tracking-wide text-primary-100">Seat</p>
               <SeatPosition label={entry.seatLabel} />
             </div>
           </div>
@@ -167,7 +167,7 @@ function UpcomingRow({ entry, now }: { entry: StudentScheduleEntry; now: number 
         href={examHref(entry)}
         data-testid="upcoming-exam"
         className={cn(
-          'flex items-center gap-3 rounded-lg border bg-surface p-3 hover:bg-neutral-50 sm:gap-4 sm:p-4',
+          'flex items-center gap-3 rounded-lg border bg-surface p-3 shadow-card hover:bg-neutral-50 sm:gap-4 sm:p-4',
           denied ? 'border-danger-border' : 'border-border',
         )}
       >
@@ -176,7 +176,7 @@ function UpcomingRow({ entry, now }: { entry: StudentScheduleEntry; now: number 
           <p className="truncate text-sm font-semibold text-text">
             {entry.quiz.subjectCode} · {entry.quiz.title}
           </p>
-          <p className="mt-0.5 font-mono text-xs text-text-muted">
+          <p className="mt-0.5 tabular-nums text-xs text-text-muted">
             {timeRange(entry)}
             {state === 'SEAT_ASSIGNED' && entry.room && (
               <span className="sm:hidden">
@@ -187,7 +187,7 @@ function UpcomingRow({ entry, now }: { entry: StudentScheduleEntry; now: number 
           </p>
         </div>
         {state === 'SEAT_ASSIGNED' && entry.room ? (
-          <span className="hidden shrink-0 font-mono text-sm text-text sm:block">
+          <span className="hidden shrink-0 tabular-nums text-sm text-text sm:block">
             {entry.room.roomNumber} · {seatNameFromLabel(entry.seatLabel)}
           </span>
         ) : (
@@ -208,7 +208,7 @@ function ThisWeek({ upcoming, now }: { upcoming: StudentScheduleEntry[]; now: nu
   });
   const examDays = new Set(upcoming.map((e) => e.sessionDate.slice(0, 10)));
   return (
-    <section className="rounded-lg border border-border bg-surface p-4" aria-label="This week">
+    <section className="rounded-xl border border-border bg-surface p-5 shadow-card" aria-label="This week">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold text-text">This week</h2>
         <span className="text-xs text-text-muted">
@@ -228,8 +228,8 @@ function ThisWeek({ upcoming, now }: { upcoming: StudentScheduleEntry[]; now: nu
               )}
               aria-label={`${d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })}${has ? ', exam' : ''}`}
             >
-              <span className="text-[11px] font-medium">{d.toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}</span>
-              <span className="font-mono text-sm font-semibold">{d.getUTCDate()}</span>
+              <span className="text-2xs font-medium">{d.toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}</span>
+              <span className="tabular-nums text-sm font-semibold">{d.getUTCDate()}</span>
               <span className={cn('mt-0.5 h-1 w-1 rounded-full', has ? (i === 0 ? 'bg-white' : 'bg-primary-800') : 'bg-transparent')} />
             </li>
           );
@@ -243,8 +243,8 @@ function RecentNotifications() {
   const { data, isLoading } = useNotifications({ limit: 3 });
   const items = data?.items ?? [];
   return (
-    <section className="rounded-lg border border-border bg-surface" aria-label="Recent notifications">
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
+    <section className="rounded-xl border border-border bg-surface shadow-card" aria-label="Recent notifications">
+      <div className="flex items-center justify-between px-5 pb-1 pt-4">
         <h2 className="text-sm font-semibold text-text">Recent notifications</h2>
         <Link href="/student/notifications" className="text-xs font-medium text-primary-700 hover:underline">
           View all
@@ -324,7 +324,7 @@ export default function StudentDashboardPage() {
               {next ? (
                 <NextExamHero entry={next} now={now} />
               ) : (
-                <div className="rounded-lg border border-border bg-surface">
+                <div className="rounded-2xl border border-border bg-surface py-6 shadow-card">
                   <EmptyState
                     icon={<CalendarClock size={28} />}
                     title="No exams scheduled"

@@ -18,11 +18,11 @@ export interface SectionCardProps {
 export function SectionCard({ eyebrow, eyebrowTone = 'muted', title, aside, children, className, ...rest }: SectionCardProps) {
   return (
     <section aria-label={rest['aria-label'] ?? title} className={cn('rounded-xl border border-border bg-surface p-5 shadow-sm', className)}>
-      <header className="mb-4 flex items-start justify-between gap-3 border-b border-border pb-3">
+      <header className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           {eyebrow && (
             <p
-              className={cn('text-[12px] font-semibold uppercase tracking-wide', eyebrowTone === 'warning' ? 'text-warning-text' : 'text-text-muted')}
+              className={cn('text-2xs font-semibold uppercase tracking-wide', eyebrowTone === 'warning' ? 'text-warning-text' : 'text-text-muted')}
             >
               {eyebrow}
             </p>

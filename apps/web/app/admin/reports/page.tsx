@@ -98,7 +98,7 @@ export default function AdminReportsPage() {
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5">
       <AdminPageHeader title="Reports" subtitle="Attendance, seating, incident and room reports for an exam session." />
 
-      <p className="flex items-start gap-2 rounded-lg border border-info-text/20 bg-info-bg px-4 py-3 text-sm text-info-text">
+      <p className="flex items-start gap-2 text-sm text-text-muted">
         <Info size={16} className="mt-0.5 shrink-0" aria-hidden="true" />A report can take a little while to build. It appears under Recent reports,
         with a Download link once it is ready.
       </p>

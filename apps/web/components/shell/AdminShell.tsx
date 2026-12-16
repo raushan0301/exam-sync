@@ -23,6 +23,7 @@ import {
 import { cn } from '@/components/ui/utils';
 import { Drawer } from '@/components/ui/Drawer';
 import { NotificationsBell } from '@/components/shell/NotificationsBell';
+import { BrandLink, CountBadge, navItemClass } from '@/components/shell/shell-parts';
 import { useIdentity } from '@/lib/identity/IdentityProvider';
 import { useLogout } from '@/lib/mutations/useLogout';
 import { useNavCounts } from '@/lib/queries/useNavCounts';
@@ -61,19 +62,6 @@ const FULL_BLEED = [
   '/admin/audit-log',
 ];
 
-function Badge({ count, label }: { count: number; label: string }) {
-  if (count <= 0) return null;
-  return (
-    <span
-      role="status"
-      aria-label={`${count} ${label}`}
-      className="ml-auto flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger-text px-1 text-[11px] font-semibold leading-none text-white"
-    >
-      {count > 99 ? '99+' : count}
-    </span>
-  );
-}
-
 function useCount(item: NavLeaf): number {
   const { data: counts } = useNavCounts();
   return item.badgeKey ? (counts?.[item.badgeKey] ?? 0) : 0;
@@ -89,15 +77,11 @@ function SideLink({ item, siblings, nested, onNavigate }: { item: NavLeaf; sibli
       href={item.href ?? '#'}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      className={cn(
-        'flex min-h-[36px] items-center gap-3 rounded-md px-3 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500',
-        nested && 'pl-4',
-        active ? 'bg-primary-50 font-semibold text-primary-800' : 'text-text-muted hover:bg-neutral-100 hover:text-text',
-      )}
+      className={navItemClass(active, cn('min-h-[36px]', nested && 'pl-4'))}
     >
       {Icon && <Icon size={17} aria-hidden="true" />}
       {item.label}
-      <Badge count={count} label={`waiting in ${item.label}`} />
+      <CountBadge count={count} label={`waiting in ${item.label}`} />
     </Link>
   );
 }
@@ -118,10 +102,10 @@ function SideGroup({ group, onNavigate }: { group: NavGroup; onNavigate?: () => 
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex min-h-[32px] w-full items-center gap-2 rounded-md px-3 text-left text-[12px] font-semibold uppercase tracking-[0.08em] text-text-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
+        className="flex min-h-[32px] w-full items-center gap-2 rounded-md px-3 text-left text-2xs font-semibold uppercase tracking-[0.08em] text-text-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500"
       >
         {group.label}
-        {!open && <Badge count={total} label={`waiting in ${group.label}`} />}
+        {!open && <CountBadge count={total} label={`waiting in ${group.label}`} />}
         <span className={cn(open || total <= 0 ? 'ml-auto' : 'ml-1')}>
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
         </span>
@@ -276,7 +260,7 @@ function GlobalSearch() {
             hits.map((hit, i) => (
               <div key={hit.key}>
                 {(i === 0 || hits[i - 1].group !== hit.group) && (
-                  <p className="px-3 pb-1 pt-2 text-[12px] font-semibold uppercase tracking-wide text-text-subtle">{hit.group}</p>
+                  <p className="px-3 pb-1 pt-2 text-2xs font-semibold uppercase tracking-wide text-text-subtle">{hit.group}</p>
                 )}
                 <button
                   type="button"
@@ -287,7 +271,7 @@ function GlobalSearch() {
                   className={cn('flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm', i === cursor ? 'bg-primary-50' : 'hover:bg-neutral-50')}
                 >
                   <span className="truncate text-text">{hit.label}</span>
-                  <span className="shrink-0 font-mono text-xs text-text-muted">{hit.hint}</span>
+                  <span className="shrink-0 tabular-nums text-xs text-text-muted">{hit.hint}</span>
                 </button>
               </div>
             ))
@@ -318,13 +302,13 @@ function AccountMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Account menu"
-        className="flex h-10 items-center gap-2 rounded-md border border-border bg-surface pl-1.5 pr-2 text-sm font-medium text-text hover:bg-neutral-50"
+        className="flex h-10 items-center gap-2 rounded-md border border-border bg-surface px-1.5 text-sm font-medium text-text hover:bg-neutral-50"
       >
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-900 text-[12px] font-semibold text-white" aria-hidden="true">
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-900 text-2xs font-semibold text-white" aria-hidden="true">
           EC
         </span>
         <span className="hidden sm:inline">Exam Cell</span>
-        <ChevronDown size={14} aria-hidden="true" />
+        <ChevronDown size={14} aria-hidden="true" className="hidden sm:block" />
       </button>
       {open && (
         <div role="menu" className="absolute right-0 top-full z-dropdown mt-1 w-60 rounded-md border border-border bg-surface py-1 shadow-elevated">
@@ -365,7 +349,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="fixed inset-0 flex flex-col bg-background print:static print:h-auto">
-      <header className="relative z-drawer flex h-14 shrink-0 items-center gap-3 border-b border-border bg-surface px-3 md:px-0 print:hidden">
+      <header className="relative z-drawer flex h-16 shrink-0 items-center gap-3 border-b border-border bg-surface px-3 md:px-0 print:hidden">
         <button
           type="button"
           onClick={() => setMobileOpen(true)}
@@ -374,13 +358,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         >
           <Menu size={20} aria-hidden="true" />
         </button>
-        <Link href="/admin/dashboard" className="flex shrink-0 items-center gap-2.5 whitespace-nowrap md:min-w-[248px] md:px-5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-md bg-primary-900 text-xs font-bold text-white" aria-hidden="true">
-            ES
-          </span>
-          <span className="text-md font-semibold text-text">Exam-Sync</span>
-          <span className="hidden rounded bg-neutral-100 px-1.5 py-0.5 text-[12px] font-medium text-text-muted lg:inline">Exam Cell · Thapar Institute</span>
-        </Link>
+        <BrandLink href="/admin/dashboard" chip="Exam Cell · Thapar Institute" className="md:min-w-[248px] md:px-5" />
         <div className="hidden flex-1 justify-center px-4 md:flex">
           <GlobalSearch />
         </div>

@@ -34,6 +34,7 @@ import { fetchImportJob } from '@/lib/mutations/useStudentMutations';
 import { BulkImportModal } from '@/components/bulk-import/BulkImportModal';
 import { mapError } from '@/lib/error-mapping';
 import type { FacultyAssignment } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 const assignmentSchema = z.object({
   subject_id: z.string().uuid('Select a subject.'),
@@ -150,15 +151,16 @@ export default function FacultyAssignmentsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold text-text">Faculty Assignments</h1>
-          <p className="text-sm text-text-muted">Manage which faculty member teaches which subject/batch, and when.</p>
-        </div>
-        <Button variant="secondary" leadingIcon={<Upload size={16} aria-hidden="true" />} onClick={() => setBulkImportOpen(true)}>
-          Bulk Import
-        </Button>
-      </div>
+      <PageHeader
+        eyebrow="People"
+        title="Faculty Assignments"
+        subtitle="Manage which faculty member teaches which subject/batch, and when."
+        actions={
+          <Button variant="secondary" leadingIcon={<Upload size={16} aria-hidden="true" />} onClick={() => setBulkImportOpen(true)}>
+            Bulk Import
+          </Button>
+        }
+      />
 
       <div className="flex flex-col gap-2">
         <Input

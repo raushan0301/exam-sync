@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ClipboardCheck, Lock, Armchair, UserRound, Users } from 'lucide-react';
+import { ClipboardCheck, Lock, Armchair, UserRound, Users } from 'lucide-react';
 import { Button, ErrorState, SkeletonText, StatusBadge, cn } from '@/components/ui';
 import { useMyFaculty } from '@/lib/queries/useFaculty';
 import { useInvigilationDuties } from '@/lib/queries/useInvigilationDuties';
@@ -12,6 +12,7 @@ import { examInstant } from '@/lib/exam-clock';
 import { mapError } from '@/lib/error-mapping';
 import { groupDutiesByRoom, type DutyGroup } from '@/lib/group-duties';
 import type { InvigilatorDuty, InvigilatorRole } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 const ROLE: Record<InvigilatorRole, string> = { LEAD_INVIGILATOR: 'Lead', ASSISTANT_INVIGILATOR: 'Assistant' };
 const BASE = '/faculty/exam-sessions';
@@ -97,8 +98,8 @@ function NextDuty({ group, now }: { group: DutyGroup; now: number }) {
       </div>
       <div className="flex flex-wrap items-center gap-6 rounded-xl border border-border bg-surface p-5 shadow-sm" data-testid="next-duty">
         <div className="flex min-w-[220px] flex-col items-center rounded-lg bg-primary-900 px-6 py-4 text-white">
-          <span className="text-[12px] font-semibold uppercase tracking-wide opacity-80">Assigned room</span>
-          <span className="font-mono text-4xl font-semibold" data-testid="next-duty-room">
+          <span className="text-2xs font-semibold uppercase tracking-wide opacity-80">Assigned room</span>
+          <span className="tabular-nums text-4xl font-semibold" data-testid="next-duty-room">
             {d.room.roomNumber}
           </span>
           <span className="text-xs opacity-80">
@@ -109,7 +110,7 @@ function NextDuty({ group, now }: { group: DutyGroup; now: number }) {
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2">
             <span className="rounded bg-info-bg px-2 py-0.5 text-xs font-semibold text-info-text">{ROLE[d.role]}</span>
-            <span className="font-mono text-sm text-text">
+            <span className="tabular-nums text-sm text-text">
               {longDay(d.examSession.sessionDate)} · {range(d)}
             </span>
           </p>
@@ -158,7 +159,7 @@ function DutyRow({ group, badge, onOpen }: { group: DutyGroup; badge?: { text: s
   const running = d.examSession.status === 'IN_PROGRESS';
   return (
     <li className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface p-4 shadow-sm" data-testid="duty-group">
-      <span className={cn('rounded-md px-2.5 py-1 font-mono text-sm font-semibold', running ? 'bg-primary-900 text-white' : 'bg-neutral-100 text-text')}>
+      <span className={cn('rounded-md px-2.5 py-1 tabular-nums text-sm font-semibold', running ? 'bg-primary-900 text-white' : 'bg-neutral-100 text-text')}>
         {shortDay(d.examSession.sessionDate)}
       </span>
       <div className="min-w-0 flex-1">
@@ -172,7 +173,7 @@ function DutyRow({ group, badge, onOpen }: { group: DutyGroup; badge?: { text: s
             </span>
           )}
         </p>
-        <p className="font-mono text-xs text-text-muted">
+        <p className="tabular-nums text-xs text-text-muted">
           {range(d)} · Room {d.room.roomNumber}
         </p>
       </div>
@@ -210,13 +211,7 @@ export default function FacultyInvigilationDutiesPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <header className="border-b border-border pb-5">
-        <Link href="/faculty/dashboard" className="inline-flex items-center gap-1 text-xs font-semibold text-primary-800 hover:underline">
-          <ArrowLeft size={12} aria-hidden="true" /> Dashboard
-        </Link>
-        <h1 className="mt-1 text-2xl font-semibold text-text">My Invigilation Duties</h1>
-        <p className="mt-1 text-sm text-text-muted">Rooms you are supervising.</p>
-      </header>
+      <PageHeader back={{ href: '/faculty/dashboard', label: 'Dashboard' }} title="My Invigilation Duties" subtitle="Rooms you are supervising." />
 
       {me.isLoading || (me.data && query.isLoading) ? (
         <SkeletonText lines={6} />
@@ -294,17 +289,17 @@ export default function FacultyInvigilationDutiesPage() {
                   <tbody>
                     {history.map((d) => (
                       <tr key={d.id} className="border-b border-border last:border-0" data-testid="duty-history-row">
-                        <td className="px-5 py-3 font-mono">{shortDay(d.examSession.sessionDate)}</td>
-                        <td className="px-5 py-3 font-mono text-text-muted">{range(d)}</td>
+                        <td className="px-5 py-3 tabular-nums">{shortDay(d.examSession.sessionDate)}</td>
+                        <td className="px-5 py-3 tabular-nums text-text-muted">{range(d)}</td>
                         <td className="px-5 py-3 font-semibold text-text">{d.examSession.name}</td>
-                        <td className="px-5 py-3 font-mono">{d.room.roomNumber}</td>
+                        <td className="px-5 py-3 tabular-nums">{d.room.roomNumber}</td>
                         <td className="px-5 py-3">{ROLE[d.role]}</td>
                         <td className="px-5 py-3">
                           <StatusBadge status={d.examSession.status} />
                         </td>
                         <td className="px-5 py-3">
                           {d.examSession.status === 'COMPLETED' ? (
-                            <Link href={`${BASE}/${d.examSessionId}/attendance`} className="inline-flex items-center gap-1 font-mono text-primary-800 hover:underline">
+                            <Link href={`${BASE}/${d.examSessionId}/attendance`} className="inline-flex items-center gap-1 tabular-nums text-primary-800 hover:underline">
                               <Lock size={12} aria-hidden="true" />
                               {d.attendance ? `${d.attendance.present} present · ${d.attendance.absent} absent` : 'View attendance'}
                             </Link>

@@ -61,16 +61,16 @@ function RoomTile({ share, own, strong }: { share: RoomShare; own?: boolean; str
             : 'bg-primary-50 text-primary-900',
       )}
     >
-      <span className="text-[11px] font-semibold uppercase tracking-wide opacity-80">{own ? 'Your room' : 'Room'}</span>
-      <span className="font-mono text-xl font-semibold">{share.room.roomNumber}</span>
-      <span className="text-[12px] opacity-80">{share.room.capacity} cap</span>
+      <span className="text-2xs font-semibold uppercase tracking-wide opacity-80">{own ? 'Your room' : 'Room'}</span>
+      <span className="tabular-nums text-xl font-semibold">{share.room.roomNumber}</span>
+      <span className="text-2xs opacity-80">{share.room.capacity} cap</span>
     </div>
   );
 }
 
 function OverlapPill({ share }: { share: RoomShare }) {
   return (
-    <span className="rounded bg-info-bg px-2 py-0.5 font-mono text-xs text-info-text">
+    <span className="rounded bg-info-bg px-2 py-0.5 tabular-nums text-xs text-info-text">
       Overlap: {share.startTime.slice(0, 5)} – {share.endTime.slice(0, 5)}
     </span>
   );
@@ -202,7 +202,7 @@ export function RoomShareList() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 text-lg font-semibold text-text">
             Asking to share your rooms
-            <span className="rounded-full bg-primary-900 px-2 font-mono text-xs text-white">{incoming.length}</span>
+            <span className="rounded-full bg-primary-900 px-2 tabular-nums text-xs text-white">{incoming.length}</span>
           </h2>
           <div className="flex flex-wrap items-center gap-2">
             {pendingIncoming.length > 1 && (
@@ -232,10 +232,10 @@ export function RoomShareList() {
                     <OverlapPill share={s} />
                   </div>
                   <p className="mt-1 text-text">
-                    {quizLine(s.requesterQuiz)} wants {s.seatsRequested} seats in <strong className="font-mono">{roomLabel(s)}</strong>, which your
+                    {quizLine(s.requesterQuiz)} wants {s.seatsRequested} seats in <strong className="tabular-nums">{roomLabel(s)}</strong>, which your
                     quiz &ldquo;{s.ownerQuiz.title}&rdquo; uses.
                   </p>
-                  <p className="font-mono text-xs text-text-muted">{when(s)}</p>
+                  <p className="tabular-nums text-xs text-text-muted">{when(s)}</p>
                   {s.status === 'ACCEPTED' && (
                     <p className="mt-1 text-xs text-success-text">Seats are first come, first served when seating is generated.</p>
                   )}
@@ -274,7 +274,7 @@ export function RoomShareList() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 text-lg font-semibold text-text">
             Your requests to share
-            <span className="rounded-full bg-neutral-100 px-2 font-mono text-xs text-text-muted">{outgoing.length}</span>
+            <span className="rounded-full bg-neutral-100 px-2 tabular-nums text-xs text-text-muted">{outgoing.length}</span>
           </h2>
           <FilterChips value={outFilter} onChange={setOutFilter} label="Filter your requests" />
         </div>
@@ -311,7 +311,7 @@ export function RoomShareList() {
                           ? `${s.ownerName} declined to share ${roomLabel(s)}${s.declineReason ? `: ${s.declineReason}` : '.'}`
                           : `Request for ${roomLabel(s)} closed.`}
                   </p>
-                  <p className="font-mono text-xs text-text-muted">{when(s)}</p>
+                  <p className="tabular-nums text-xs text-text-muted">{when(s)}</p>
                 </div>
               </li>
             ))}

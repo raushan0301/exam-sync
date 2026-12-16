@@ -1,18 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
 import { HeaderChip } from '@/components/exam-session/SectionCard';
 import { useCreateQuiz } from '@/lib/mutations/useQuizMutations';
 import { apiFetch } from '@/lib/api-client';
 import { mapError, specificForbiddenMessage } from '@/lib/error-mapping';
 import { QuizForm, quizFormSchema, defaultQuizFormValues, toQuizApiPayload, type QuizFormValues } from '@/components/quiz/QuizForm';
 import type { Quiz } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 /**
  * New quiz. "Submit for approval" creates the quiz and submits it in one go; "Save draft" only creates it. If the
@@ -63,20 +62,12 @@ export default function NewQuizPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-center gap-3 border-b border-border pb-4">
-        <Link
-          href="/faculty/quizzes"
-          className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-neutral-50"
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-          My Quizzes
-        </Link>
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold text-text">New quiz</h1>
-          <p className="text-sm text-text-muted">Create a quiz for one of your assigned subjects and submit it for admin approval.</p>
-        </div>
-        <HeaderChip>Draft</HeaderChip>
-      </header>
+      <PageHeader
+        back={{ href: '/faculty/quizzes', label: 'My Quizzes' }}
+        title="New quiz"
+        aside={<HeaderChip>Draft</HeaderChip>}
+        subtitle="Create a quiz for one of your assigned subjects and submit it for admin approval."
+      />
 
       <QuizForm
         form={form}

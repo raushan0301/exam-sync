@@ -27,8 +27,8 @@ const config: Config = {
         mono: ['var(--font-mono)', 'ui-monospace', 'monospace'],
       },
       fontSize: {
-        // One step larger than the original dense scale (12/13/14) so long sessions are comfortable to read; nothing in
-        // the app is set below 11px.
+        // The only text sizes pages should use (seat maps keep a few smaller ones so a roll number fits a seat).
+        '2xs': ['0.75rem', { lineHeight: '1.5' }], // 12px — badges, small caps labels
         xs: ['0.8125rem', { lineHeight: '1.5' }], // 13px
         sm: ['0.875rem', { lineHeight: '1.5' }], // 14px
         base: ['0.9375rem', { lineHeight: '1.5' }], // 15px — default body
@@ -36,7 +36,7 @@ const config: Config = {
         lg: ['1.125rem', { lineHeight: '1.3' }], // 18px
         xl: ['1.25rem', { lineHeight: '1.2' }], // 20px
         '2xl': ['1.5rem', { lineHeight: '1.2' }], // 24px
-        '3xl': ['1.875rem', { lineHeight: '1.2' }], // 30px
+        '3xl': ['2rem', { lineHeight: '1.15' }], // 32px — page titles
       },
       fontWeight: {
         normal: '400',
@@ -44,19 +44,19 @@ const config: Config = {
         semibold: '600',
       },
       colors: {
-        // Cool, low-chroma neutral ramp (gray-blue undertone, not pure black/white).
+        // Warm, paper-like neutral ramp (slight cream undertone, not pure black/white).
         neutral: {
-          50: '#f7f8f9',
-          100: '#eceef1',
-          200: '#dde1e6',
-          300: '#c3c9d1',
-          400: '#9aa3af',
-          500: '#717a87',
-          600: '#545c68',
-          700: '#3d4350',
-          800: '#282c36',
-          900: '#181b21',
-          950: '#0e1014',
+          50: '#f6f4ef',
+          100: '#edeae3',
+          200: '#e1ddd4',
+          300: '#cbc6bb',
+          400: '#a49e93',
+          500: '#7a746a',
+          600: '#5a554d',
+          700: '#433f39',
+          800: '#2d2a26',
+          900: '#1c1a18',
+          950: '#110f0e',
         },
         // Restrained teal-blue accent (not purple/violet).
         primary: {
@@ -77,31 +77,35 @@ const config: Config = {
         warning: { bg: '#fdf3e2', border: '#f0cd8c', text: '#8a5a10' },
         danger: { bg: '#fbeaea', border: '#e8a9a9', text: '#9c2626' },
         info: { bg: '#e9f2fa', border: '#a8cbe8', text: '#1e5a92' },
-        statusneutral: { bg: '#f0f1f3', border: '#c9ced5', text: '#4b525c' },
+        statusneutral: { bg: '#efece6', border: '#cfcac0', text: '#544f47' },
         // Semantic aliases over the neutral ramp.
-        background: '#f7f8f9', // neutral-50
-        surface: '#ffffff',
+        background: '#f0ede6', // warm cream, one step darker than the cards on it
+        surface: '#fdfcfa', // cards: off-white, so they sit softly on the cream
         border: {
-          DEFAULT: '#dde1e6', // neutral-200 — the one hairline border color used everywhere
-          strong: '#c3c9d1', // neutral-300
+          DEFAULT: '#e1ddd4', // neutral-200 — the one hairline border color used everywhere
+          strong: '#cbc6bb', // neutral-300
         },
         text: {
-          DEFAULT: '#181b21', // neutral-900
-          muted: '#545c68', // neutral-600
-          subtle: '#5f6874', // between neutral-500 and -600: 5.3:1 on white, so hints stay readable (WCAG AA)
+          DEFAULT: '#1c1a18', // neutral-900
+          muted: '#5a554d', // neutral-600
+          subtle: '#676258', // between neutral-500 and -600: over 5:1 on both cream and cards, so hints stay readable (WCAG AA)
         },
       },
       borderRadius: {
-        sm: '4px', // chips/badges
-        DEFAULT: '6px', // controls
-        md: '6px',
-        lg: '8px', // cards/modals
+        sm: '6px', // chips/badges
+        DEFAULT: '10px', // controls
+        md: '10px',
+        lg: '16px', // cards/modals
+        xl: '18px', // page sections
+        '2xl': '22px',
       },
       boxShadow: {
-        // Resting card shadow: effectively a hairline border + barely-there shadow.
-        card: '0 1px 2px rgba(14, 16, 20, 0.04)',
+        // Resting card shadow: wide and faint, with a warm tint so it reads as paper rather than a grey edge.
+        card: '0 1px 2px rgba(68, 58, 40, 0.04), 0 6px 20px rgba(68, 58, 40, 0.05)',
+        sm: '0 1px 2px rgba(68, 58, 40, 0.04), 0 6px 20px rgba(68, 58, 40, 0.05)',
+        md: '0 2px 4px rgba(68, 58, 40, 0.06), 0 10px 26px rgba(68, 58, 40, 0.09)',
         // Elevated overlays: popovers/dropdowns/modals.
-        elevated: '0 4px 16px rgba(14, 16, 20, 0.10)',
+        elevated: '0 8px 30px rgba(68, 58, 40, 0.16)',
       },
       transitionDuration: {
         DEFAULT: '150ms',

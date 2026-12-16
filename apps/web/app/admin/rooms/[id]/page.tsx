@@ -26,7 +26,7 @@ function Stat({ label, value, sub }: { label: string; value: number | string; su
   return (
     <Box className="p-4 md:p-5">
       <Label>{label}</Label>
-      <p className="mt-2 font-mono text-[28px] font-semibold leading-none text-text">{value}</p>
+      <p className="mt-2 tabular-nums text-[28px] font-semibold leading-none text-text">{value}</p>
       <p className="mt-2 text-xs text-text-muted">{sub}</p>
     </Box>
   );
@@ -97,7 +97,7 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
           <h2 className="text-lg font-semibold text-text">Seat map</h2>
           <p className="text-sm text-text-muted">Click a seat to take it out of use (damaged, maintenance…) or mark it accessible</p>
         </div>
-        <span className="rounded bg-neutral-100 px-2 py-1 font-mono text-xs text-text">
+        <span className="rounded bg-neutral-100 px-2 py-1 tabular-nums text-xs text-text">
           {rows} × {columns} grid
         </span>
       </div>
@@ -122,12 +122,12 @@ function SeatMapCard({ roomId, rows, columns }: { roomId: string; rows: number; 
               {/* Column numbers along the top, row numbers down the left. */}
               <span aria-hidden="true" />
               {Array.from({ length: columns }).map((_, c) => (
-                <span key={`c${c}`} className="text-center font-mono text-xs font-medium text-text-muted" aria-hidden="true">
+                <span key={`c${c}`} className="text-center tabular-nums text-xs font-medium text-text-muted" aria-hidden="true">
                   {c + 1}
                 </span>
               ))}
               {Array.from({ length: rows }).flatMap((_, r) => [
-                <span key={`l${r}`} className="flex items-center justify-center font-mono text-xs font-medium text-text-muted" aria-hidden="true">
+                <span key={`l${r}`} className="flex items-center justify-center tabular-nums text-xs font-medium text-text-muted" aria-hidden="true">
                   {r + 1}
                 </span>,
                 ...Array.from({ length: columns }).map((__, c) => {
@@ -238,7 +238,7 @@ function BlackoutCard({ roomId, today }: { roomId: string; today: string }) {
   }
 
   const input =
-    'h-10 w-full rounded-md border border-border bg-surface px-3 font-mono text-sm text-text focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
+    'h-10 w-full rounded-md border border-border bg-surface px-3 tabular-nums text-sm text-text focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
   return (
     <Box className="p-5" testId="blackouts">
       <div className="flex items-center justify-between">
@@ -255,7 +255,7 @@ function BlackoutCard({ roomId, today }: { roomId: string; today: string }) {
         <ul className="mt-3 flex flex-col gap-2">
           {upcoming.map((b) => (
             <li key={b.id} className="rounded-md border border-border bg-neutral-50 px-3 py-2.5">
-              <div className="flex items-center justify-between gap-2 font-mono text-sm text-text">
+              <div className="flex items-center justify-between gap-2 tabular-nums text-sm text-text">
                 <span>{longDate(b.date)}</span>
                 <span>
                   {hhmm(b.startTime)} – {hhmm(b.endTime)}
@@ -341,11 +341,11 @@ function UpcomingExams({ roomId }: { roomId: string }) {
                 <Link href={`/admin/exam-sessions/${e.id}`} className="block truncate text-sm font-semibold text-text hover:underline">
                   {e.name}
                 </Link>
-                <span className="font-mono text-xs text-text-muted">
+                <span className="tabular-nums text-xs text-text-muted">
                   {longDate(e.sessionDate)} · {hhmm(e.startTime)} – {hhmm(e.endTime)}
                 </span>
               </span>
-              <span className="shrink-0 rounded bg-info-bg px-2 py-0.5 font-mono text-xs font-semibold text-info-text">
+              <span className="shrink-0 rounded bg-info-bg px-2 py-0.5 tabular-nums text-xs font-semibold text-info-text">
                 {e.seated} / {e.allocatedCapacity} seats
               </span>
             </li>
@@ -389,7 +389,7 @@ function RoomDetail({ roomId }: { roomId: string }) {
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h1 className="font-mono text-[34px] font-semibold leading-none text-text md:text-[40px]">{room.roomNumber}</h1>
+          <h1 className="tabular-nums text-[34px] font-semibold leading-none text-text md:text-[40px]">{room.roomNumber}</h1>
           <span className="text-base text-text-muted">
             {room.building} · {floorLabel(room.floor)}
           </span>

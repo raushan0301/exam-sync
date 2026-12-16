@@ -287,13 +287,13 @@ export function RoomAttendanceCard({
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md bg-primary-900 px-2 py-1 font-mono text-sm font-semibold text-white">{room.roomNumber}</span>
+              <span className="rounded-md bg-primary-900 px-2 py-1 tabular-nums text-sm font-semibold text-white">{room.roomNumber}</span>
               <h3 className="truncate text-base font-semibold text-text">{session.name}</h3>
             </div>
             <p className="mt-1 text-xs text-text-muted">
               {room.building} · Floor {room.floor}
             </p>
-            <p className="mt-1 font-mono text-xs text-text" data-testid="attendance-counts">
+            <p className="mt-1 tabular-nums text-xs text-text" data-testid="attendance-counts">
               {markingPending && total.unmarked > 0 ? 'Marking everyone present…' : countsLine(total)}
             </p>
           </div>
@@ -387,7 +387,7 @@ export function RoomAttendanceCard({
               </Alert>
             )}
             {shared && !markingPending && (
-              <ul className="flex flex-col gap-0.5 font-mono text-xs text-text-muted" data-testid="attendance-counts-by-exam">
+              <ul className="flex flex-col gap-0.5 tabular-nums text-xs text-text-muted" data-testid="attendance-counts-by-exam">
                 {exams.map((exam) => (
                   <li key={exam.id}>
                     {exam.name}: {countsLine(countsFor(assignments.filter((a) => examIdBySeatId.get(a.seatId) === exam.id)))}

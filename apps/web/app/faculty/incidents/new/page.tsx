@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Card } from '@/components/ui';
@@ -16,6 +15,7 @@ import {
   type IncidentFormValues,
 } from '@/components/incident/IncidentForm';
 import type { SeatingAssignment } from '@/lib/queries/types';
+import { PageHeader } from '@/components/ui/PageHeader';
 
 export default function NewIncidentPage() {
   const router = useRouter();
@@ -57,15 +57,7 @@ export default function NewIncidentPage() {
 
   return (
     <div className="flex w-full max-w-6xl flex-col gap-5">
-      <div className="flex items-center gap-3 border-b border-border pb-4">
-        <span className="flex h-9 w-9 items-center justify-center rounded-md bg-danger-bg text-danger-text" aria-hidden="true">
-          <AlertTriangle size={18} />
-        </span>
-        <div>
-          <h1 className="text-xl font-semibold text-text">Report incident</h1>
-          <p className="text-sm text-text-muted">For an exam session you are invigilating.</p>
-        </div>
-      </div>
+      <PageHeader back={{ href: '/faculty/incidents', label: 'My incidents' }} title="Report incident" subtitle="For an exam session you are invigilating." />
       <Card>
         <IncidentForm
           form={form}

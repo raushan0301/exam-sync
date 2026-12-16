@@ -83,7 +83,7 @@ function Timeline({ incident }: { incident: Incident }) {
               )}
             />
             <p className="text-sm font-semibold text-text">{h.action === 'CREATE' ? 'Reported' : STATUS_LABEL[h.newStatus]}</p>
-            <p className="font-mono text-xs text-text-muted">{stamp(h.createdAt)}</p>
+            <p className="tabular-nums text-xs text-text-muted">{stamp(h.createdAt)}</p>
             {h.action === 'CREATE' && incident.reportedByName && <p className="mt-0.5 text-xs text-text-muted">by {incident.reportedByName}</p>}
             {h.resolution && <p className="mt-1 text-sm text-text">{h.resolution}</p>}
             {h.notes && <p className="mt-1 text-sm text-text-muted">{h.notes}</p>}
@@ -142,7 +142,7 @@ function IncidentPanel({ id, fallback, onClose }: { id: string; fallback: Incide
       header={
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-sm font-semibold text-text">{incRef(incident.id)}</span>
+            <span className="tabular-nums text-sm font-semibold text-text">{incRef(incident.id)}</span>
             <SeverityChip severity={incident.severity} />
             <StatusChip status={incident.status} label={STATUS_LABEL[incident.status]} />
           </div>
@@ -196,7 +196,7 @@ function IncidentPanel({ id, fallback, onClose }: { id: string; fallback: Incide
         <Facts
           items={[
             { label: 'Reported by', value: incident.reportedByName ?? '—' },
-            { label: 'Reported', value: <span className="font-mono">{stamp(incident.createdAt)}</span> },
+            { label: 'Reported', value: <span className="tabular-nums">{stamp(incident.createdAt)}</span> },
             { label: 'Quiz', value: incident.quizTitle ?? '—' },
             { label: 'Room', value: incident.roomLabel ?? '—' },
           ]}
@@ -426,7 +426,7 @@ export default function AdminIncidentsPage() {
                       <button type="button" className="text-left font-semibold text-text hover:underline" onClick={() => setSelectedId(i.id)}>
                         {typeLabel(i.incidentType)}
                       </button>
-                      <span className="block font-mono text-xs text-text-muted">{incRef(i.id)}</span>
+                      <span className="block tabular-nums text-xs text-text-muted">{incRef(i.id)}</span>
                     </td>
                     <td className={td}>
                       {i.studentLabel ? (
@@ -442,7 +442,7 @@ export default function AdminIncidentsPage() {
                     <td className={td}>{roomSeat(i) ? <MonoTag>{roomSeat(i)}</MonoTag> : <span className="text-text-muted">—</span>}</td>
                     <td className={cn(td, 'whitespace-nowrap')}>
                       <span className="block">{i.reportedByName ?? '—'}</span>
-                      <span className="block font-mono text-xs text-text-muted">{timeAgo(i.createdAt, now)}</span>
+                      <span className="block tabular-nums text-xs text-text-muted">{timeAgo(i.createdAt, now)}</span>
                     </td>
                     <td className={td}>
                       <span className="flex items-center gap-1.5">

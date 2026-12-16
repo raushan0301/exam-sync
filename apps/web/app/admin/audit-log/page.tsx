@@ -238,7 +238,7 @@ export default function AuditLogPage() {
           placeholder="Request ID"
           value={requestId}
           onChange={(e) => setRequestId(e.target.value)}
-          className="h-9 w-full rounded-md border border-border bg-surface px-3 font-mono text-xs text-text placeholder:font-sans placeholder:text-sm placeholder:text-text-subtle focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100 sm:w-52"
+          className="h-9 w-full rounded-md border border-border bg-surface px-3 tabular-nums text-xs text-text placeholder:font-sans placeholder:text-sm placeholder:text-text-subtle focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100 sm:w-52"
         />
       </Box>
 
@@ -283,7 +283,7 @@ export default function AuditLogPage() {
                           openId === e.id && 'bg-primary-50 hover:bg-primary-50',
                         )}
                       >
-                        <td className={cn(td, 'whitespace-nowrap font-mono text-xs')}>
+                        <td className={cn(td, 'whitespace-nowrap tabular-nums text-xs')}>
                           <span className="text-text-muted">{t.date}</span> {t.time}
                         </td>
                         <td className={td}>
@@ -298,7 +298,7 @@ export default function AuditLogPage() {
                             <Avatar name={e.actorEmail} size="sm" tone="light" />
                             <span className="min-w-0 truncate">{e.actorEmail}</span>
                             {role && (
-                              <span className="shrink-0 rounded bg-neutral-100 px-1.5 py-px text-[12px] font-semibold text-text-muted">
+                              <span className="shrink-0 rounded bg-neutral-100 px-1.5 py-px text-2xs font-semibold text-text-muted">
                                 {ROLE_LABEL[role] ?? role}
                               </span>
                             )}
@@ -370,7 +370,7 @@ function EventPanel({ entry, onClose }: { entry: AuditLogEntry; onClose: () => v
           ]}
         />
         <div>
-          <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-[0.06em] text-text-muted">Changes</h3>
+          <h3 className="mb-2 text-2xs font-semibold uppercase tracking-[0.06em] text-text-muted">Changes</h3>
           <AuditDiff entry={entry} />
         </div>
       </div>
@@ -441,7 +441,7 @@ function AuditDiff({ entry }: { entry: AuditLogEntry }) {
             changed.has(key) ? 'bg-warning-bg/40' : 'opacity-70',
           )}
         >
-          <div className="col-span-3 font-mono font-medium text-text">{key}</div>
+          <div className="col-span-3 tabular-nums font-medium text-text">{key}</div>
           <div className={cn('break-all', changed.has(key) ? 'text-danger-text line-through decoration-danger-text/40' : 'text-text-muted')}>
             {formatValue(entry.oldValue?.[key], key, labels)}
           </div>
