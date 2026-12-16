@@ -454,12 +454,20 @@ export default function AdminRoomRequestsPage() {
         <h2 className="-mb-2 text-sm font-semibold text-text">Extra rooms during seating</h2>
       )}
       <Box className="overflow-hidden">
-        {isError ? (
+        {isError || (showFirst && firstRequests.isError) ? (
           <div className="p-5">
-            <ErrorState title="Couldn't load room requests" onRetry={() => refetch()} retrying={isFetching} />
+            <ErrorState
+              title="Couldn't load room requests"
+              onRetry={() => {
+                if (isError) void refetch();
+                if (firstRequests.isError) void firstRequests.refetch();
+              }}
+              retrying={isFetching || firstRequests.isFetching}
+            />
           </div>
-        ) : isLoading ? (
-          <div className="flex flex-col gap-3 p-5">
+        ) : isLoading || (showFirst && firstRequests.isLoading) ? (
+          // Both lists must be in before saying nothing is waiting.
+          <div className="flex flex-col gap-3 p-5" data-testid="room-requests-loading">
             <Skeleton className="h-10 w-full" />
             <Skeleton className="h-10 w-full" />
           </div>

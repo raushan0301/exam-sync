@@ -157,7 +157,7 @@ export function FacultyDashboard() {
   const incidents = useIncidents({ all: true });
   const duties = useInvigilationDuties(me.data?.id, { all: true });
   const todayBoard = useExamSessionBoard({ tab: 'today', limit: 10 });
-  const upcomingBoard = useExamSessionBoard({ tab: 'upcoming', limit: 6 });
+  const upcomingBoard = useExamSessionBoard({ tab: 'upcoming', limit: 20 });
   const needsBoard = useExamSessionBoard({ tab: 'needs_action', limit: 10 });
   const shares = useRoomShares();
   const notifications = useNotifications({ limit: 5 });
@@ -221,7 +221,9 @@ export function FacultyDashboard() {
     }),
   ];
 
-  // Upcoming: my sessions and my duties elsewhere, soonest first.
+  // Upcoming: my sessions and my duties elsewhere, soonest first. The board also returns unfinished exams whose day has
+  // passed; those go below the coming ones, marked overdue, and are never called "next".
+  const isPast = (date: string) => date.slice(0, 10) < today;
   const upcomingRows = upcomingBoard.data?.items ?? [];
   const ownIds = new Set(upcomingRows.map((r) => r.id));
   const upcoming: { key: string; date: string; start: string; title: string; meta: string; status: ExamSessionStatus; href: string }[] = [
@@ -246,8 +248,9 @@ export function FacultyDashboard() {
         href: '/faculty/invigilation-duties',
       })),
   ]
-    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))
+    .sort((a, b) => Number(isPast(a.date)) - Number(isPast(b.date)) || (a.date + a.start).localeCompare(b.date + b.start))
     .slice(0, 5);
+  const next = upcoming.find((u) => u.date.slice(0, 10) > today);
 
   const total = quizItems.length;
   const isNewFaculty = quizzes.isSuccess && total === 0 && upcomingRows.length === 0 && activeDuties.length === 0;
@@ -292,7 +295,7 @@ export function FacultyDashboard() {
         ) : todayItems.length === 0 ? (
           <p className="text-base text-text-muted" data-testid="today-empty">
             Nothing scheduled today
-            {upcoming[0] ? ` · next: ${upcoming[0].title} on ${dayLabel(upcoming[0].date)}` : ''}
+            {next ? ` · next: ${next.title} on ${dayLabel(next.date)}` : ''}
           </p>
         ) : (
           <ul className="grid gap-3 lg:grid-cols-2">
@@ -375,7 +378,10 @@ export function FacultyDashboard() {
                       <span className="w-16 shrink-0 rounded-md bg-neutral-100 px-2 py-1 text-center tabular-nums text-sm font-semibold text-text">{dayLabel(u.date)}</span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold text-text">{u.title}</span>
-                        <span className="block tabular-nums text-xs text-text-muted">{u.meta}</span>
+                        <span className="block tabular-nums text-xs text-text-muted">
+                          {u.meta}
+                          {isPast(u.date) && u.status !== 'IN_PROGRESS' && <span className="font-medium text-warning-text"> · overdue</span>}
+                        </span>
                       </span>
                       <StatusBadge status={u.status} />
                     </Link>

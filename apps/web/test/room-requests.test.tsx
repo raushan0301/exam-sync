@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { delay, http, HttpResponse } from 'msw';
+import { server } from './msw/server';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
 import {
+  API_BASE_URL,
   setMockExamSessions,
   setMockExamSessionRooms,
   setMockQuizzes,
@@ -211,6 +214,38 @@ describe('Faculty: request more rooms from the seating step', () => {
 });
 
 describe('Admin: Room Requests queue', () => {
+  it('does not say nothing is waiting until both lists have loaded', async () => {
+    setUp();
+    setMockRoomRequests([]);
+    server.use(
+      http.get(`${API_BASE_URL}/exam-sessions/board`, async () => {
+        await delay(400);
+        return HttpResponse.json({
+          summary: { today: 0, todayInProgress: 0, todayNextStart: null, needsAction: 0, waitingOnAdmin: 0, active: 0, completedThisMonth: 0 },
+          subjects: [],
+          items: [],
+          next_cursor: null,
+        });
+      }),
+    );
+    renderWithProviders(<AdminRoomRequestsPage />);
+
+    await screen.findByTestId('room-requests-loading');
+    await new Promise((r) => setTimeout(r, 200)); // the extra-room list has answered by now; the board has not
+    expect(screen.queryByText(/No requests waiting/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/No requests waiting for review/)).toBeInTheDocument();
+  });
+
+  it('says so when the new-session requests could not be loaded', async () => {
+    setUp();
+    setMockRoomRequests([]);
+    server.use(http.get(`${API_BASE_URL}/exam-sessions/board`, () => HttpResponse.json({ message: 'x' }, { status: 500 })));
+    renderWithProviders(<AdminRoomRequestsPage />);
+
+    expect(await screen.findByText(/Couldn't load room requests/, undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByText(/No requests waiting/)).not.toBeInTheDocument();
+  });
+
   it('lists pending requests and opens the review with finalized rooms marked untouched and the others marked for re-split', async () => {
     setUp();
     setMockRoomRequests([request(), request({ id: 'req-2', status: 'APPROVED', examSessionName: 'Old exam' })]);

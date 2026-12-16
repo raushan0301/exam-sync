@@ -162,6 +162,50 @@ describe('Faculty dashboard', () => {
     expect(cards[2]).toHaveTextContent(/^Room\s*—\s*Not allocated yet/);
   });
 
+  it('never calls a past exam "next"; unfinished past exams go last, marked overdue', async () => {
+    signInAsFaculty();
+    setMockQuizzes([]);
+    setMockIncidents([]);
+    const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+    const row = (id: string, name: string, date: string) => ({
+      id,
+      name,
+      sessionDate: `${date}T00:00:00.000Z`,
+      startTime: '1970-01-01T10:00:00.000Z',
+      endTime: '1970-01-01T11:00:00.000Z',
+      status: 'READY_FOR_FINALIZATION',
+      subjects: [],
+      quizCount: 1,
+      roomCount: 1,
+      roomNumbers: ['A-101'],
+      studentCount: 30,
+      seatedRooms: 1,
+      invigilatedRooms: 1,
+      roomsRequested: false,
+      pendingRoomRequest: false,
+      pendingSuspension: false,
+      ownerName: 'Dr. Smith',
+    });
+    server.use(
+      http.get(`${API_BASE_URL}/exam-sessions/board`, ({ request }) =>
+        HttpResponse.json({
+          summary: { today: 0, todayInProgress: 0, todayNextStart: null, needsAction: 0, waitingOnAdmin: 0, active: 2, completedThisMonth: 0 },
+          subjects: [],
+          items: new URL(request.url).searchParams.get('tab') === 'upcoming' ? [row('old', 'Old Exam', day(-3)), row('new', 'Coming Exam', day(4))] : [],
+          next_cursor: null,
+        }),
+      ),
+    );
+
+    renderWithProviders(<FacultyDashboardPage />);
+
+    const items = await screen.findAllByTestId('upcoming-item');
+    expect(items[0]).toHaveTextContent('Coming Exam');
+    expect(items[0]).not.toHaveTextContent('overdue');
+    expect(items[1]).toHaveTextContent(/Old Exam.*overdue/);
+    expect(await screen.findByTestId('today-empty')).toHaveTextContent(/next: Coming Exam/);
+  });
+
   it('shows the empty states for a new faculty', async () => {
     signInAsFaculty();
     setMockQuizzes([]);
