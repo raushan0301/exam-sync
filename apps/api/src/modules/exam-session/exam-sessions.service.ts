@@ -17,6 +17,7 @@ import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
 import { RoomHoldsService, sameWindow } from '../../common/room-holds/room-holds.service';
+import { AcademicCalendarService } from '../../common/academic-calendar/academic-calendar.service';
 import { RoomSharesService } from '../../common/room-holds/room-shares.service';
 import {
   PaginatedResult,
@@ -76,6 +77,7 @@ export class ExamSessionsService {
     private readonly facultyService: FacultyService,
     private readonly roomHolds: RoomHoldsService,
     private readonly roomShares: RoomSharesService,
+    private readonly academicCalendar: AcademicCalendarService,
   ) {}
 
   /**
@@ -123,6 +125,7 @@ export class ExamSessionsService {
    */
   async create(dto: CreateExamSessionDto, actor: AuthenticatedUser): Promise<ExamSession> {
     this.assertMinimumLength(dto.start_time, dto.end_time);
+    await this.academicCalendar.assertNotHoliday(this.toDate(dto.session_date));
     return this.prisma.$transaction(async (tx) => {
       const session = await tx.examSession.create({
         data: {
@@ -543,6 +546,7 @@ export class ExamSessionsService {
 
     this.assertMinimumLength(dto.start_time, dto.end_time);
     const newSessionDate = this.toDate(dto.session_date);
+    await this.academicCalendar.assertNotHoliday(newSessionDate);
     const newStartTime = this.toTime(dto.start_time);
     const newEndTime = this.toTime(dto.end_time);
 
@@ -891,6 +895,7 @@ export class ExamSessionsService {
     const sessionDate = this.toDate(dto.session_date);
     const startTime = this.toTime(dto.start_time);
     const endTime = this.toTime(dto.end_time);
+    await this.academicCalendar.assertNotHoliday(sessionDate);
     const hard: ConflictDetail[] = [];
     const assemblable: string[] = [];
 

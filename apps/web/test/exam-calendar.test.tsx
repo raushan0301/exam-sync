@@ -5,8 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { ExamCalendar } from '@/components/quiz/ExamCalendar';
 import { examToday } from '@/lib/attachable-quizzes';
-import { dayState, leadingBlanks, monthDays, overlapsSlot, shiftMonth } from '@/lib/exam-calendar';
-import type { CalendarExam } from '@/lib/queries/types';
+import { dayState, holidayOn, leadingBlanks, monthDays, overlapsSlot, shiftMonth } from '@/lib/exam-calendar';
+import type { CalendarEntry, CalendarExam } from '@/lib/queries/types';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
 import { server } from './msw/server';
@@ -20,10 +20,20 @@ const exam = (over: Partial<CalendarExam> = {}): CalendarExam => ({
   endTime: '11:30',
   subjectCode: 'CS303',
   subjectName: 'Computer Networks',
+  departmentId: 'd1',
   quizType: 'MIDTERM',
   batches: [{ id: 'b1', label: '2023 A/A1' }],
   facultyName: 'Dr. Other',
   mine: false,
+  ...over,
+});
+
+const entry = (over: Partial<CalendarEntry> = {}): CalendarEntry => ({
+  id: 'h1',
+  title: 'Diwali break',
+  kind: 'HOLIDAY',
+  startDate: '2030-01-14',
+  endDate: '2030-01-16',
   ...over,
 });
 
@@ -42,6 +52,13 @@ describe('exam calendar rules', () => {
     expect(dayState('2030-01-05', [], ['b1'], today)).toBe('FREE');
     expect(dayState('2030-01-10', [exam()], ['b2'], today)).toBe('BUSY');
     expect(dayState('2030-01-10', [exam()], ['b2', 'b1'], today)).toBe('CLASH');
+  });
+
+  it('a holiday covers its first and last day; an exam period never counts as one', () => {
+    const list = [entry()];
+    expect(['2030-01-13', '2030-01-14', '2030-01-16', '2030-01-17'].map((d) => !!holidayOn(list, d))).toEqual([false, true, true, false]);
+    expect(dayState('2030-01-15', [exam()], ['b1'], '2030-01-05', list)).toBe('HOLIDAY');
+    expect(dayState('2030-01-15', [], [], '2030-01-05', [entry({ kind: 'EXAM_PERIOD' })])).toBe('FREE');
   });
 
   it('overlaps only when the times really cross; back to back is fine', () => {
@@ -63,9 +80,9 @@ describe('ExamCalendar', () => {
       </>
     );
   }
-  const answer = (items: CalendarExam[]) => {
+  const answer = (items: CalendarExam[], entries: CalendarEntry[] = []) => {
     setTokens(VALID_ACCESS_TOKEN, VALID_REFRESH_TOKEN);
-    server.use(http.get(`${API_BASE_URL}/exam-sessions/calendar`, () => HttpResponse.json({ items })));
+    server.use(http.get(`${API_BASE_URL}/exam-sessions/calendar`, () => HttpResponse.json({ items, entries })));
   };
   const day = (name: RegExp) => screen.findByRole('button', { name });
 
@@ -97,6 +114,15 @@ describe('ExamCalendar', () => {
     answer([exam()]);
     renderWithProviders(<Harness initial="2030-01-10" ignoreQuizId="q1" />);
     expect(await day(/10 January 2030: no exams/)).toHaveAttribute('data-state', 'FREE');
+  });
+
+  it('a holiday cannot be clicked, is not counted as free, and a typed one is refused in words', async () => {
+    answer([], [entry()]);
+    renderWithProviders(<Harness initial="2030-01-15" />);
+    const cell = await day(/15 January 2030: no exams, holiday, Diwali break/);
+    expect(cell).toBeDisabled();
+    expect(screen.getByTestId('calendar-summary')).toHaveTextContent('28 days left with no exams');
+    expect(screen.getByText(/This date is a holiday: Diwali break/)).toBeInTheDocument();
   });
 
   it('past days cannot be chosen', async () => {

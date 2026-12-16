@@ -1473,7 +1473,9 @@ export const handlers = [
   ),
 
   // GET /exam-sessions/calendar — no exams by default (tests override with server.use).
-  http.get(`${API_BASE_URL}/exam-sessions/calendar`, () => HttpResponse.json({ items: [] })),
+  http.get(`${API_BASE_URL}/exam-sessions/calendar`, () => HttpResponse.json({ items: [], entries: [] })),
+  // GET /calendar-entries — none by default.
+  http.get(`${API_BASE_URL}/calendar-entries`, () => HttpResponse.json([])),
 
   // GET /room-shares — the faculty's share requests (tests override with server.use).
   http.get(`${API_BASE_URL}/room-shares`, () => HttpResponse.json([])),

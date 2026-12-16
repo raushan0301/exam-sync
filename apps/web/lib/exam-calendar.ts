@@ -1,7 +1,10 @@
-import type { CalendarExam } from './queries/types';
+import type { CalendarEntry, CalendarExam } from './queries/types';
 
-/** CLASH: a chosen batch already has an exam that day. BUSY: other exams only. FREE: none. PAST: gone. */
-export type DayState = 'PAST' | 'CLASH' | 'BUSY' | 'FREE';
+/**
+ * PAST: gone. HOLIDAY: no exam may be planned. CLASH: a chosen batch already has an exam that day. BUSY: other exams
+ * only. FREE: none.
+ */
+export type DayState = 'PAST' | 'HOLIDAY' | 'CLASH' | 'BUSY' | 'FREE';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -29,8 +32,25 @@ export function batchClashes(exams: CalendarExam[], batchIds: string[]): Calenda
   return exams.filter((e) => e.batches.some((b) => chosen.has(b.id)));
 }
 
-export function dayState(date: string, exams: CalendarExam[], batchIds: string[], today: string): DayState {
+/** The holidays and exam periods covering a date. */
+export function entriesOn(entries: CalendarEntry[], date: string): CalendarEntry[] {
+  return entries.filter((e) => e.startDate <= date && date <= e.endDate);
+}
+
+export function holidayOn(entries: CalendarEntry[], date: string): CalendarEntry | undefined {
+  return entriesOn(entries, date).find((e) => e.kind === 'HOLIDAY');
+}
+
+/** Exams grouped by their date. */
+export function byDate(exams: CalendarExam[]): Map<string, CalendarExam[]> {
+  const map = new Map<string, CalendarExam[]>();
+  for (const e of exams) map.set(e.date, [...(map.get(e.date) ?? []), e]);
+  return map;
+}
+
+export function dayState(date: string, exams: CalendarExam[], batchIds: string[], today: string, entries: CalendarEntry[] = []): DayState {
   if (date < today) return 'PAST';
+  if (holidayOn(entries, date)) return 'HOLIDAY';
   if (batchClashes(exams, batchIds).length > 0) return 'CLASH';
   return exams.length > 0 ? 'BUSY' : 'FREE';
 }

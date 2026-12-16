@@ -18,6 +18,7 @@ import {
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditHookService } from '../../common/audit/audit-hook.service';
 import { NotificationsOutboxService } from '../../common/notifications-outbox/notifications-outbox.service';
+import { AcademicCalendarService } from '../../common/academic-calendar/academic-calendar.service';
 import { RoomHoldsService } from '../../common/room-holds/room-holds.service';
 import { RoomSharesService, RoomShareView } from '../../common/room-holds/room-shares.service';
 import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
@@ -140,6 +141,7 @@ export class QuizzesService {
     private readonly enrollmentsService: EnrollmentsService,
     private readonly roomHolds: RoomHoldsService,
     private readonly roomShares: RoomSharesService,
+    private readonly academicCalendar: AcademicCalendarService,
   ) {}
 
   /**
@@ -179,6 +181,7 @@ export class QuizzesService {
       dto.academic_year,
       dto.semester,
     );
+    await this.academicCalendar.assertNotHoliday(this.toDate(dto.preferred_date));
 
     const quiz = await this.prisma.$transaction(async (tx) => {
       const created = await tx.quiz.create({
@@ -476,6 +479,9 @@ export class QuizzesService {
         existing.semester,
       );
     }
+    // Only a newly chosen date: a draft whose date became a holiday later stays editable (submitting it is refused).
+    const newDate = this.toDate(dto.preferred_date);
+    if (newDate && newDate.getTime() !== existing.preferredDate?.getTime()) await this.academicCalendar.assertNotHoliday(newDate);
 
     const quiz = await this.prisma.$transaction(async (tx) => {
       const updated = await this.guardedUpdate(tx, id, { status: RESUBMITTABLE_QUIZ_STATUSES, version: ifMatchVersion }, {
@@ -576,6 +582,7 @@ export class QuizzesService {
         `Quiz is missing required fields before it can be submitted: ${missingFields.join(', ')}.`,
       );
     }
+    await this.academicCalendar.assertNotHoliday(existing.preferredDate);
 
     const quiz = await this.prisma.$transaction(async (tx) => {
       const updated = await this.guardedUpdate(

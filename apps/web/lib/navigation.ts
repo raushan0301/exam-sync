@@ -67,6 +67,7 @@ export const ADMIN_NAV: NavEntry[] = [
       { label: 'Approval queue', href: '/admin/quizzes/approval-queue', badgeKey: 'quizzes.approval' },
     ],
   },
+  { label: 'Exam calendar', href: '/admin/exam-calendar' },
   // Admin no longer creates sessions — this is the read-only list of every scheduled session.
   { label: 'Exam sessions', href: '/admin/exam-sessions', badgeKey: 'exam-sessions' },
   {
@@ -89,6 +90,7 @@ export const FACULTY_NAV: NavEntry[] = [
   { label: 'My Assignments', href: '/faculty/assignments', badgeKey: 'assignments', seenKey: 'assignments' },
   { label: 'Room Share Requests', href: '/faculty/room-shares', badgeKey: 'room-shares' },
   { label: 'Exam Sessions', href: '/faculty/exam-sessions', badgeKey: 'exam-sessions' },
+  { label: 'Exam Calendar', href: '/faculty/exam-calendar' },
   { label: 'My Invigilation Duties', href: '/faculty/invigilation-duties', badgeKey: 'invigilation-duties', seenKey: 'invigilation-duties' },
   {
     label: 'Incidents',

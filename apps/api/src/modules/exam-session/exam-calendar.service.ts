@@ -1,10 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@exam-sync/db';
 import { PrismaService } from '../../common/prisma/prisma.service';
+import { AcademicCalendarService, CalendarEntryDto } from '../../common/academic-calendar/academic-calendar.service';
 import { AuthenticatedUser } from '../../common/auth/auth.types';
 
-/** Six weeks: the most a month view ever shows. */
-export const CALENDAR_MAX_DAYS = 42;
+/** About a semester: enough to check a long break, small enough to stay one quick read. */
+export const CALENDAR_MAX_DAYS = 184;
 
 export interface CalendarExam {
   quizId: string;
@@ -15,6 +16,7 @@ export interface CalendarExam {
   endTime: string | null;
   subjectCode: string;
   subjectName: string;
+  departmentId: string;
   quizType: string | null;
   batches: { id: string; label: string }[];
   facultyName: string;
@@ -34,7 +36,7 @@ const minutesOf = (t: Date) => t.getUTCHours() * 60 + t.getUTCMinutes();
 const QUIZ_SELECT = {
   id: true,
   quizType: true,
-  subject: { select: { code: true, name: true } },
+  subject: { select: { code: true, name: true, departmentId: true } },
   createdByFaculty: { select: { name: true, userId: true } },
   batches: { select: { batch: { select: { id: true, year: true, section: true, subsection: true } } } },
 } satisfies Prisma.QuizSelect;
@@ -43,13 +45,16 @@ type CalendarQuiz = Prisma.QuizGetPayload<{ select: typeof QUIZ_SELECT }>;
 /**
  * `GET /exam-sessions/calendar` — every exam in the system between two dates, for faculty choosing a date. Unlike the
  * board this is deliberately NOT scoped to the caller's own exams, so it returns only what is needed to avoid a clash:
- * subject, batches, time and teacher. No quiz titles, instructions, rooms or students, and nobody's drafts.
+ * subject, batches, time and teacher, plus the admin's holidays and exam periods. No quiz titles, instructions, rooms or students, and nobody's drafts.
  */
 @Injectable()
 export class ExamCalendarService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly academicCalendar: AcademicCalendarService,
+  ) {}
 
-  async getCalendar(actor: AuthenticatedUser, fromIso?: string, toIso?: string): Promise<{ items: CalendarExam[] }> {
+  async getCalendar(actor: AuthenticatedUser, fromIso?: string, toIso?: string): Promise<{ items: CalendarExam[]; entries: CalendarEntryDto[] }> {
     const from = parseDay(fromIso);
     const to = parseDay(toIso);
     if (!from || !to) throw new BadRequestException('from and to must be dates (YYYY-MM-DD)');
@@ -57,7 +62,7 @@ export class ExamCalendarService {
     if (days < 1 || days > CALENDAR_MAX_DAYS) throw new BadRequestException(`Ask for 1 to ${CALENDAR_MAX_DAYS} days`);
     const range = { gte: from, lte: to };
 
-    const [scheduled, unscheduled] = await Promise.all([
+    const [scheduled, unscheduled, entries] = await Promise.all([
       this.prisma.examSessionQuiz.findMany({
         where: { isActiveAttachment: true, examSession: { sessionDate: range, status: { not: 'CANCELLED' } } },
         select: { examSession: { select: { sessionDate: true, startTime: true, endTime: true } }, quiz: { select: QUIZ_SELECT } },
@@ -71,12 +76,14 @@ export class ExamCalendarService {
         },
         select: { ...QUIZ_SELECT, status: true, preferredDate: true, preferredTime: true, durationMinutes: true },
       }),
+      this.academicCalendar.list(from, to),
     ]);
 
     const base = (q: CalendarQuiz) => ({
       quizId: q.id,
       subjectCode: q.subject.code,
       subjectName: q.subject.name,
+      departmentId: q.subject.departmentId,
       quizType: q.quizType,
       batches: q.batches.map(({ batch }) => ({ id: batch.id, label: `${batch.year} ${batch.section}${batch.subsection && batch.subsection !== batch.section ? `/${batch.subsection}` : ''}` })),
       facultyName: q.createdByFaculty.name,
@@ -105,6 +112,6 @@ export class ExamCalendarService {
       (a, b) =>
         a.date.localeCompare(b.date) || (a.startTime ?? '99').localeCompare(b.startTime ?? '99') || a.subjectCode.localeCompare(b.subjectCode),
     );
-    return { items };
+    return { items, entries };
   }
 }

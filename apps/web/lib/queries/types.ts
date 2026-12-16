@@ -1366,8 +1366,18 @@ export interface CalendarExam {
   endTime: string | null;
   subjectCode: string;
   subjectName: string;
+  departmentId: string;
   quizType: string | null;
   batches: { id: string; label: string }[];
   facultyName: string;
   mine: boolean;
+}
+
+/** A holiday (no exam may be planned) or an exam period such as MST (shown only). Dates are "YYYY-MM-DD", both included. */
+export interface CalendarEntry {
+  id: string;
+  title: string;
+  kind: 'HOLIDAY' | 'EXAM_PERIOD';
+  startDate: string;
+  endDate: string;
 }

@@ -44,6 +44,7 @@ const ENTITY_TYPES = [
   'RoomSeat',
   'RoomAvailability',
   'RoomShareRequest',
+  'CalendarEntry',
   'Student',
   'Faculty',
   'FacultySubjectBatchAssignment',

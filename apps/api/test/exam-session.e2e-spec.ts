@@ -213,6 +213,7 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
           endTime: '11:00',
           subjectCode: `DBMS-${suffix}`,
           subjectName: 'DBMS',
+          departmentId,
           quizType: 'QUIZ',
           batches: [{ id: batchAId, label: '2026 A' }],
           facultyName: 'Faculty A',
@@ -241,6 +242,95 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
       await calendar(facultyBToken, '2026-05-31', '2026-05-01').expect(400);
       await calendar(facultyBToken, '2026-02-30', '2026-03-02').expect(400);
       await calendar(facultyBToken, '2026-01-01', '2026-12-31').expect(400);
+    });
+  });
+
+  describe('Holidays and exam periods — /calendar-entries', () => {
+    const as = (token: string) => ({ Authorization: `Bearer ${token}` });
+    const holiday = { title: `  Diwali ${suffix}  `, kind: 'HOLIDAY', start_date: '2026-11-07', end_date: '2026-11-10' };
+    const add = (body: object, token = adminToken) => http().post('/calendar-entries').set(as(token)).send(body);
+    const madeIds: string[] = [];
+    afterAll(() => prisma.calendarEntry.deleteMany({ where: { id: { in: madeIds } } }));
+
+    it('only the admin changes them; faculty read them; nobody without a login', async () => {
+      await http().get('/calendar-entries').expect(401);
+      await add(holiday, facultyAToken).expect(403);
+      const made = (await add(holiday).expect(201)).body;
+      madeIds.push(made.id);
+      expect(made).toEqual({ id: made.id, title: `Diwali ${suffix}`, kind: 'HOLIDAY', startDate: '2026-11-07', endDate: '2026-11-10' });
+      await http().put(`/calendar-entries/${made.id}`).set(as(facultyAToken)).send(holiday).expect(403);
+      await http().delete(`/calendar-entries/${made.id}`).set(as(facultyAToken)).expect(403);
+      expect((await http().get('/calendar-entries').set(as(facultyAToken)).expect(200)).body).toEqual(expect.arrayContaining([made]));
+      // On the calendar when the range only touches its last day.
+      const res = await http().get('/exam-sessions/calendar').query({ from: '2026-11-10', to: '2026-11-30' }).set(as(facultyBToken)).expect(200);
+      expect(res.body.entries).toEqual(expect.arrayContaining([made]));
+    });
+
+    it('refuses a blank name, an unknown kind, dates that are not real, in the wrong order or too long', async () => {
+      for (const bad of [
+        { title: '   ' },
+        { kind: 'PARTY' },
+        { start_date: '2026-11-31' },
+        { start_date: '2026-11-11' },
+        { end_date: '2062-11-10' },
+        { end_date: '2026-11-10T00:00:00Z' },
+      ])
+        await add({ ...holiday, ...bad }).expect(400);
+    });
+
+    it('a holiday blocks new exams on its first and last day, not the days around it', async () => {
+      const session = (date: string) =>
+        http()
+          .post('/exam-sessions')
+          .set(as(facultyAToken))
+          .send({ name: `Holiday ${suffix} ${date}`, session_date: date, start_time: '10:00', end_time: '11:00' });
+      const refused = await session('2026-11-07').expect(400);
+      expect(refused.body.message).toBe(`7 Nov 2026 is a holiday (Diwali ${suffix}). Choose another date.`);
+      await session('2026-11-10').expect(400);
+      await session('2026-11-06').expect(201);
+      const free = (await session('2026-11-11').expect(201)).body;
+      await http()
+        .post(`/exam-sessions/${free.id}/reschedule`)
+        .set(as(facultyAToken))
+        .send({ session_date: '2026-11-08', start_time: '10:00', end_time: '11:00' })
+        .expect(400);
+
+      const draft = await createDraftQuiz();
+      const patch = (body: object, version = draft.version) =>
+        http().patch(`/quizzes/${draft.id}`).set(as(facultyAToken)).set('If-Match', String(version)).send(body);
+      await patch({ preferred_date: '2026-11-08' }).expect(400);
+    });
+
+    it('a date that becomes a holiday later: the draft stays editable but cannot be submitted until it moves', async () => {
+      const draft = await createDraftQuiz(); // 2026-05-01
+      const made = (await add({ title: 'Labour Day', kind: 'HOLIDAY', start_date: '2026-05-01', end_date: '2026-05-01' }).expect(201)).body;
+      try {
+        const edited = await http()
+          .patch(`/quizzes/${draft.id}`)
+          .set(as(facultyAToken))
+          .set('If-Match', String(draft.version))
+          .send({ instructions: 'Bring a pen', preferred_date: '2026-05-01' })
+          .expect(200);
+        await http().post(`/quizzes/${draft.id}/submit`).set(as(facultyAToken)).expect(400);
+        await http()
+          .patch(`/quizzes/${draft.id}`)
+          .set(as(facultyAToken))
+          .set('If-Match', String(edited.body.version))
+          .send({ preferred_date: '2026-05-04' })
+          .expect(200);
+        await http().post(`/quizzes/${draft.id}/submit`).set(as(facultyAToken)).expect(201);
+      } finally {
+        await http().delete(`/calendar-entries/${made.id}`).set(as(adminToken)).expect(204);
+      }
+      await http().delete(`/calendar-entries/${made.id}`).set(as(adminToken)).expect(404);
+    });
+
+    it('an exam period never blocks, and turning a holiday into one unblocks its dates', async () => {
+      const id = madeIds[0];
+      await http().put(`/calendar-entries/${id}`).set(as(adminToken)).send({ ...holiday, title: 'MST', kind: 'EXAM_PERIOD' }).expect(200);
+      await createSession(facultyAToken, { session_date: '2026-11-08' });
+      const log = await prisma.auditLog.findMany({ where: { entityType: 'CalendarEntry', entityId: id }, select: { action: true } });
+      expect(log.map((l) => l.action).sort()).toEqual(['CREATE', 'UPDATE']);
     });
   });
 

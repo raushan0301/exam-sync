@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Clock, Users } from 'lucide-react';
 import { Alert, Button, ConfirmationDialog, DateInput, FormField, Input, LoadingState, TimeInput, cn } from '@/components/ui';
 import { minutesBetween, MIN_EXAM_MINUTES } from '@/lib/exam-clock';
+import { HolidayNote } from '@/components/calendar/HolidayNote';
 import { mapError } from '@/lib/error-mapping';
 import { apiFetch } from '@/lib/api-client';
 import { useCreateExamSession } from '@/lib/mutations/useExamSessionMutations';
@@ -346,6 +347,7 @@ export function NewSessionWizard() {
                         />
                       )}
                     </FormField>
+                    <HolidayNote date={values.session_date} />
                     <div className="grid gap-4 sm:grid-cols-[1.2fr_1fr_1fr_auto]">
                       <FormField<DetailsValues> name="session_date" label="Date" required>
                         {(field) => (

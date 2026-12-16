@@ -9,6 +9,7 @@ import {
   Bell,
   BookOpen,
   CalendarDays,
+  CalendarRange,
   ChevronDown,
   ChevronRight,
   FileText,
@@ -40,6 +41,7 @@ const ICONS: Record<string, LucideIcon> = {
   '/faculty/assignments': BookOpen,
   '/faculty/room-shares': Share2,
   '/faculty/exam-sessions': CalendarDays,
+  '/faculty/exam-calendar': CalendarRange,
   '/faculty/invigilation-duties': ShieldCheck,
   '/faculty/notifications': Bell,
 };
@@ -235,7 +237,7 @@ function TopBar({
   }, []);
 
   return (
-    <header className="relative z-drawer flex h-16 shrink-0 items-center justify-between border-b border-border bg-surface px-3 sm:px-4">
+    <header className="relative z-drawer flex h-16 shrink-0 items-center justify-between border-b border-border bg-surface px-3 sm:px-4 print:hidden">
       <div className="flex items-center gap-2">
         {showMenuButton && <IconButton icon={<Menu size={20} />} aria-label="Open navigation menu" onClick={onMenuClick} className="md:hidden" />}
         {showCollapseButton && (

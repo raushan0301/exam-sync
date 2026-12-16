@@ -1,36 +1,27 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { Alert, cn, ErrorState } from '@/components/ui';
+import { CELL, EntryLines, ExamList, Legend, MonthNav, WEEKDAYS, examCount, longDay, monthLabel, timeLabel } from '@/components/calendar/calendar-parts';
 import { examToday } from '@/lib/attachable-quizzes';
 import { mapError } from '@/lib/error-mapping';
-import { batchClashes, dayState, leadingBlanks, monthDays, overlapsSlot, shiftMonth, type DayState } from '@/lib/exam-calendar';
-import { formatTime, formatTimeRange } from '@/lib/format-time';
-import type { CalendarExam } from '@/lib/queries/types';
+import { batchClashes, byDate, dayState, entriesOn, holidayOn, leadingBlanks, monthDays, overlapsSlot, type DayState } from '@/lib/exam-calendar';
+import type { CalendarEntry, CalendarExam } from '@/lib/queries/types';
 import { useExamCalendar } from '@/lib/queries/useExamCalendar';
-import { EXAM_TYPES } from './exam-types';
-
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-const CELL: Record<DayState, string> = {
-  PAST: 'border-transparent bg-neutral-100 text-text-subtle',
-  CLASH: 'border-danger-border bg-danger-bg text-danger-text hover:border-danger-text',
-  BUSY: 'border-warning-border bg-warning-bg text-warning-text hover:border-warning-text',
-  FREE: 'border-success-border bg-success-bg text-success-text hover:border-success-text',
-};
 
 const LEGEND: { state: DayState; label: string }[] = [
   { state: 'FREE', label: 'No exams' },
   { state: 'BUSY', label: 'Other exams, your batch is free' },
   { state: 'CLASH', label: 'Your batch has an exam' },
+  { state: 'HOLIDAY', label: 'Holiday' },
   { state: 'PAST', label: 'Past' },
 ];
-
-const asDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
-const longDay = (iso: string) => asDate(iso).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-const examCount = (n: number) => `${n} exam${n === 1 ? '' : 's'}`;
-const timeLabel = (e: CalendarExam) => (!e.startTime ? 'Time not set' : e.endTime ? formatTimeRange(e.startTime, e.endTime) : formatTime(e.startTime));
+const HOVER: Partial<Record<DayState, string>> = {
+  CLASH: 'hover:border-danger-text',
+  BUSY: 'hover:border-warning-text',
+  FREE: 'hover:border-success-text',
+};
 
 export interface ExamCalendarProps {
   /** The chosen date ("YYYY-MM-DD"), or "" when none is chosen. */
@@ -46,7 +37,8 @@ export interface ExamCalendarProps {
 
 /**
  * Month view of every exam in the system, so a faculty can see which dates are taken before asking for one. A clash is
- * only a warning: one batch may sit two exams on a day, and the admin sees real student clashes at approval.
+ * only a warning: one batch may sit two exams on a day, and the admin sees real student clashes at approval. A holiday
+ * cannot be chosen.
  */
 export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes, ignoreQuizId }: ExamCalendarProps) {
   const today = examToday();
@@ -58,19 +50,12 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
 
   const days = useMemo(() => monthDays(month), [month]);
   const query = useExamCalendar(days[0], days[days.length - 1]);
-  const byDay = useMemo(() => {
-    const map = new Map<string, CalendarExam[]>();
-    for (const e of query.data?.items ?? []) {
-      if (e.quizId === ignoreQuizId) continue;
-      map.set(e.date, [...(map.get(e.date) ?? []), e]);
-    }
-    return map;
-  }, [query.data, ignoreQuizId]);
+  const byDay = useMemo(() => byDate((query.data?.items ?? []).filter((e) => e.quizId !== ignoreQuizId)), [query.data, ignoreQuizId]);
+  const entries = query.data?.entries ?? [];
 
   const ready = query.isSuccess;
   const total = [...byDay.values()].reduce((n, list) => n + list.length, 0);
-  const freeDays = days.filter((d) => d >= today && !byDay.has(d)).length;
-  const monthName = asDate(days[0]).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const freeDays = days.filter((d) => dayState(d, byDay.get(d) ?? [], [], today, entries) === 'FREE').length;
 
   return (
     <section aria-label="Exam calendar" className="flex flex-col gap-3 border-t border-border pt-4" data-testid="exam-calendar">
@@ -79,26 +64,7 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
           <h3 className="text-base font-semibold text-text">Exam calendar</h3>
           <p className="text-xs text-text-muted">Exams of all faculty. Click a date to choose it.</p>
         </div>
-        <div className="flex items-center gap-1">
-          {month !== today.slice(0, 7) && (
-            <button
-              type="button"
-              onClick={() => setMonth(today.slice(0, 7))}
-              className="h-9 rounded-md px-2.5 text-sm font-medium text-primary-800 hover:bg-neutral-100"
-            >
-              This month
-            </button>
-          )}
-          <MonthButton label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>
-            <ChevronLeft size={18} aria-hidden="true" />
-          </MonthButton>
-          <span className="w-36 text-center text-sm font-semibold text-text" aria-live="polite">
-            {monthName}
-          </span>
-          <MonthButton label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}>
-            <ChevronRight size={18} aria-hidden="true" />
-          </MonthButton>
-        </div>
+        <MonthNav month={month} today={today} onChange={setMonth} />
       </div>
 
       {query.isError ? (
@@ -124,34 +90,51 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
               ))}
               {days.map((date) => {
                 const exams = byDay.get(date) ?? [];
-                const state = dayState(date, exams, batchIds, today);
+                const state = dayState(date, exams, batchIds, today, entries);
                 const past = state === 'PAST';
-                const spoken = !ready ? 'loading' : `${exams.length ? examCount(exams.length) : 'no exams'}${state === 'CLASH' ? ', your batch has an exam' : ''}${past ? ', past' : ''}`;
+                const holiday = holidayOn(entries, date);
+                const period = entriesOn(entries, date).find((e) => e.kind === 'EXAM_PERIOD');
+                const note = holiday ? holiday.title : period?.title;
+                const spoken = !ready
+                  ? 'loading'
+                  : [
+                      exams.length ? examCount(exams.length) : 'no exams',
+                      state === 'CLASH' && 'your batch has an exam',
+                      holiday && `holiday, ${holiday.title}`,
+                      !holiday && period?.title,
+                      past && 'past',
+                    ]
+                      .filter(Boolean)
+                      .join(', ');
                 return (
                   <button
                     key={date}
                     type="button"
-                    disabled={past}
+                    disabled={past || state === 'HOLIDAY'}
+                    title={ready ? note : undefined}
                     aria-pressed={date === chosen}
                     aria-label={`${longDay(date)}: ${spoken}`}
                     data-state={ready ? state : 'LOADING'}
                     onClick={() => onSelect(date)}
                     className={cn(
-                      'flex h-12 flex-col items-center justify-center rounded-md border text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 sm:h-14',
+                      'flex h-12 min-w-0 flex-col items-center justify-center rounded-md border px-0.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 sm:h-14',
                       // Never coloured as free before the answer is in.
-                      ready || past ? CELL[state] : 'animate-pulse border-transparent bg-neutral-100 text-text-muted',
+                      ready || past ? cn(CELL[state], HOVER[state]) : 'animate-pulse border-transparent bg-neutral-100 text-text-muted',
                       date === chosen && 'ring-2 ring-primary-800 ring-offset-1',
                     )}
                   >
                     <span className={cn('text-sm tabular-nums', date === today ? 'font-bold underline underline-offset-2' : 'font-semibold')}>
                       {Number(date.slice(8))}
                     </span>
-                    {ready && exams.length > 0 && (
+                    {ready && exams.length > 0 && state !== 'HOLIDAY' && (
                       <span className="flex items-center gap-0.5 text-2xs leading-tight">
                         {state === 'CLASH' && <AlertTriangle size={10} className="shrink-0" aria-hidden="true" />}
                         {exams.length}
                         <span className="hidden sm:inline">{exams.length === 1 ? 'exam' : 'exams'}</span>
                       </span>
+                    )}
+                    {ready && note && (state === 'HOLIDAY' || exams.length === 0) && (
+                      <span className="hidden w-full truncate text-2xs leading-tight sm:block">{note}</span>
                     )}
                   </button>
                 );
@@ -159,17 +142,15 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
             </div>
           </div>
 
-          <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-text-muted" aria-label="What the colours mean">
-            {LEGEND.filter((l) => l.state !== 'CLASH' || batchIds.length > 0).map((l) => (
-              <li key={l.state} className="flex items-center gap-1.5">
-                <span className={cn('h-3.5 w-3.5 rounded-sm border', CELL[l.state])} aria-hidden="true" />
-                {l.state === 'BUSY' && batchIds.length === 0 ? 'Exams planned' : l.label}
-              </li>
-            ))}
-          </ul>
+          <Legend
+            items={LEGEND.filter((l) => (l.state !== 'CLASH' || batchIds.length > 0) && (l.state !== 'HOLIDAY' || entries.some((e) => e.kind === 'HOLIDAY'))).map(
+              (l) => (l.state === 'BUSY' && batchIds.length === 0 ? { ...l, label: 'Exams planned' } : l),
+            )}
+          />
+          <EntryLines entries={entries} />
           {ready && (
             <p className="text-xs text-text-muted" data-testid="calendar-summary">
-              {monthName}: {examCount(total)} planned or waiting
+              {monthLabel(month)}: {examCount(total)} planned or waiting
               {days[days.length - 1] >= today && ` · ${freeDays} day${freeDays === 1 ? '' : 's'} left with no exams`}
               {batchIds.length === 0 && '. Choose a subject and batch above to see when your students already have an exam.'}
             </p>
@@ -179,6 +160,7 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
             <ChosenDay
               date={chosen}
               past={chosen < today}
+              holiday={holidayOn(entries, chosen)}
               exams={byDay.get(chosen) ?? []}
               batchIds={batchIds}
               time={time}
@@ -191,22 +173,10 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
   );
 }
 
-function MonthButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={onClick}
-      className="flex h-9 w-9 items-center justify-center rounded-md border border-border-strong text-text hover:bg-neutral-100"
-    >
-      {children}
-    </button>
-  );
-}
-
 function ChosenDay({
   date,
   past,
+  holiday,
   exams,
   batchIds,
   time,
@@ -214,6 +184,7 @@ function ChosenDay({
 }: {
   date: string;
   past: boolean;
+  holiday?: CalendarEntry;
   exams: CalendarExam[];
   batchIds: string[];
   time: string;
@@ -229,7 +200,12 @@ function ChosenDay({
         <span className="font-normal text-text-muted"> · {exams.length ? examCount(exams.length) : 'no exams'}</span>
       </p>
       {past && <Alert color="warning">This date has already passed.</Alert>}
-      {clashes.length > 0 && (
+      {holiday && (
+        <Alert color="danger" title={`This date is a holiday: ${holiday.title}`}>
+          No exam can be planned on a holiday. Choose another date.
+        </Alert>
+      )}
+      {clashes.length > 0 && !holiday && (
         <Alert
           color={overlapping.length ? 'danger' : 'warning'}
           title={overlapping.length ? 'Your batch has another exam at this time' : 'Your batch already has an exam on this date'}
@@ -238,31 +214,8 @@ function ChosenDay({
           {overlapping.length ? 'Choose another time or date.' : 'You can still choose it at a different time.'}
         </Alert>
       )}
-      {exams.length > 0 && (
-        <ul className="divide-y divide-border">
-          {/* The ones that matter to this quiz first. */}
-          {[...clashes, ...exams.filter((e) => !clashIds.has(e.quizId))].map((e) => (
-            <li key={e.quizId} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2.5 text-sm" data-testid="calendar-exam">
-              <div className="min-w-0">
-                <p className="text-text">
-                  <span className="font-mono text-xs font-medium">{e.subjectCode}</span> <span className="font-semibold">{e.subjectName}</span>
-                  {e.quizType && <span className="text-text-muted"> · {EXAM_TYPES.find((t) => t.value === e.quizType)?.label ?? e.quizType}</span>}
-                </p>
-                <p className="text-xs text-text-muted">
-                  Batch {e.batches.map((b) => b.label).join(', ') || '—'} · {e.mine ? 'You' : e.facultyName}
-                </p>
-              </div>
-              <p className="text-xs sm:text-right">
-                <span className="block tabular-nums text-text">{timeLabel(e)}</span>
-                <span className={clashIds.has(e.quizId) ? 'font-medium text-danger-text' : 'text-text-muted'}>
-                  {clashIds.has(e.quizId) ? 'Your batch · ' : ''}
-                  {e.state === 'WAITING' ? 'Waiting for approval' : 'Planned'}
-                </span>
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* The ones that matter to this quiz first. */}
+      {exams.length > 0 && <ExamList exams={[...clashes, ...exams.filter((e) => !clashIds.has(e.quizId))]} yourBatch={clashIds} />}
     </div>
   );
 }

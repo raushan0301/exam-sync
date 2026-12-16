@@ -105,6 +105,7 @@ export class AuditLogsService {
       (await p.student.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, rollNumber: true } })).map((x) => ({ id: x.id, label: `${x.rollNumber} · ${x.name}` })),
     );
     add('Faculty', async (ids) => (await p.faculty.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((x) => ({ id: x.id, label: x.name })));
+    add('CalendarEntry', async (ids) => (await p.calendarEntry.findMany({ where: { id: { in: ids } }, select: { id: true, title: true } })).map((x) => ({ id: x.id, label: x.title })));
     add('Department', async (ids) => (await p.department.findMany({ where: { id: { in: ids } }, select: { id: true, code: true } })).map((x) => ({ id: x.id, label: x.code })));
     add('Program', async (ids) => (await p.program.findMany({ where: { id: { in: ids } }, select: { id: true, code: true } })).map((x) => ({ id: x.id, label: x.code })));
     add('Subject', async (ids) => (await p.subject.findMany({ where: { id: { in: ids } }, select: { id: true, code: true, name: true } })).map((x) => ({ id: x.id, label: `${x.code} · ${x.name}` })));

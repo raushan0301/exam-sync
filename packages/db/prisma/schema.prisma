@@ -1782,6 +1782,27 @@ enum AuditAction {
   REACTIVATE
 }
 
+/// HOLIDAY: no exam may be planned on these dates. EXAM_PERIOD: MST/EST weeks, shown on the calendar but never blocking.
+enum CalendarEntryKind {
+  HOLIDAY
+  EXAM_PERIOD
+}
+
+/// A holiday or exam period the admin puts on the exam calendar. Both dates are included; the migration adds a
+/// CHECK that end_date >= start_date.
+model CalendarEntry {
+  id        String            @id @default(uuid()) @db.Uuid
+  title     String
+  kind      CalendarEntryKind
+  startDate DateTime          @map("start_date") @db.Date
+  endDate   DateTime          @map("end_date") @db.Date
+  createdAt DateTime          @default(now()) @map("created_at")
+  updatedAt DateTime          @updatedAt @map("updated_at")
+
+  @@index([startDate, endDate])
+  @@map("calendar_entries")
+}
+
 enum RoomHoldKind {
   MAIN
   BACKUP

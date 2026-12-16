@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Network,
   CalendarDays,
+  CalendarRange,
   ChevronDown,
   ChevronRight,
   DoorOpen,
@@ -36,6 +37,7 @@ import { ADMIN_NAV, isNavGroup, isNavItemActive, type NavGroup, type NavLeaf } f
 const ICONS: Record<string, LucideIcon> = {
   '/admin/dashboard': LayoutDashboard,
   '/admin/academic-structure': Network,
+  '/admin/exam-calendar': CalendarRange,
   '/admin/exam-sessions': CalendarDays,
   '/admin/rooms': DoorOpen,
   '/admin/incidents': AlertTriangle,

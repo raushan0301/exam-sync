@@ -66,6 +66,7 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
   let roomHolds: { placeForApprovedQuiz: jest.Mock; activeHoldsForQuiz: jest.Mock };
   let roomShares: { syncForQuiz: jest.Mock; listForQuiz: jest.Mock; cancelPendingFor: jest.Mock; resyncRequestersOf: jest.Mock };
   let service: QuizzesService;
+  let assertNotHoliday: jest.Mock;
 
   const createDto = {
     title: 'DBMS Quiz 1',
@@ -100,6 +101,7 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
     prisma.quizBatch.findMany.mockResolvedValue([]); // default; overridden per-test where batch ids matter
     facultyService.findById.mockResolvedValue({ id: 'faculty-1', userId: 'user-faculty-1' });
 
+    assertNotHoliday = jest.fn();
     service = new QuizzesService(
       prisma,
       auditHook as unknown as AuditHookService,
@@ -114,6 +116,7 @@ describe('QuizzesService — DRAFT/SUBMITTED/APPROVED/REJECTED lifecycle (Phase 
       enrollmentsService as unknown as EnrollmentsService,
       roomHolds as unknown as RoomHoldsService,
       roomShares as any,
+      { assertNotHoliday } as any,
     );
   });
 

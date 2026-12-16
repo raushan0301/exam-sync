@@ -44,11 +44,11 @@ describe('nav config data shape', () => {
     expect(item).toBeUndefined();
   });
 
-  it('FACULTY nav has 8 top-level entries including Dashboard, Room Share Requests and Notifications', () => {
+  it('FACULTY nav has 9 top-level entries including Dashboard, Room Share Requests and Notifications', () => {
     expect(FACULTY_NAV.some((e) => e.label === 'Dashboard')).toBe(true);
     expect(FACULTY_NAV.some((e) => e.label === 'Notifications')).toBe(true);
     expect(FACULTY_NAV.some((e) => e.label === 'Room Share Requests')).toBe(true);
-    expect(FACULTY_NAV).toHaveLength(8);
+    expect(FACULTY_NAV).toHaveLength(9);
   });
 
   it('STUDENT nav is the four bottom-bar tabs', () => {

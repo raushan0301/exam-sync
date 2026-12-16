@@ -75,7 +75,7 @@ export class ExamSessionsController {
   }
 
   /**
-   * Every faculty's exams between two dates (at most six weeks), for choosing a date. Not scoped to the caller: it
+   * Every faculty's exams between two dates (at most 184 days), with holidays, for choosing a date. Not scoped to the caller: it
    * carries only subject, batches, time and teacher. Declared before `:id` like `board`.
    */
   @Roles(ROLE.ADMIN, ROLE.FACULTY)

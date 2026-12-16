@@ -36,6 +36,7 @@ export const queryKeys = {
   examSessionLive: (id: string) => ['exam-sessions', 'detail', id, 'live'] as const,
   examSessionBoard: (params: Record<string, string | undefined>) => ['exam-sessions', 'board', params] as const,
   examCalendar: (params: Record<string, string | undefined>) => ['exam-sessions', 'calendar', params] as const,
+  calendarEntries: ['calendar-entries'] as const,
   roomRequests: (params?: Record<string, string | undefined>) => ['room-requests', 'list', params ?? {}] as const,
   roomRequest: (id: string) => ['room-requests', 'detail', id] as const,
   extraRooms: (examSessionId: string) => ['exam-sessions', examSessionId, 'rooms', 'extra'] as const,

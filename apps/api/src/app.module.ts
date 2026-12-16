@@ -8,6 +8,7 @@ import { AuditHookModule } from './common/audit/audit-hook.module';
 import { ImportJobsModule } from './common/import-jobs/import-jobs.module';
 import { NotificationsOutboxModule } from './common/notifications-outbox/notifications-outbox.module';
 import { RoomHoldsModule } from './common/room-holds/room-holds.module';
+import { AcademicCalendarModule } from './common/academic-calendar/academic-calendar.module';
 import { QueueModule } from './common/queue/queue.module';
 import { HealthModule } from './modules/health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -48,6 +49,7 @@ import { AdministrationModule } from './modules/administration/administration.mo
     ImportJobsModule,
     NotificationsOutboxModule,
     RoomHoldsModule,
+    AcademicCalendarModule,
     QueueModule,
     HealthModule,
     AuthModule,

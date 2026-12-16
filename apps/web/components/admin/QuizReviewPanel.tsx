@@ -14,6 +14,7 @@ import { useApproveQuiz, useRejectQuiz } from '@/lib/mutations/useQuizMutations'
 import { ApiError } from '@/lib/api-client';
 import { mapError, specificForbiddenMessage } from '@/lib/error-mapping';
 import { roomLabel } from '@/lib/room-labels';
+import { HolidayNote } from '@/components/calendar/HolidayNote';
 import type { Quiz, QuizApprovalHistoryEntry, RoomAvailabilityPreview } from '@/lib/queries/types';
 
 const HISTORY: Record<string, { label: string; dot: string; text: string }> = {
@@ -244,6 +245,10 @@ export function QuizReviewPanel({ quizId, row, onClose, onDone }: { quizId: stri
 
           <Box className="p-4" testId="quiz-checks">
             <h3 className="text-sm font-semibold text-text">Checks</h3>
+            {/* A holiday added after the faculty submitted. */}
+            <div className="mt-3 empty:hidden">
+              <HolidayNote date={quiz.preferredDate}>Reject it so the faculty can choose another date.</HolidayNote>
+            </div>
             {rooms.isLoading ? (
               <Skeleton className="mt-3 h-16 w-full" />
             ) : (

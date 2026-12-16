@@ -74,6 +74,7 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
   let roomHolds: { activeHoldsForQuiz: jest.Mock; releaseForQuizzes: jest.Mock; releaseForRequest: jest.Mock };
   let roomShares: { resyncRequestersOf: jest.Mock; cancelPendingFor: jest.Mock };
   let service: ExamSessionsService;
+  let assertNotHoliday: jest.Mock;
 
   beforeEach(() => {
     prisma = buildPrismaMock();
@@ -91,6 +92,7 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
     roomShares = { resyncRequestersOf: jest.fn(), cancelPendingFor: jest.fn() };
     roomHolds = { activeHoldsForQuiz: jest.fn().mockResolvedValue([]), releaseForQuizzes: jest.fn().mockResolvedValue([]), releaseForRequest: jest.fn() };
 
+    assertNotHoliday = jest.fn();
     service = new ExamSessionsService(
       prisma,
       auditHook as unknown as AuditHookService,
@@ -103,6 +105,7 @@ describe('ExamSessionsService (create, attach/detach, reschedule, cancel — con
       facultyService as unknown as FacultyService,
       roomHolds as unknown as RoomHoldsService,
       roomShares as any,
+      { assertNotHoliday } as any,
     );
   });
 
