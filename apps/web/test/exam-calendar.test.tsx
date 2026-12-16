@@ -6,7 +6,7 @@ import { http, HttpResponse } from 'msw';
 import { ExamCalendar } from '@/components/quiz/ExamCalendar';
 import { examToday } from '@/lib/attachable-quizzes';
 import { dayState, holidayOn, leadingBlanks, monthDays, overlapsSlot, shiftMonth } from '@/lib/exam-calendar';
-import type { CalendarEntry, CalendarExam } from '@/lib/queries/types';
+import type { CalendarEntry, CalendarExam, ExamPlan } from '@/lib/queries/types';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
 import { server } from './msw/server';
@@ -76,7 +76,7 @@ describe('ExamCalendar', () => {
     return (
       <>
         <output data-testid="value">{value}</output>
-        <ExamCalendar value={value} onSelect={setValue} batchIds={batchIds} time={time} durationMinutes={60} ignoreQuizId={ignoreQuizId} />
+        <ExamCalendar value={value} onSelect={setValue} batchIds={batchIds} time={time} durationMinutes={60} studentCount={60} ignoreQuizId={ignoreQuizId} />
       </>
     );
   }
@@ -142,5 +142,61 @@ describe('ExamCalendar', () => {
     expect((await day(/13 January 2030/)).getAttribute('data-state')).toBe('LOADING');
     await waitFor(() => expect(screen.getByText(/Couldn't load the exam calendar/)).toBeInTheDocument(), { timeout: 5000 });
     expect(screen.queryByRole('button', { name: /13 January 2030/ })).not.toBeInTheDocument();
+  });
+
+  describe('rooms, busy week and best dates', () => {
+    const rooms = { freeRooms: 4, freeSeats: 120, sharedRooms: 1, sharedSeats: 30 };
+    const best = { ...rooms, date: '2030-01-12', otherExams: 0, weekExams: 1, period: null };
+    const plan = (over: Partial<ExamPlan> = {}) => {
+      const asked: string[] = [];
+      server.use(
+        http.get(`${API_BASE_URL}/exam-planning`, ({ request }) => {
+          asked.push(new URL(request.url).search);
+          return HttpResponse.json({ slot: { ...rooms, date: '2030-01-10', enough: 'YES' }, busyWeeks: [], bestDates: [best], ...over });
+        }),
+      );
+      return asked;
+    };
+
+    it('says what is missing and asks nothing until the form has it', async () => {
+      answer([]);
+      const asked = plan();
+      renderWithProviders(<Harness batchIds={[]} />);
+      expect(screen.getByTestId('best-dates')).toHaveTextContent('Fill in the subject and batch and the time to see them.');
+      await day(/13 January 2030: no exams/);
+      expect(asked).toEqual([]);
+    });
+
+    it('shows free rooms and the busy week, and a best date is chosen with one click', async () => {
+      answer([]);
+      const asked = plan({ busyWeeks: [{ batchId: 'b1', label: '2023 A/A1', exams: [{ date: '2030-01-07', subjectCode: 'CS301' }, { date: '2030-01-09', subjectCode: 'CS302' }] }] });
+      renderWithProviders(<Harness initial="2030-01-10" time="10:00" ignoreQuizId="q9" />);
+      expect(await screen.findByTestId('free-rooms')).toHaveTextContent('4 rooms free at this time with 120 seats, enough for your 60 students.');
+      expect(screen.getByText('Batch 2023 A/A1 already has 2 exams in this week')).toBeInTheDocument();
+      expect(screen.getByText(/CS301 on Mon 7 Jan; CS302 on Wed 9 Jan|CS301 on Mon, 7 Jan; CS302 on Wed, 9 Jan/)).toBeInTheDocument();
+      expect(asked[0]).toBe('?date=2030-01-10&time=10%3A00&duration_minutes=60&student_count=60&batch_ids=b1&ignore_quiz_id=q9');
+      await userEvent.click(screen.getByRole('button', { name: /Sat,? 12 Jan.*4 rooms free, 120 seats.*Batch has 1 exam that week/ }));
+      expect(screen.getByTestId('value')).toHaveTextContent('2030-01-12');
+    });
+
+    it('says when seats are only left in shared rooms, and when there are not enough at all', async () => {
+      answer([]);
+      plan({ slot: { ...rooms, freeSeats: 40, date: '2030-01-10', enough: 'SHARED_ONLY' }, bestDates: [] });
+      const first = renderWithProviders(<Harness initial="2030-01-10" time="10:00" />);
+      expect(await screen.findByText('You may have to share a room at this time')).toBeInTheDocument();
+      expect(screen.getByText(/No date near this one has enough free rooms/)).toBeInTheDocument();
+      first.unmount();
+      plan({ slot: { ...rooms, freeSeats: 10, date: '2030-01-10', enough: 'NO' } });
+      renderWithProviders(<Harness initial="2030-01-10" time="10:00" />);
+      expect(await screen.findByText(/Only 40 seats left for your 60 students/)).toBeInTheDocument();
+    });
+
+    it('a failed room check says so and never claims rooms are free', async () => {
+      answer([]);
+      server.use(http.get(`${API_BASE_URL}/exam-planning`, () => HttpResponse.json({ message: 'x' }, { status: 500 })));
+      renderWithProviders(<Harness initial="2030-01-10" time="10:00" />);
+      expect(await screen.findByText(/Couldn't check the rooms/, {}, { timeout: 5000 })).toBeInTheDocument();
+      expect(screen.queryByTestId('free-rooms')).not.toBeInTheDocument();
+    });
   });
 });

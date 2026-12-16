@@ -8,3 +8,5 @@ export { ExamSessionsService } from './exam-sessions.service';
 // own faculty-only write endpoints the same way QuizOwnershipService gates
 // quiz PATCH/submit — see this service's own header comment.
 export { ExamSessionOwnershipService } from './exam-session-ownership.service';
+// Room allocation's exam planning reads every exam between two dates from here.
+export { ExamCalendarService, type CalendarExam } from './exam-calendar.service';

@@ -1381,3 +1381,19 @@ export interface CalendarEntry {
   startDate: string;
   endDate: string;
 }
+
+/** Rooms and seats open in one slot; `shared*` are seats left in rooms another exam uses, on top of `free*`. */
+export interface SlotCapacity {
+  freeRooms: number;
+  freeSeats: number;
+  sharedRooms: number;
+  sharedSeats: number;
+}
+
+/** `GET /exam-planning` — help with choosing an exam date. Dates are "YYYY-MM-DD". */
+export interface ExamPlan {
+  slot: (SlotCapacity & { date: string; enough: 'YES' | 'SHARED_ONLY' | 'NO' }) | null;
+  /** Chosen batches with two or more exams in the chosen date's week (Monday to Sunday). */
+  busyWeeks: { batchId: string; label: string; exams: { date: string; subjectCode: string }[] }[];
+  bestDates: (SlotCapacity & { date: string; otherExams: number; weekExams: number; period: string | null })[];
+}

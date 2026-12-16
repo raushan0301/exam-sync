@@ -466,4 +466,34 @@ describe('Two faculty share one room at the same time (e2e)', () => {
       expect(new Set(used).size).toBe(12);
     }, 60_000);
   });
+
+  it('planning a date: counts free and shared rooms like the room suggestions, warns of a busy week and skips the batch\'s own exam days', async () => {
+    const room = await createRoom(4, 4);
+    const first = await draftQuiz('A', '2031-06-11', '10:00', [room]); // a Wednesday
+    await post(`/quizzes/${first.id}/submit`, drA).expect(201);
+    await draftQuiz('A', '2031-06-10').then((q) => post(`/quizzes/${q.id}/submit`, drA).expect(201));
+    const plan = (token: string, query: object) => http().get('/exam-planning').query(query).set('Authorization', `Bearer ${token}`);
+    const base = { time: '10:30', duration_minutes: 60, student_count: 6 };
+
+    // Dr B at an overlapping time: the room Dr A asked for counts as shared, not free, and the totals match the suggestions.
+    const mine = await draftQuiz('B', '2031-06-11', '10:30');
+    const suggest = (await get(`/quizzes/${mine.id}/rooms/suggest`, drB).expect(200)).body;
+    const { slot, busyWeeks } = (await plan(drB, { ...base, date: '2031-06-11', batch_ids: ids.batchB, ignore_quiz_id: mine.id }).expect(200)).body;
+    expect(slot.freeRooms + slot.sharedRooms).toBe(suggest.availableRoomCount);
+    expect(slot.freeSeats + slot.sharedSeats).toBe(suggest.allRooms.reduce((n: number, r: any) => n + r.capacity, 0));
+    expect(slot.sharedRooms).toBe(suggest.allRooms.filter((r: any) => r.sharedWith?.length).length);
+    expect(slot.sharedSeats).toBeGreaterThanOrEqual(10);
+    expect(busyWeeks).toEqual([]);
+
+    // Dr A's class already has two exams that week; quiet weeks come first.
+    const a = (await plan(drA, { ...base, date: '2031-06-12', batch_ids: ids.batchA }).expect(200)).body;
+    expect(a.busyWeeks).toHaveLength(1);
+    expect(a.busyWeeks[0].exams.map((e: any) => e.date)).toEqual(['2031-06-10', '2031-06-11']);
+    if (a.slot.freeSeats >= 6) expect(a.bestDates.map((d: any) => d.date)).toEqual(['2031-06-16', '2031-06-17', '2031-06-07']);
+
+    await plan(admin, { ...base, batch_ids: ids.batchA }).expect(403);
+    await http().get('/exam-planning').expect(401);
+    for (const bad of [{ time: '25:00' }, { student_count: 0 }, { batch_ids: 'x' }, { date: '2031-02-30' }, { duration_minutes: undefined }])
+      await plan(drA, { ...base, batch_ids: ids.batchA, ...bad }).expect(400);
+  });
 });

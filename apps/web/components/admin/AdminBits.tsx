@@ -255,14 +255,7 @@ export function useWide(): boolean {
 }
 
 /** Debounces a fast-changing value (search boxes) so the server is asked once the typing pauses. */
-export function useDebouncedValue<T>(value: T, ms = 300): T {
-  const [v, setV] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms, setV]);
-  return v;
-}
+export { useDebouncedValue } from '@/lib/use-debounced-value';
 
 /**
  * List on the left, detail panel on the right (screens 32, 34, 35, 38, 39, 40). Wide screens show both side by side;

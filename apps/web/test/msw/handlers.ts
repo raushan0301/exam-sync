@@ -1474,6 +1474,8 @@ export const handlers = [
 
   // GET /exam-sessions/calendar — no exams by default (tests override with server.use).
   http.get(`${API_BASE_URL}/exam-sessions/calendar`, () => HttpResponse.json({ items: [], entries: [] })),
+  // GET /exam-planning — nothing to suggest by default.
+  http.get(`${API_BASE_URL}/exam-planning`, () => HttpResponse.json({ slot: null, busyWeeks: [], bestDates: [] })),
   // GET /calendar-entries — none by default.
   http.get(`${API_BASE_URL}/calendar-entries`, () => HttpResponse.json([])),
 

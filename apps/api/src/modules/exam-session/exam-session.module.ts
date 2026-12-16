@@ -35,6 +35,6 @@ import { QuizModule } from '../quiz';
     ExamSessionOwnershipService,
     ExamSessionSuspensionService,
   ],
-  exports: [ExamSessionsService, ExamSessionOwnershipService],
+  exports: [ExamSessionsService, ExamSessionOwnershipService, ExamCalendarService],
 })
 export class ExamSessionModule {}

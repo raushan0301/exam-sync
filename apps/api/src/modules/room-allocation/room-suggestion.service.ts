@@ -5,7 +5,7 @@ import { AuthenticatedUser } from '../../common/auth/auth.types';
 import { ExamSessionsService, ExamSessionOwnershipService } from '../exam-session';
 import { ConflictEngineService } from '../conflict-engine';
 import { RoomsService } from '../rooms';
-import { MAX_EXAMS_PER_ROOM, RoomHoldsService, SharedHold } from '../../common/room-holds/room-holds.service';
+import { HoldWindow, MAX_EXAMS_PER_ROOM, RoomHoldsService, SharedHold } from '../../common/room-holds/room-holds.service';
 import { fewestRoomsPlan, PoolRoom, RoomPlan, spreadEvenly, togetherPlan } from './room-suggestion-planner';
 import { QuizzesService, QuizOwnershipService, RESUBMITTABLE_QUIZ_STATUSES } from '../quiz';
 
@@ -103,6 +103,14 @@ export interface RoomSuggestionResponse {
   closedRooms: ClosedRoom[];
   /** Session stage: why rooms already approved with the session's quizzes can't simply be allocated now (empty: they can). */
   approvedRoomIssues?: { roomId: string; message: string }[];
+}
+
+/** Rooms and seats open in one slot. `shared*` are the seats left in rooms another exam uses, on top of `free*`. */
+export interface SlotCapacity {
+  freeRooms: number;
+  freeSeats: number;
+  sharedRooms: number;
+  sharedSeats: number;
 }
 
 /** FULL: other exams use every seat; TWO_EXAMS: the room already holds as many exams as it may. */
@@ -228,6 +236,18 @@ export class RoomSuggestionService {
     return (await this.survey(sessionDate, startTime, endTime, excludeExamSessionId, ownQuizIds, allowAsking)).pool;
   }
 
+  /**
+   * How many rooms and seats a slot offers, before any room is asked for: rooms nobody else uses, and rooms that still
+   * have seats next to one other exam (its faculty must agree). Same rules as the quiz's room suggestions.
+   */
+  async slotCapacity(window: HoldWindow, ownQuizIds: string[] = []): Promise<SlotCapacity> {
+    const { pool, usedIds } = await this.survey(window.date, window.start, window.end, NIL_EXAM_SESSION_ID, ownQuizIds, true);
+    const seats = (rooms: PoolRoom[]) => rooms.reduce((sum, r) => sum + r.capacity, 0);
+    const shared = pool.filter((r) => usedIds.has(r.roomId));
+    const free = pool.filter((r) => !usedIds.has(r.roomId));
+    return { freeRooms: free.length, freeSeats: seats(free), sharedRooms: shared.length, sharedSeats: seats(shared) };
+  }
+
   /** The pool, plus the rooms left out of it only because of other exams (full, or already two exams in them). */
   private async survey(
     sessionDate: Date,
@@ -236,7 +256,7 @@ export class RoomSuggestionService {
     excludeExamSessionId: string,
     ownQuizIds: string[],
     allowAsking: boolean,
-  ): Promise<{ pool: PoolRoom[]; closed: Omit<ClosedRoom, 'sharedWith'>[] }> {
+  ): Promise<{ pool: PoolRoom[]; closed: Omit<ClosedRoom, 'sharedWith'>[]; usedIds: Set<string> }> {
     const candidates = await this.roomsService.findAvailable({
       date: sessionDate.toISOString().slice(0, 10),
       start_time: startTime.toISOString().slice(11, 16),
@@ -280,7 +300,7 @@ export class RoomSuggestionService {
         capacity: free(r.id),
       }))
       .filter((r) => r.capacity > 0);
-    return { pool, closed };
+    return { pool, closed, usedIds: new Set([...occupants].filter(([, list]) => list.length > 0).map(([id]) => id)) };
   }
 
   private async buildResponse(

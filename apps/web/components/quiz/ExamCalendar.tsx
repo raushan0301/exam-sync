@@ -4,11 +4,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Alert, cn, ErrorState } from '@/components/ui';
 import { CELL, EntryLines, ExamList, Legend, MonthNav, WEEKDAYS, examCount, longDay, monthLabel, timeLabel } from '@/components/calendar/calendar-parts';
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { examToday } from '@/lib/attachable-quizzes';
 import { mapError } from '@/lib/error-mapping';
 import { batchClashes, byDate, dayState, entriesOn, holidayOn, leadingBlanks, monthDays, overlapsSlot, type DayState } from '@/lib/exam-calendar';
-import type { CalendarEntry, CalendarExam } from '@/lib/queries/types';
+import type { CalendarEntry, CalendarExam, ExamPlan } from '@/lib/queries/types';
 import { useExamCalendar } from '@/lib/queries/useExamCalendar';
+import { useExamPlan } from '@/lib/queries/useExamPlan';
+import { BestDates, SlotNotes } from './ExamPlanHints';
 
 const LEGEND: { state: DayState; label: string }[] = [
   { state: 'FREE', label: 'No exams' },
@@ -31,6 +34,7 @@ export interface ExamCalendarProps {
   batchIds: string[];
   time: string;
   durationMinutes: number;
+  studentCount: number;
   /** Leave this quiz out (the one being edited). */
   ignoreQuizId?: string;
 }
@@ -40,7 +44,7 @@ export interface ExamCalendarProps {
  * only a warning: one batch may sit two exams on a day, and the admin sees real student clashes at approval. A holiday
  * cannot be chosen.
  */
-export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes, ignoreQuizId }: ExamCalendarProps) {
+export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes, studentCount, ignoreQuizId }: ExamCalendarProps) {
   const today = examToday();
   const chosen = /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= '2000' ? value : '';
   const [month, setMonth] = useState((chosen || today).slice(0, 7));
@@ -52,6 +56,19 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
   const query = useExamCalendar(days[0], days[days.length - 1]);
   const byDay = useMemo(() => byDate((query.data?.items ?? []).filter((e) => e.quizId !== ignoreQuizId)), [query.data, ignoreQuizId]);
   const entries = query.data?.entries ?? [];
+
+  // Typed numbers settle first, so the rooms are not checked on every key press.
+  const settledMinutes = useDebouncedValue(durationMinutes, 500);
+  const settledStudents = useDebouncedValue(studentCount, 500);
+  const plan = useExamPlan({ date: chosen, time, durationMinutes: settledMinutes, studentCount: settledStudents, batchIds, ignoreQuizId });
+  const missing = [
+    batchIds.length === 0 && 'the subject and batch',
+    !(durationMinutes > 0) && 'the duration',
+    !(studentCount > 0) && 'the number of students',
+    !/^\d{2}:\d{2}/.test(time) && 'the time',
+  ].filter((m): m is string => !!m);
+  const settling = settledMinutes !== durationMinutes || settledStudents !== studentCount;
+  const currentPlan = missing.length === 0 && !settling ? plan.data : undefined;
 
   const ready = query.isSuccess;
   const total = [...byDay.values()].reduce((n, list) => n + list.length, 0);
@@ -165,8 +182,18 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
               batchIds={batchIds}
               time={time}
               durationMinutes={durationMinutes}
+              plan={currentPlan}
+              studentCount={studentCount}
             />
           )}
+          <BestDates
+            plan={currentPlan}
+            missing={missing}
+            loading={plan.isPending || settling}
+            failed={plan.isError && !plan.isFetching}
+            onRetry={() => plan.refetch()}
+            onSelect={onSelect}
+          />
         </>
       )}
     </section>
@@ -181,6 +208,8 @@ function ChosenDay({
   batchIds,
   time,
   durationMinutes,
+  plan,
+  studentCount,
 }: {
   date: string;
   past: boolean;
@@ -189,6 +218,8 @@ function ChosenDay({
   batchIds: string[];
   time: string;
   durationMinutes: number;
+  plan?: ExamPlan;
+  studentCount: number;
 }) {
   const clashes = batchClashes(exams, batchIds);
   const overlapping = clashes.filter((e) => overlapsSlot(e, time, durationMinutes));
@@ -214,6 +245,7 @@ function ChosenDay({
           {overlapping.length ? 'Choose another time or date.' : 'You can still choose it at a different time.'}
         </Alert>
       )}
+      {plan && !holiday && !past && <SlotNotes plan={plan} studentCount={studentCount} />}
       {/* The ones that matter to this quiz first. */}
       {exams.length > 0 && <ExamList exams={[...clashes, ...exams.filter((e) => !clashIds.has(e.quizId))]} yourBatch={clashIds} />}
     </div>

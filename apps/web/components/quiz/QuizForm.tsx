@@ -499,6 +499,7 @@ export function QuizForm({
               batchIds={values.batch_ids}
               time={values.preferred_time ?? ''}
               durationMinutes={Number(values.duration_minutes) || 0}
+              studentCount={Number(values.student_count) || 0}
               ignoreQuizId={quizId}
             />
             <p className="flex items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-xs text-text-muted">
