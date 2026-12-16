@@ -3,6 +3,7 @@ import { ExamSessionsController } from './exam-sessions.controller';
 import { ExamSessionsService } from './exam-sessions.service';
 import { ExamSessionOverviewService } from './exam-session-overview.service';
 import { ExamSessionBoardService } from './exam-session-board.service';
+import { ExamCalendarService } from './exam-calendar.service';
 import { ExamSessionLiveService } from './exam-session-live.service';
 import { ExamSessionsAccessRepository } from './exam-sessions-access.repository';
 import { ExamSessionOwnershipService } from './exam-session-ownership.service';
@@ -28,6 +29,7 @@ import { QuizModule } from '../quiz';
     ExamSessionsService,
     ExamSessionOverviewService,
     ExamSessionBoardService,
+    ExamCalendarService,
     ExamSessionLiveService,
     ExamSessionsAccessRepository,
     ExamSessionOwnershipService,

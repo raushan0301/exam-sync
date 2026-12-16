@@ -1353,3 +1353,21 @@ export interface HealthDetails {
   reports24h: { completed: number; failed: number; pending: number; running: number; avgDurationMs: number | null };
   recentErrors: { source: string; message: string; lastAt: string; count: number; critical: boolean }[];
 }
+
+/** One exam on the system-wide calendar (`GET /exam-sessions/calendar`). Never carries titles, rooms or students. */
+export interface CalendarExam {
+  quizId: string;
+  /** PLANNED: scheduled or approved. WAITING: sent to the admin, not approved yet. */
+  state: 'PLANNED' | 'WAITING';
+  /** "YYYY-MM-DD" */
+  date: string;
+  /** "HH:MM" */
+  startTime: string | null;
+  endTime: string | null;
+  subjectCode: string;
+  subjectName: string;
+  quizType: string | null;
+  batches: { id: string; label: string }[];
+  facultyName: string;
+  mine: boolean;
+}

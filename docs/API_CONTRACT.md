@@ -91,6 +91,7 @@ REST, JSON, `/api/v1` prefix, bearer JWT auth. This is a **contract**, not an im
 | POST | `/exam-sessions/{id}/reschedule` | ADMIN | `{session_date, start_time, end_time}` | `409` on new conflicts (EC-021). Notifies assigned students and, once per faculty member, every invigilator (`EXAM_SESSION_RESCHEDULED`, `as_invigilator: true`, rooms listed) |
 | ~~POST~~ | ~~`/exam-sessions/{id}/cancel`~~ | — | **Removed.** Sessions are no longer cancelled directly; faculty request a suspension and an admin approves it (see *Suspension Requests* below). | — |
 | GET | `/exam-sessions/{id}` | scoped | full detail incl. quizzes, rooms, status | — |
+| GET | `/exam-sessions/calendar?from=YYYY-MM-DD&to=YYYY-MM-DD` | ADMIN, FACULTY (**not** scoped to own exams) | at most 42 days. Returns `{items: [{quizId, state: PLANNED\|WAITING, date, startTime, endTime, subjectCode, subjectName, quizType, batches: [{id, label}], facultyName, mine}]}`: exams in a non-cancelled session on the session's date, plus submitted (WAITING) and approved quizzes not in a session on their preferred date. No titles, rooms or students; drafts, rejected and suspended quizzes are left out. | `400` on a bad or too long range |
 | GET | `/exam-sessions/{id}/conflicts` | ADMIN | dry-run check without committing | returns HARD/WARNING list |
 
 ### Suspension Requests

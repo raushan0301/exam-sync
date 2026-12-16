@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query 
 import { ExamSessionsService } from './exam-sessions.service';
 import { ExamSessionOverviewService } from './exam-session-overview.service';
 import { ExamSessionBoardService } from './exam-session-board.service';
+import { ExamCalendarService } from './exam-calendar.service';
 import { ExamSessionLiveService } from './exam-session-live.service';
 import { CreateExamSessionDto } from './dto/create-exam-session.dto';
 import { RescheduleExamSessionDto } from './dto/reschedule-exam-session.dto';
@@ -30,6 +31,7 @@ export class ExamSessionsController {
     private readonly overviewService: ExamSessionOverviewService,
     private readonly boardService: ExamSessionBoardService,
     private readonly liveService: ExamSessionLiveService,
+    private readonly calendarService: ExamCalendarService,
   ) {}
 
   /**
@@ -70,6 +72,16 @@ export class ExamSessionsController {
     @Query('limit') limit?: string,
   ) {
     return this.boardService.getBoard(actor, { tab, q, status, subjectId, range, cursor, limit: limit ? parseInt(limit, 10) : undefined });
+  }
+
+  /**
+   * Every faculty's exams between two dates (at most six weeks), for choosing a date. Not scoped to the caller: it
+   * carries only subject, batches, time and teacher. Declared before `:id` like `board`.
+   */
+  @Roles(ROLE.ADMIN, ROLE.FACULTY)
+  @Get('calendar')
+  calendar(@CurrentUser() actor: AuthenticatedUser, @Query('from') from?: string, @Query('to') to?: string) {
+    return this.calendarService.getCalendar(actor, from, to);
   }
 
   /** "scoped" per API_CONTRACT.md — resolved inside the service (ADMIN sees any session, unscoped; FACULTY sees a session iff they own/co-instruct an attached quiz). */

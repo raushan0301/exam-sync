@@ -42,6 +42,10 @@ describe('ExamSessionsController — @Roles metadata (faculty-lifecycle-ownershi
     expect(rolesOf('list')).toEqual(expect.arrayContaining([ROLE.ADMIN, ROLE.FACULTY]));
   });
 
+  it('calendar (GET calendar): ADMIN and FACULTY only, so students never see it', () => {
+    expect(rolesOf('calendar')).toEqual([ROLE.ADMIN, ROLE.FACULTY]);
+  });
+
   it('conflicts (GET :id/conflicts): ADMIN retains read access, alongside FACULTY', () => {
     expect(rolesOf('conflicts')).toEqual(expect.arrayContaining([ROLE.ADMIN, ROLE.FACULTY]));
   });

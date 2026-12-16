@@ -190,6 +190,60 @@ describe('Exam Sessions (e2e) — faculty-led lifecycle', () => {
     await http().post(`/suspension-requests/${requested.body.id}/approve`).set('Authorization', `Bearer ${adminToken}`).send({}).expect(200);
   }
 
+  describe('GET /exam-sessions/calendar — every faculty\'s exams', () => {
+    const calendar = (token: string, from = '2026-05-01', to = '2026-05-31') =>
+      http().get('/exam-sessions/calendar').query({ from, to }).set('Authorization', `Bearer ${token}`);
+
+    it('shows another faculty planned and waiting exams without private details, never drafts', async () => {
+      const draft = await createDraftQuiz();
+      const waiting = await createDraftQuiz();
+      await http().post(`/quizzes/${waiting.id}/submit`).set('Authorization', `Bearer ${facultyAToken}`).expect(201);
+      const approved = await createApprovedQuiz();
+
+      const items = (await calendar(facultyBToken).expect(200)).body.items as Record<string, unknown>[];
+      const find = (id: string) => items.filter((i) => i.quizId === id);
+      expect(find(draft.id)).toHaveLength(0);
+      expect(find(waiting.id)[0]).toMatchObject({ state: 'WAITING', date: '2026-05-01', startTime: '10:00', endTime: '11:00', mine: false });
+      expect(find(approved.id)).toEqual([
+        {
+          quizId: approved.id,
+          state: 'PLANNED',
+          date: '2026-05-01',
+          startTime: '10:00',
+          endTime: '11:00',
+          subjectCode: `DBMS-${suffix}`,
+          subjectName: 'DBMS',
+          quizType: 'QUIZ',
+          batches: [{ id: batchAId, label: '2026 A' }],
+          facultyName: 'Faculty A',
+          mine: false,
+        },
+      ]);
+      const own = (await calendar(facultyAToken).expect(200)).body.items as { quizId: string; mine: boolean }[];
+      expect(own.find((i) => i.quizId === approved.id)?.mine).toBe(true);
+      await calendar(adminToken).expect(200);
+    });
+
+    it('counts a quiz in a session once, on the session date; a cancelled session drops it', async () => {
+      const quiz = await createApprovedQuiz();
+      const session = await createSession(facultyAToken, { session_date: '2026-05-20', start_time: '14:00', end_time: '15:30' });
+      await attach(session.id, [quiz.id]).then((r) => expect(r.status).toBe(200));
+      const mine = async () => ((await calendar(facultyBToken).expect(200)).body.items as { quizId: string }[]).filter((i) => i.quizId === quiz.id);
+      expect(await mine()).toEqual([expect.objectContaining({ state: 'PLANNED', date: '2026-05-20', startTime: '14:00', endTime: '15:30' })]);
+
+      await cancelViaSuspension(session.id);
+      expect(await mine()).toEqual([]);
+    });
+
+    it('needs a login and a sensible range', async () => {
+      await http().get('/exam-sessions/calendar').query({ from: '2026-05-01', to: '2026-05-31' }).expect(401);
+      await http().get('/exam-sessions/calendar').set('Authorization', `Bearer ${facultyBToken}`).expect(400);
+      await calendar(facultyBToken, '2026-05-31', '2026-05-01').expect(400);
+      await calendar(facultyBToken, '2026-02-30', '2026-03-02').expect(400);
+      await calendar(facultyBToken, '2026-01-01', '2026-12-31').expect(400);
+    });
+  });
+
   describe('POST /exam-sessions — FACULTY only', () => {
     it('rejects unauthenticated callers and ADMIN (admins no longer create sessions)', async () => {
       const body = { name: 'X', session_date: '2026-05-01', start_time: '10:00', end_time: '11:00' };

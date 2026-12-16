@@ -367,6 +367,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
           </div>
           <QuizForm
             form={editForm}
+            quizId={quiz.id}
             submitLabel={resubmitting ? 'Resubmit for approval' : 'Save changes'}
             secondaryLabel={resubmitting ? 'Save changes' : undefined}
             pendingIntent={editIntent}

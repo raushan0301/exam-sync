@@ -11,6 +11,8 @@ import { useMyFaculty } from '@/lib/queries/useFaculty';
 import { useFacultyAssignments } from '@/lib/queries/useFacultyAssignments';
 import { useEligibleStudentCount } from '@/lib/queries/useEligibleStudentCount';
 import type { Quiz } from '@/lib/queries/types';
+import { EXAM_TYPES } from './exam-types';
+import { ExamCalendar } from './ExamCalendar';
 
 /**
  * Matches CreateQuizDto/UpdateQuizDto (apps/api/src/modules/quiz/dto)
@@ -97,12 +99,7 @@ export function toQuizApiPayload(values: QuizFormValues, omitEmptyBatchIds = fal
 
 
 /** Exam types offered as a segmented control; a quiz saved earlier with another free-text value keeps it as a fifth option. */
-export const EXAM_TYPES: { value: string; label: string }[] = [
-  { value: 'QUIZ', label: 'Quiz' },
-  { value: 'MIDTERM', label: 'Mid-Term' },
-  { value: 'FINAL', label: 'End-Term' },
-  { value: 'PRACTICAL', label: 'Practical' },
-];
+export { EXAM_TYPES };
 
 function FormSection({ step, title, aside, children }: { step: number; title: string; aside?: ReactNode; children: ReactNode }) {
   return (
@@ -142,6 +139,8 @@ export interface QuizFormProps {
   rootError?: string;
   /** Auto-fill "Number of Students" from real enrollment as subject/batches/year/semester are picked — only sensible for a brand-new quiz (a pre-filled edit-mode value would otherwise get silently overwritten on load). */
   autoFillStudentCount?: boolean;
+  /** The quiz being edited, so the exam calendar doesn't count it as clashing with itself. */
+  quizId?: string;
 }
 
 /**
@@ -160,6 +159,7 @@ export function QuizForm({
   submitting,
   rootError,
   autoFillStudentCount = false,
+  quizId,
 }: QuizFormProps) {
   const { data: subjectsData } = useSubjects({ all: true, isActive: true });
   const { data: batchesData } = useBatches({ all: true, status: 'ACTIVE' });
@@ -493,6 +493,14 @@ export function QuizForm({
                 {(field) => <TimeInput id={field.id} ariaLabel="Preferred Time" value={(field.value as string) ?? ''} onChange={(v) => field.onChange(v)} />}
               </FormField>
             </div>
+            <ExamCalendar
+              value={values.preferred_date ?? ''}
+              onSelect={(date) => form.setValue('preferred_date', date, { shouldValidate: true, shouldDirty: true })}
+              batchIds={values.batch_ids}
+              time={values.preferred_time ?? ''}
+              durationMinutes={Number(values.duration_minutes) || 0}
+              ignoreQuizId={quizId}
+            />
             <p className="flex items-center gap-2 rounded-md bg-neutral-100 px-3 py-2 text-xs text-text-muted">
               <Info size={14} aria-hidden="true" />
               Admin may change this when building the exam session.
