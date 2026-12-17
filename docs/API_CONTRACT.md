@@ -49,6 +49,7 @@ REST, JSON, `/api/v1` prefix, bearer JWT auth. This is a **contract**, not an im
 
 | Method | Endpoint | Auth | Notes |
 |---|---|---|---|
+| GET | `/faculty/count` | ADMIN | `{total}` for the list's filters; `/students/count` is the same for students |
 | POST | `/faculty` | ADMIN | — |
 | GET | `/faculty/{id}/assignments` | self or ADMIN | list of `faculty_subject_batch_assignment` rows |
 | POST | `/faculty-assignments` | ADMIN | `{faculty_id, subject_id, batch_id, academic_year, semester, role}`; `409` dup |
@@ -182,6 +183,7 @@ A faculty owner asks for more rooms after seating has started (session `SEATING_
 | GET | `/exam-sessions/{id}/rooms/extra` | FACULTY (owner) | shortfall for students outside finalized rooms (`studentsToPlace`, `fullSeats`, `seatsNeeded`, `trigger`), the nearest free rooms (same building and floor first, then the nearest floor, then other buildings), `pending`, `latestRejected` |
 | POST | `/exam-sessions/{id}/room-requests` | FACULTY (owner) | `{room_ids[], reason (>=10 chars)}`. `409` when not in seating, one is pending, everything is finalized, or a room is already in the session |
 | GET | `/room-requests` | ADMIN (all), FACULTY (own) | `status`, `exam_session_id`, cursor; each row carries labels, live availability of the asked rooms, current rooms with `finalized`, `studentsToPlace` |
+| GET | `/room-requests/first` | ADMIN | `status`, cursor. First room requests of sessions that were already answered (asked rooms, rooms given, reason when declined), newest first; waiting ones are on `GET /exam-sessions/board` |
 | GET | `/room-requests/{id}` | ADMIN, FACULTY (own) | plus `options` (free rooms an admin could swap in) |
 | POST | `/room-requests/{id}/cancel` | FACULTY (owner) | withdraw; locks freed |
 | POST | `/room-requests/{id}/approve` | ADMIN | `{room_ids?, note?}`. Adds the rooms and **re-splits every student who is not in a finalized room** across the not-finalized rooms plus the new ones (every room keeps a mix of subjects; rooms already in the session are never dropped); records exact membership (`exam_session_room_students`) so finalized rooms keep their students; supersedes the not-finalized rooms' seating plans (they show "not generated yet" and are generated again the normal way); session returns to `SEATING_GENERATION`. `409` when a room is unavailable or seats still do not cover the students |

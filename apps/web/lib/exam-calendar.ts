@@ -6,6 +6,9 @@ import type { CalendarEntry, CalendarExam } from './queries/types';
  */
 export type DayState = 'PAST' | 'HOLIDAY' | 'CLASH' | 'BUSY' | 'FREE';
 
+/** How a day is coloured: an exam period (Mid Sem, End Sem) has its own colour, unless something matters more that day. */
+export type DayTone = DayState | 'PERIOD';
+
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Every date of a month ("2026-12" → "2026-12-01" … "2026-12-31"). */
@@ -39,6 +42,14 @@ export function entriesOn(entries: CalendarEntry[], date: string): CalendarEntry
 
 export function holidayOn(entries: CalendarEntry[], date: string): CalendarEntry | undefined {
   return entriesOn(entries, date).find((e) => e.kind === 'HOLIDAY');
+}
+
+export function periodOn(entries: CalendarEntry[], date: string): CalendarEntry | undefined {
+  return entriesOn(entries, date).find((e) => e.kind === 'EXAM_PERIOD');
+}
+
+export function dayTone(state: DayState, date: string, entries: CalendarEntry[]): DayTone {
+  return (state === 'FREE' || state === 'BUSY') && periodOn(entries, date) ? 'PERIOD' : state;
 }
 
 /** Exams grouped by their date. */

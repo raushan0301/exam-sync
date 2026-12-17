@@ -35,6 +35,18 @@ export function useStudents(params: UseStudentsParams = {}) {
   });
 }
 
+/** GET /students/count — ADMIN. How many students match the list's filters, over all pages. */
+export function useStudentCount(params: Pick<UseStudentsParams, 'status' | 'search' | 'programId' | 'batchId'> = {}) {
+  const query = { status: params.status, search: params.search || undefined, program_id: params.programId, batch_id: params.batchId };
+  return useQuery({
+    // Under the list's key, so whatever refreshes the list (add, edit, import) refreshes the count too.
+    queryKey: queryKeys.students({ ...query, count: 'true' }),
+    queryFn: () => apiFetch<{ total: number }>('/students/count', { query }),
+    enabled: hasStoredSession(),
+    staleTime: 30_000,
+  });
+}
+
 /**
  * Fetches ACTIVE students across MULTIPLE sections/batches at once — one
  * `GET /students?batch_id=...` per batch (the endpoint only takes a single

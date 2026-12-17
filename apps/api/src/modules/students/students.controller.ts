@@ -94,6 +94,18 @@ export class StudentsController {
     });
   }
 
+  /** How many students match the list's filters. Registered before `:id`. */
+  @Roles(ROLE.ADMIN)
+  @Get('count')
+  count(
+    @Query('search') search?: string,
+    @Query('status') status?: AcademicStatus,
+    @Query('program_id') programId?: string,
+    @Query('batch_id') batchId?: string,
+  ) {
+    return this.studentsService.count({ search, status, programId, batchId });
+  }
+
   /** ADMIN, FACULTY (if teaches them — Phase 5), or the student themself (BR-045). */
   @Get(':id')
   findOne(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {

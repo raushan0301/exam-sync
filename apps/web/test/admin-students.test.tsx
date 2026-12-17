@@ -37,6 +37,9 @@ describe('Admin > People > Students', () => {
 
     expect(await screen.findByText('Asha Rao')).toBeInTheDocument();
     expect(screen.getByText('CS26A01')).toBeInTheDocument();
+    expect(await screen.findByText('1 student')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'INACTIVE');
+    expect(await screen.findByText('0 matching')).toBeInTheDocument();
   });
 
   it('creates a new student with name/email/program/batch/roll number', async () => {

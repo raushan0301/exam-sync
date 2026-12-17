@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowRight, CheckCircle2, Circle, Info, XCircle } from 'lucide-react';
 import { Alert, Button, ErrorState, Modal, SearchableSelect, Skeleton, SkeletonText, Textarea } from '@/components/ui';
@@ -24,12 +24,12 @@ import {
   timeAgo,
   useOpenParam,
 } from '@/components/admin/AdminBits';
-import { useRoomRequest, useRoomRequests } from '@/lib/queries/useRoomRequests';
+import { useAnsweredFirstRoomRequests, useRoomRequest, useRoomRequests } from '@/lib/queries/useRoomRequests';
 import { useExamSessionBoard } from '@/lib/queries/useExamSessionBoard';
 import { useApproveRoomRequest, useRejectExtraRoomRequest } from '@/lib/mutations/useExtraRoomMutations';
 import { mapError } from '@/lib/error-mapping';
 import { useNow } from '@/lib/useNow';
-import type { RoomRequest, RoomRequestDetail, RoomRequestStatus } from '@/lib/queries/types';
+import type { FirstRoomRequest, RoomRequest, RoomRequestDetail, RoomRequestStatus } from '@/lib/queries/types';
 
 type Tab = RoomRequestStatus | '';
 const TABS: { value: Tab; label: string }[] = [
@@ -420,8 +420,72 @@ function FirstRoomRequests({ rows }: { rows: ReturnType<typeof useFirstRoomReque
   );
 }
 
+/** First room requests an admin already answered, with what was asked and what was given. */
+function AnsweredFirstRequests({ rows, now, pager }: { rows: FirstRoomRequest[]; now: number; pager: ReactNode }) {
+  return (
+    <Box className="overflow-hidden" testId="answered-first-requests">
+      <div className="border-b border-border px-5 py-3">
+        <h2 className="text-sm font-semibold text-text">Rooms for new sessions</h2>
+        <p className="text-xs text-text-muted">First room requests that were already answered.</p>
+      </div>
+      <div className="relative overflow-x-auto">
+        <table className="w-full min-w-[760px]">
+          <thead className="border-b border-border bg-neutral-50">
+            <tr>
+              <th className={th}>Exam session</th>
+              <th className={th}>Faculty</th>
+              <th className={th}>Rooms asked</th>
+              <th className={th}>Rooms given</th>
+              <th className={th}>Answered</th>
+              <th className={th}>Status</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.map((r) => (
+              <tr key={r.id} className="hover:bg-neutral-50" data-testid="answered-first-request-row">
+                <td className={cn(td, 'min-w-[220px]')}>
+                  <Link href={`/admin/exam-sessions/${r.examSessionId}`} className="font-semibold text-text hover:underline">
+                    {r.examSessionName}
+                  </Link>
+                  <span className="block tabular-nums text-xs text-text-muted">
+                    {shortDate(r.examSessionDate)} · {hhmm(r.examSessionStartTime)} – {hhmm(r.examSessionEndTime)}
+                  </span>
+                  {r.note && <span className="mt-1 block text-xs text-danger-text">“{r.note}”</span>}
+                </td>
+                <td className={cn(td, 'whitespace-nowrap')}>{r.facultyName ?? '—'}</td>
+                <td className={td}>
+                  <RoomTags rooms={r.requestedRooms} />
+                </td>
+                <td className={td}>
+                  <RoomTags rooms={r.approvedRooms} />
+                </td>
+                <td className={cn(td, 'whitespace-nowrap tabular-nums text-xs text-text-muted')}>{timeAgo(r.decidedAt, now)}</td>
+                <td className={td}>
+                  <StatusChip status={r.status} label={STATUS_LABEL[r.status]} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pager}
+    </Box>
+  );
+}
+
+function RoomTags({ rooms }: { rooms: string[] }) {
+  if (rooms.length === 0) return <>—</>;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {rooms.map((n, i) => (
+        <MonoTag key={i}>{n}</MonoTag>
+      ))}
+    </span>
+  );
+}
+
 /**
- * Screen 34 — every room request: a new session's first request (approved on the session page) and requests for more
+ * Screen 34 — every room request, waiting or answered: a new session's first request (approved on the session page) and requests for more
  * rooms during seating. Status tabs (server-side), a table of requests, and the
  * selected one in a side panel where the admin ticks the rooms to add (or swaps in others) and approves or declines.
  */
@@ -436,6 +500,11 @@ export default function AdminRoomRequestsPage() {
   const pendingTotal = pendingCount.data && firstRequests.data ? pendingCount.data.items.length + firstRequests.rows.length : undefined;
   const { data, isLoading, isError, refetch, isFetching } = useRoomRequests({ status: tab || undefined, cursor: pager.cursor, limit: 25 });
   const items = data?.items ?? [];
+  const showAnswered = tab !== 'PENDING';
+  const answeredPager = useCursorPager();
+  const answered = useAnsweredFirstRoomRequests({ status: tab || undefined, cursor: answeredPager.cursor, limit: 25, enabled: showAnswered });
+  const answeredRows = showAnswered ? (answered.data?.items ?? []) : [];
+  const hasFirst = (showFirst && firstRequests.rows.length > 0) || answeredRows.length > 0;
 
   const list = (
     <div className="flex flex-col gap-5 px-4 py-5 md:px-8 md:py-7">
@@ -447,26 +516,43 @@ export default function AdminRoomRequestsPage() {
         onChange={(v) => {
           setTab(v);
           pager.reset();
+          answeredPager.reset();
         }}
       />
       {showFirst && <FirstRoomRequests rows={firstRequests.rows} />}
-      {showFirst && firstRequests.rows.length > 0 && (
+      {answeredRows.length > 0 && (
+        <AnsweredFirstRequests
+          rows={answeredRows}
+          now={now}
+          pager={
+            <Pager
+              page={answeredPager.page}
+              hasPrev={answeredPager.hasPrev}
+              hasNext={!!answered.data?.next_cursor}
+              onPrev={answeredPager.goPrev}
+              onNext={() => answeredPager.goNext(answered.data?.next_cursor)}
+            />
+          }
+        />
+      )}
+      {hasFirst && (
         <h2 className="-mb-2 text-sm font-semibold text-text">Extra rooms during seating</h2>
       )}
       <Box className="overflow-hidden">
-        {isError || (showFirst && firstRequests.isError) ? (
+        {isError || (showFirst && firstRequests.isError) || (showAnswered && answered.isError) ? (
           <div className="p-5">
             <ErrorState
               title="Couldn't load room requests"
               onRetry={() => {
                 if (isError) void refetch();
                 if (firstRequests.isError) void firstRequests.refetch();
+                if (answered.isError) void answered.refetch();
               }}
-              retrying={isFetching || firstRequests.isFetching}
+              retrying={isFetching || firstRequests.isFetching || answered.isFetching}
             />
           </div>
-        ) : isLoading || (showFirst && firstRequests.isLoading) ? (
-          // Both lists must be in before saying nothing is waiting.
+        ) : isLoading || (showFirst && firstRequests.isLoading) || (showAnswered && answered.isLoading) ? (
+          // Every list must be in before saying there is nothing.
           <div className="flex flex-col gap-3 p-5" data-testid="room-requests-loading">
             <Skeleton className="h-10 w-full" />
             <Skeleton className="h-10 w-full" />
@@ -477,7 +563,9 @@ export default function AdminRoomRequestsPage() {
               ? firstRequests.rows.length > 0
                 ? 'No extra-room requests waiting.'
                 : 'No requests waiting for review. New requests from faculty appear here.'
-              : 'No room requests here.'}
+              : hasFirst
+                ? 'No extra-room requests here.'
+                : 'No room requests here.'}
           </p>
         ) : (
           <div className="relative overflow-x-auto">

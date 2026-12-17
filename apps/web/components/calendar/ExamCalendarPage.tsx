@@ -8,7 +8,7 @@ import { Box, FilterPill, FilterSelect, outlineBtn, solidBtn } from '@/component
 import { EXAM_TYPES } from '@/components/quiz/exam-types';
 import { examToday } from '@/lib/attachable-quizzes';
 import { mapError } from '@/lib/error-mapping';
-import { byDate, dayState, entriesOn, holidayOn, leadingBlanks, monthDays, type DayState } from '@/lib/exam-calendar';
+import { byDate, dayState, dayTone, entriesOn, holidayOn, leadingBlanks, monthDays, type DayState, type DayTone } from '@/lib/exam-calendar';
 import { useBatches } from '@/lib/queries/useBatches';
 import { useDepartments } from '@/lib/queries/useDepartments';
 import { useExamCalendar } from '@/lib/queries/useExamCalendar';
@@ -193,11 +193,12 @@ function pageState(date: string, exams: CalendarExam[], entries: CalendarEntry[]
 }
 
 function legendFor(days: string[], byDay: Map<string, CalendarExam[]>, entries: CalendarEntry[], today: string, filtered: boolean) {
-  const shown = new Set(days.map((d) => pageState(d, byDay.get(d) ?? [], entries, today)));
-  const all: { state: DayState; label: string }[] = [
+  const shown = new Set(days.map((d) => dayTone(pageState(d, byDay.get(d) ?? [], entries, today), d, entries)));
+  const all: { state: DayTone; label: string }[] = [
     { state: 'FREE', label: filtered ? 'No matching exams' : 'No exams' },
     { state: 'BUSY', label: 'Exams planned' },
     { state: 'CLASH', label: 'Exam on a holiday' },
+    { state: 'PERIOD', label: 'Exam period' },
     { state: 'HOLIDAY', label: 'Holiday' },
     { state: 'PAST', label: 'Past' },
   ];
@@ -239,6 +240,7 @@ function MonthGrid({
         {days.map((date) => {
           const exams = byDay.get(date) ?? [];
           const state = pageState(date, exams, entries, today);
+          const tone = dayTone(state, date, entries);
           const notes = entriesOn(entries, date);
           const holiday = holidayOn(entries, date);
           const note = (holiday ?? notes[0])?.title;
@@ -252,11 +254,12 @@ function MonthGrid({
               aria-pressed={date === picked}
               aria-label={`${longDay(date)}: ${ready ? spoken : 'loading'}`}
               data-state={ready ? state : 'LOADING'}
+              data-tone={ready ? tone : undefined}
               onClick={() => onPick(date)}
               className={cn(
                 'flex h-14 min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-md border px-1 text-center sm:h-28 sm:items-stretch sm:justify-start sm:p-1.5 sm:text-left print:break-inside-avoid print:border-border',
                 'hover:border-primary-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500',
-                ready ? CELL[state] : 'animate-pulse border-transparent bg-neutral-100 text-text-muted',
+                ready ? CELL[tone] : 'animate-pulse border-transparent bg-neutral-100 text-text-muted',
                 date === picked && 'ring-2 ring-primary-800 ring-offset-1 print:ring-0 print:ring-offset-0',
               )}
             >
@@ -272,7 +275,7 @@ function MonthGrid({
                   <span className="hidden min-w-0 flex-col gap-0.5 text-2xs leading-tight sm:flex">
                     {note && <span className="truncate font-semibold">{note}</span>}
                     {exams.slice(0, note ? IN_CELL - 1 : IN_CELL).map((e) => (
-                      <span key={e.quizId} className="truncate text-text">
+                      <span key={e.quizId} className={cn('truncate', state !== 'CLASH' && 'text-text')}>
                         <span className="tabular-nums">{e.startTime ?? '—'}</span> {e.subjectCode}
                       </span>
                     ))}
@@ -298,7 +301,7 @@ function DayPanel({ date, ready, exams, entries, filtered }: { date: string; rea
       </div>
       {entries.map((e) => (
         <p key={e.id} className="text-sm text-text">
-          <span className="font-semibold">{e.title}</span> · {e.kind === 'HOLIDAY' ? 'holiday, no exams' : 'exam period'}
+          <span className={cn('font-semibold', e.kind === 'EXAM_PERIOD' && 'text-danger-text')}>{e.title}</span> · {e.kind === 'HOLIDAY' ? 'holiday, no exams' : 'exam period'}
         </p>
       ))}
       {holiday && exams.length > 0 && (

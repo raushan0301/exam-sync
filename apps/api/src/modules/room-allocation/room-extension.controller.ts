@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { RoomRequestStatus } from '@exam-sync/db';
 import { RoomExtensionService } from './room-extension.service';
+import { FirstRoomRequestsService } from './first-room-requests.service';
 import { ApproveRoomRequestDto, CreateRoomRequestDto, RejectRoomRequestByAdminDto } from './dto/room-extension.dto';
 import { Roles } from '../../common/auth/roles.decorator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
@@ -12,7 +13,10 @@ import { AuthenticatedUser, ROLE } from '../../common/auth/auth.types';
  */
 @Controller()
 export class RoomExtensionController {
-  constructor(private readonly roomExtensionService: RoomExtensionService) {}
+  constructor(
+    private readonly roomExtensionService: RoomExtensionService,
+    private readonly firstRoomRequests: FirstRoomRequestsService,
+  ) {}
 
   /** FACULTY (owner/co-instructor) — what the dialog needs: shortfall, nearest free rooms, any pending request. */
   @Roles(ROLE.FACULTY)
@@ -40,6 +44,21 @@ export class RoomExtensionController {
     return this.roomExtensionService.list(actor, {
       status: status && Object.values(RoomRequestStatus).includes(status) ? status : undefined,
       examSessionId,
+      cursor,
+      limit: limit ? Number(limit) : undefined,
+    });
+  }
+
+  /** ADMIN: answered FIRST room requests of sessions, newest first. Registered before `:id` so "first" is not taken for an id. */
+  @Roles(ROLE.ADMIN)
+  @Get('room-requests/first')
+  firstRequests(
+    @Query('status') status: RoomRequestStatus | undefined,
+    @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor: string | undefined,
+    @Query('limit') limit: string | undefined,
+  ) {
+    return this.firstRoomRequests.history({
+      status: status && Object.values(RoomRequestStatus).includes(status) ? status : undefined,
       cursor,
       limit: limit ? Number(limit) : undefined,
     });

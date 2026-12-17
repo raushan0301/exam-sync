@@ -151,6 +151,28 @@ export class FacultyService {
     return this.accessRepository.findScoped(id, actor);
   }
 
+  /** How many rows `list` would return over all its pages. */
+  async count(params: ListFacultyParams): Promise<{ total: number }> {
+    return { total: await this.prisma.faculty.count({ where: this.listWhere(params) }) };
+  }
+
+  private listWhere(params: ListFacultyParams): Prisma.FacultyWhereInput {
+    return {
+      status: params.status,
+      departmentId: params.departmentId,
+      ...(params.search
+        ? {
+          OR: [
+            { name: { contains: params.search, mode: 'insensitive' } },
+            { employeeCode: { contains: params.search, mode: 'insensitive' } },
+            { user: { email: { contains: params.search, mode: 'insensitive' } } },
+          ],
+        }
+        : {}),
+      ...(params.unassigned ? { assignments: { none: { endedAt: null } } } : {}),
+    };
+  }
+
   async list(
     params: ListFacultyParams,
   ): Promise<PaginatedResult<Faculty & { email: string | null; invited: boolean; departmentCode: string; subjectCodes: string[] }>> {
@@ -158,20 +180,7 @@ export class FacultyService {
 
     const rows = await this.prisma.faculty.findMany({
       ...cursorFindManyArgs(params.cursor, limit),
-      where: {
-        status: params.status,
-        departmentId: params.departmentId,
-        ...(params.search
-          ? {
-            OR: [
-              { name: { contains: params.search, mode: 'insensitive' } },
-              { employeeCode: { contains: params.search, mode: 'insensitive' } },
-              { user: { email: { contains: params.search, mode: 'insensitive' } } },
-            ],
-          }
-          : {}),
-        ...(params.unassigned ? { assignments: { none: { endedAt: null } } } : {}),
-      },
+      where: this.listWhere(params),
       orderBy: { createdAt: 'asc' },
       include: {
         user: { select: { email: true, mustChangePassword: true } },

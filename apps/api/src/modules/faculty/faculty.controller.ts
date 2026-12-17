@@ -97,6 +97,18 @@ export class FacultyController {
     return faculty;
   }
 
+  /** How many faculty match the list's filters. Registered before `:id`. */
+  @Roles(ROLE.ADMIN)
+  @Get('count')
+  count(
+    @Query('search') search?: string,
+    @Query('status') status?: AcademicStatus,
+    @Query('department_id') departmentId?: string,
+    @Query('unassigned') unassigned?: string,
+  ) {
+    return this.facultyService.count({ search, status, departmentId, unassigned: unassigned === 'true' });
+  }
+
   /** Self or ADMIN — mirrors GET /students/{id}'s resource-level pattern. */
   @Get(':id')
   findOne(@Param('id') id: string, @CurrentUser() actor: AuthenticatedUser) {

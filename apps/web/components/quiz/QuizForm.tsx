@@ -71,7 +71,8 @@ export function defaultQuizFormValues(quiz?: Quiz | null, batchIds?: string[]): 
     instructions: quiz?.instructions ?? '',
     quiz_type: quiz?.quizType ?? '',
     preferred_date: quiz?.preferredDate ? quiz.preferredDate.slice(0, 10) : '',
-    preferred_time: quiz?.preferredTime ? quiz.preferredTime.slice(0, 5) : '',
+    // The API sends "1970-01-01T10:00:00.000Z" (a time on a dummy date); a bare "10:00:00" works too.
+    preferred_time: quiz?.preferredTime?.match(/(?:^|T)(\d{2}:\d{2})/)?.[1] ?? '',
   };
 }
 

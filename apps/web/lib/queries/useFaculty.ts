@@ -41,6 +41,23 @@ export function useFaculty(params: UseFacultyParams = {}) {
   });
 }
 
+/** GET /faculty/count — ADMIN. How many faculty match the list's filters, over all pages. */
+export function useFacultyCount(params: Pick<UseFacultyParams, 'status' | 'search' | 'departmentId' | 'unassigned'> = {}) {
+  const query = {
+    status: params.status,
+    search: params.search || undefined,
+    department_id: params.departmentId,
+    unassigned: params.unassigned ? 'true' : undefined,
+  };
+  return useQuery({
+    // Under the list's key, so whatever refreshes the list (add, edit, import) refreshes the count too.
+    queryKey: queryKeys.faculty({ ...query, count: 'true' }),
+    queryFn: () => apiFetch<{ total: number }>('/faculty/count', { query }),
+    enabled: hasStoredSession(),
+    staleTime: 30_000,
+  });
+}
+
 /**
  * GET /faculty/me — resolves the calling FACULTY's own Faculty row.
  * `GET /users/me` has a fixed, documented shape with no `facultyId`, so

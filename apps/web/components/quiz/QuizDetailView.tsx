@@ -24,6 +24,7 @@ import { QuizForm, EXAM_TYPES, editQuizFormSchema, defaultQuizFormValues, toQuiz
 import { QuizRoomRequestPanel } from './QuizRoomRequestPanel';
 import { QuizRoomConflictPanel } from './QuizRoomConflictPanel';
 import { QuizAllocatedRoomsPanel } from './QuizAllocatedRoomsPanel';
+import { WaitingForReview } from './WaitingForReview';
 import { QuizRoomSharesPanel } from './QuizRoomSharesPanel';
 import { roomLabel } from '@/lib/room-labels';
 
@@ -234,6 +235,7 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
   const subject = subjectById.get(quiz.subjectId);
   const history = historyQuery.data ?? [];
   const lastRejection = [...history].reverse().find((h) => h.newStatus === 'REJECTED');
+  const lastSubmission = [...history].reverse().find((h) => h.newStatus === 'SUBMITTED');
   const typeLabel = EXAM_TYPES.find((t) => t.value === quiz.quizType)?.label ?? quiz.quizType;
   const session = quiz.examSession;
   const sessionStep = session ? LIFECYCLE.indexOf(session.status) : -1;
@@ -312,10 +314,20 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
                 </Button>
               </>
             )}
-            {!canFacultyEdit && !canAdminReview && quiz.status === 'SUBMITTED' && <p className="text-sm text-text-muted">Waiting for admin review.</p>}
           </div>
         )}
       </header>
+
+      {role === 'FACULTY' && quiz.status === 'SUBMITTED' && (
+        <WaitingForReview
+          title={waitingShare ? `Waiting for ${waitingShare.ownerName} to share a room` : 'Waiting for admin approval'}
+          detail={
+            waitingShare
+              ? `The admin can approve this quiz once ${waitingShare.ownerName} agrees to share ${roomLabel(waitingShare.room)}.`
+              : `${lastSubmission ? `Sent ${stamp(lastSubmission.createdAt)}. ` : ''}You will get a notification when the admin approves or rejects it.`
+          }
+        />
+      )}
 
       {quiz.status === 'REJECTED' && (
         <div role="alert" className="flex gap-3 rounded-lg border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger-text" data-testid="rejected-banner">
@@ -445,7 +457,9 @@ export function QuizDetailView({ quizId, role }: QuizDetailViewProps) {
                 <p className="rounded-md bg-neutral-100 px-3 py-2 text-sm text-text-muted">
                   {quiz.status === 'APPROVED'
                     ? 'Not in an exam session yet — add it to one to book rooms and seat students.'
-                    : 'Not assigned to an exam session yet. Submit it and get approval first.'}
+                    : quiz.status === 'SUBMITTED'
+                      ? 'Not in an exam session yet. It can be added to one once the admin approves it.'
+                      : 'Not assigned to an exam session yet. Submit it and get approval first.'}
                 </p>
               )}
             </Panel>

@@ -21,6 +21,7 @@ import {
   SearchField,
   SplitView,
   StatusChip,
+  TotalBadge,
   outlineBtn,
   shortDate,
   solidBtn,
@@ -31,7 +32,7 @@ import {
 } from '@/components/admin/AdminBits';
 import { useCursorPager } from '@/components/data-table/useCursorPager';
 import { BulkImportModal } from '@/components/bulk-import/BulkImportModal';
-import { useStudent, useStudents } from '@/lib/queries/useStudents';
+import { useStudent, useStudentCount, useStudents } from '@/lib/queries/useStudents';
 import { usePrograms } from '@/lib/queries/usePrograms';
 import { useBatches } from '@/lib/queries/useBatches';
 import { useStudentRecordProfile, useStudentRecordSchedule } from '@/lib/queries/useStudentRecord';
@@ -361,14 +362,14 @@ export default function StudentsPage() {
   const [importOpen, setImportOpen] = useState(false);
   const q = useDebouncedValue(search, 300);
 
-  const { data, isLoading, isError, refetch, isFetching } = useStudents({
+  const filters = {
     search: q || undefined,
     programId: programId || undefined,
     batchId: batchId || undefined,
     status: status || undefined,
-    cursor: pager.cursor,
-    limit: 25,
-  });
+  };
+  const { data, isLoading, isError, refetch, isFetching } = useStudents({ ...filters, cursor: pager.cursor, limit: 25 });
+  const total = useStudentCount(filters).data?.total;
   const programsQ = usePrograms({ all: true, status: 'ACTIVE' });
   const batchesQ = useBatches({ all: true, status: 'ACTIVE' });
   const programs = new Map((programsQ.data?.items ?? []).map((p) => [p.id, p]));
@@ -405,6 +406,7 @@ export default function StudentsPage() {
       <AdminPageHeader
         eyebrow="People"
         title="Students"
+        aside={<TotalBadge total={total} noun={total === 1 ? 'student' : 'students'} filtered={filtered} />}
         subtitle="Student records, their subjects and exams"
         actions={
           <>

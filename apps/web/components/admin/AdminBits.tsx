@@ -81,6 +81,16 @@ export function AdminPageHeader({ eyebrow = 'Exam cell', ...props }: PageHeaderP
   return <PageHeader eyebrow={eyebrow} {...props} />;
 }
 
+/** "352 students" beside a page title, or "12 matching" while a filter is on. Nothing until it is known. */
+export function TotalBadge({ total, noun, filtered }: { total: number | undefined; noun: string; filtered: boolean }) {
+  if (total == null) return null;
+  return (
+    <span className="rounded-full bg-primary-100 px-3 py-1 text-sm font-semibold tabular-nums text-primary-900" data-testid="total-badge">
+      {total.toLocaleString('en-IN')} {filtered ? 'matching' : noun}
+    </span>
+  );
+}
+
 export interface UnderlineTab<T extends string> {
   value: T;
   label: string;

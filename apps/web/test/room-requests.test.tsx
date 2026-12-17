@@ -281,6 +281,36 @@ describe('Admin: Room Requests queue', () => {
     await waitFor(() => expect(ROOM_REQUESTS[0].status).toBe('APPROVED'));
   });
 
+  it('All shows first requests that were already answered, with the rooms given; a tab asks for its own status', async () => {
+    setUp();
+    const asked: (string | null)[] = [];
+    server.use(
+      http.get(`${API_BASE_URL}/room-requests/first`, ({ request: r }) => {
+        const status = new URL(r.url).searchParams.get('status');
+        asked.push(status);
+        const row = {
+          id: 'a1', examSessionId: 'session-9', examSessionName: 'DMS Quiz — Exam', examSessionDate: '2026-12-17T00:00:00.000Z',
+          examSessionStartTime: '1970-01-01T13:00:00.000Z', examSessionEndTime: '1970-01-01T13:15:00.000Z', facultyName: 'Jaskirat Singh',
+          status: 'APPROVED', requestedRooms: ['LP-105'], approvedRooms: ['LT-101'], note: null, requestedAt: NOW, decidedAt: NOW,
+        };
+        return HttpResponse.json({ items: status === 'REJECTED' ? [] : [row], next_cursor: null });
+      }),
+    );
+    renderWithProviders(<AdminRoomRequestsPage />);
+    expect(await screen.findByText(/No requests waiting for review/)).toBeInTheDocument();
+    expect(asked).toEqual([]); // Pending never asks for answered ones
+
+    await userEvent.click(screen.getByRole('tab', { name: 'All' }));
+    const row = await screen.findByTestId('answered-first-request-row');
+    expect(within(row).getByRole('link', { name: 'DMS Quiz — Exam' })).toHaveAttribute('href', '/admin/exam-sessions/session-9');
+    expect(row).toHaveTextContent(/LP-105.*LT-101.*Approved/);
+    expect(screen.queryByText('No room requests here.')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Declined' }));
+    expect(await screen.findByText('No room requests here.')).toBeInTheDocument();
+    expect(asked).toEqual([null, 'REJECTED']);
+  });
+
   it('declining needs a note, and the note is sent', async () => {
     setUp();
     setMockRoomRequests([request()]);

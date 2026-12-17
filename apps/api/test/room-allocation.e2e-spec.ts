@@ -339,6 +339,25 @@ describe('Room Allocation (e2e) — Phase 12', () => {
       const back = await prisma.examSession.findUniqueOrThrow({ where: { id: session.id } });
       expect(back.status).toBe('ASSIGNING_STUDENTS');
       await requestRooms(session.id, [room.id]);
+
+      // The request that was sent back is kept in the history; the new one is still waiting, so it is not there yet.
+      const history = async (query: string, token = adminToken) =>
+        request(app.getHttpServer()).get(`/room-requests/first${query}`).set('Authorization', `Bearer ${token}`);
+      const mine = async (query = '') => (await history(query)).body.items.filter((r: { examSessionId: string }) => r.examSessionId === session.id);
+      expect(await mine()).toEqual([expect.objectContaining({ status: 'REJECTED', note: 'Pick a room on the ground floor', approvedRooms: [] })]);
+
+      await request(app.getHttpServer()).post(`/exam-sessions/${session.id}/rooms/allocate`).set('Authorization', `Bearer ${adminToken}`).send({}).expect(201);
+      const both = await mine();
+      expect(both.map((r: { status: string }) => r.status)).toEqual(['APPROVED', 'REJECTED']);
+      expect(both[0].approvedRooms).toEqual(both[0].requestedRooms);
+      expect(await mine('?status=REJECTED')).toHaveLength(1);
+      expect(await mine('?status=PENDING')).toEqual([]);
+
+      const first = (await history('?limit=1')).body;
+      expect(first.items).toHaveLength(1);
+      const second = (await history(`?limit=1&cursor=${first.next_cursor}`)).body;
+      expect(second.items[0].id).not.toBe(first.items[0].id);
+      expect((await history('', facultyToken)).status).toBe(403);
     });
   });
 

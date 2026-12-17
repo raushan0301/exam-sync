@@ -240,6 +240,17 @@ describe('Students (e2e) — Phase 3', () => {
         .expect(403);
     });
 
+    it('counts the rows the list would return, for ADMIN only', async () => {
+      const get = (path: string, token = adminToken) => request(app.getHttpServer()).get(path).set('Authorization', `Bearer ${token}`);
+      const all = (await get('/students/count').expect(200)).body.total;
+      const active = (await get('/students/count?status=ACTIVE').expect(200)).body.total;
+      const inactive = (await get('/students/count?status=INACTIVE').expect(200)).body.total;
+      expect(all).toBeGreaterThan(0);
+      expect(active + inactive).toBe(all);
+      expect((await get('/students/count?search=no-such-person-xyz').expect(200)).body).toEqual({ total: 0 });
+      await request(app.getHttpServer()).get('/students/count').expect(401);
+    });
+
     it('supports search + pagination shape', async () => {
       const res = await request(app.getHttpServer())
         .get('/students')

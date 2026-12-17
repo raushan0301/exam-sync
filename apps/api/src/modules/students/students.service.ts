@@ -152,25 +152,34 @@ export class StudentsService {
     return this.accessRepository.findScoped(id, actor);
   }
 
+  /** How many rows `list` would return over all its pages. */
+  async count(params: ListStudentsParams): Promise<{ total: number }> {
+    return { total: await this.prisma.student.count({ where: this.listWhere(params) }) };
+  }
+
+  private listWhere(params: ListStudentsParams): Prisma.StudentWhereInput {
+    return {
+      status: params.status,
+      programId: params.programId,
+      batchId: params.batchId,
+      ...(params.search
+        ? {
+          OR: [
+            { name: { contains: params.search, mode: 'insensitive' } },
+            { rollNumber: { contains: params.search, mode: 'insensitive' } },
+            { user: { email: { contains: params.search, mode: 'insensitive' } } },
+          ],
+        }
+        : {}),
+    };
+  }
+
   async list(params: ListStudentsParams): Promise<PaginatedResult<Student & { email: string | null; invited: boolean; subjectCount: number }>> {
     const limit = resolveLimit(params.limit);
 
     const rows = await this.prisma.student.findMany({
       ...cursorFindManyArgs(params.cursor, limit),
-      where: {
-        status: params.status,
-        programId: params.programId,
-        batchId: params.batchId,
-        ...(params.search
-          ? {
-            OR: [
-              { name: { contains: params.search, mode: 'insensitive' } },
-              { rollNumber: { contains: params.search, mode: 'insensitive' } },
-              { user: { email: { contains: params.search, mode: 'insensitive' } } },
-            ],
-          }
-          : {}),
-      },
+      where: this.listWhere(params),
       orderBy: { createdAt: 'asc' },
       include: {
         user: { select: { email: true, mustChangePassword: true } },

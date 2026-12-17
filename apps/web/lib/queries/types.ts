@@ -1237,6 +1237,24 @@ export interface RoomRequest {
   totalStudents?: number;
 }
 
+/** One row of `GET /room-requests/first` — a session's first room request that an admin has answered. */
+export interface FirstRoomRequest {
+  id: string;
+  examSessionId: string;
+  examSessionName: string;
+  examSessionDate: string;
+  examSessionStartTime: string;
+  examSessionEndTime: string;
+  facultyName: string | null;
+  status: Exclude<RoomRequestStatus, 'PENDING'>;
+  /** Room numbers. */
+  requestedRooms: string[];
+  approvedRooms: string[];
+  note: string | null;
+  requestedAt: string;
+  decidedAt: string;
+}
+
 /** `GET /room-requests/{id}` — the request plus the free rooms an admin could swap in. */
 export interface RoomRequestDetail extends RoomRequest {
   options: AvailableRoomOption[];

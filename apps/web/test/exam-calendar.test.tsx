@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { ExamCalendar } from '@/components/quiz/ExamCalendar';
 import { examToday } from '@/lib/attachable-quizzes';
-import { dayState, holidayOn, leadingBlanks, monthDays, overlapsSlot, shiftMonth } from '@/lib/exam-calendar';
+import { dayState, dayTone, holidayOn, leadingBlanks, monthDays, overlapsSlot, shiftMonth } from '@/lib/exam-calendar';
 import type { CalendarEntry, CalendarExam, ExamPlan } from '@/lib/queries/types';
 import { setTokens } from '@/lib/token-storage';
 import { renderWithProviders } from './utils/renderWithProviders';
@@ -61,6 +61,14 @@ describe('exam calendar rules', () => {
     expect(dayState('2030-01-15', [], [], '2030-01-05', [entry({ kind: 'EXAM_PERIOD' })])).toBe('FREE');
   });
 
+  it('colours an exam period in its own red, but a holiday, a clash or a past day keeps its colour', () => {
+    const list = [entry({ kind: 'EXAM_PERIOD', title: 'END SEM' })];
+    expect(dayTone('FREE', '2030-01-15', list)).toBe('PERIOD');
+    expect(dayTone('BUSY', '2030-01-16', list)).toBe('PERIOD');
+    expect(dayTone('FREE', '2030-01-17', list)).toBe('FREE');
+    expect((['CLASH', 'HOLIDAY', 'PAST'] as const).map((s) => dayTone(s, '2030-01-15', list))).toEqual(['CLASH', 'HOLIDAY', 'PAST']);
+  });
+
   it('overlaps only when the times really cross; back to back is fine', () => {
     expect(overlapsSlot(exam(), '11:00', 60)).toBe(true);
     expect(overlapsSlot(exam(), '11:30', 60)).toBe(false);
@@ -85,6 +93,17 @@ describe('ExamCalendar', () => {
     server.use(http.get(`${API_BASE_URL}/exam-sessions/calendar`, () => HttpResponse.json({ items, entries })));
   };
   const day = (name: RegExp) => screen.findByRole('button', { name });
+
+  it('shows an exam period in red, named in the legend, and it can still be chosen', async () => {
+    answer([exam()], [entry({ kind: 'EXAM_PERIOD', title: 'END SEM', startDate: '2030-01-09', endDate: '2030-01-11' })]);
+    renderWithProviders(<Harness />);
+    const period = await day(/9 January 2030: no exams, END SEM/);
+    expect(period).toHaveAttribute('data-tone', 'PERIOD');
+    expect(await day(/10 January 2030/)).toHaveAttribute('data-tone', 'CLASH');
+    expect(within(screen.getByRole('list', { name: 'What the colours mean' })).getByText('Exam period')).toBeInTheDocument();
+    await userEvent.click(period);
+    expect(screen.getByTestId('value')).toHaveTextContent('2030-01-09');
+  });
 
   it('shows counts per day, and clicking a date chooses it and lists that day', async () => {
     answer([exam(), exam({ quizId: 'q2', state: 'WAITING', subjectCode: 'MA201', batches: [{ id: 'b9', label: '2024 B/B1' }] }), exam({ quizId: 'q3', date: '2030-01-12', batches: [{ id: 'b9', label: '2024 B/B1' }] })]);
@@ -173,10 +192,28 @@ describe('ExamCalendar', () => {
       renderWithProviders(<Harness initial="2030-01-10" time="10:00" ignoreQuizId="q9" />);
       expect(await screen.findByTestId('free-rooms')).toHaveTextContent('4 rooms free at this time with 120 seats, enough for your 60 students.');
       expect(screen.getByText('Batch 2023 A/A1 already has 2 exams in this week')).toBeInTheDocument();
-      expect(screen.getByText(/CS301 on Mon 7 Jan; CS302 on Wed 9 Jan|CS301 on Mon, 7 Jan; CS302 on Wed, 9 Jan/)).toBeInTheDocument();
+      expect(screen.getByText(/CS301 on Mon,? 7 Jan; CS302 on Wed,? 9 Jan/)).toBeInTheDocument();
       expect(asked[0]).toBe('?date=2030-01-10&time=10%3A00&duration_minutes=60&student_count=60&batch_ids=b1&ignore_quiz_id=q9');
       await userEvent.click(screen.getByRole('button', { name: /Sat,? 12 Jan.*4 rooms free, 120 seats.*Batch has 1 exam that week/ }));
       expect(screen.getByTestId('value')).toHaveTextContent('2030-01-12');
+    });
+
+    it('puts every busy batch in one notice, batches with the same exams on one line', async () => {
+      answer([]);
+      const same = [{ date: '2030-01-07', subjectCode: 'CS301' }, { date: '2030-01-08', subjectCode: 'CS301' }, { date: '2030-01-08', subjectCode: 'CS301' }];
+      plan({
+        busyWeeks: [
+          { batchId: 'b1', label: '2023 A/A1', exams: same },
+          { batchId: 'b2', label: '2023 A/A2', exams: same },
+          { batchId: 'b3', label: '2023 B/B1', exams: [...same, { date: '2030-01-09', subjectCode: 'CS302' }] },
+        ],
+      });
+      renderWithProviders(<Harness initial="2030-01-10" time="10:00" />);
+      const notice = (await screen.findByText('3 of your 2023 batches already have 3 to 4 exams in this week')).closest('[role="alert"]') as HTMLElement;
+      const lines = within(notice).getAllByRole('listitem');
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toHaveTextContent(/^B\/B1 · 4 exams/);
+      expect(lines[1]).toHaveTextContent(/^A\/A1, A\/A2 · 3 exams.*CS301 on Mon,? 7 Jan, Tue,? 8 Jan \(2\)$/);
     });
 
     it('says when seats are only left in shared rooms, and when there are not enough at all', async () => {

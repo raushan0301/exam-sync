@@ -5,6 +5,7 @@ import { RoomAllocationService } from './room-allocation.service';
 import { RoomSuggestionService } from './room-suggestion.service';
 import { RoomExtensionController } from './room-extension.controller';
 import { RoomExtensionService } from './room-extension.service';
+import { FirstRoomRequestsService } from './first-room-requests.service';
 import { ExamPlanningController } from './exam-planning.controller';
 import { ExamPlanningService } from './exam-planning.service';
 import { FacultyModule } from '../faculty';
@@ -23,7 +24,7 @@ import { QuizModule } from '../quiz';
 @Module({
   imports: [ExamSessionModule, ConflictEngineModule, RoomsModule, QuizModule, FacultyModule],
   controllers: [RoomAllocationController, QuizRoomRequestController, RoomExtensionController, ExamPlanningController],
-  providers: [RoomAllocationService, RoomSuggestionService, RoomExtensionService, ExamPlanningService],
+  providers: [RoomAllocationService, RoomSuggestionService, RoomExtensionService, FirstRoomRequestsService, ExamPlanningService],
   exports: [RoomAllocationService, RoomSuggestionService, RoomExtensionService],
 })
 export class RoomAllocationModule {}

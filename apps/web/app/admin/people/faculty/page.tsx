@@ -22,6 +22,7 @@ import {
   SearchField,
   SplitView,
   StatusChip,
+  TotalBadge,
   UnderlineTabs,
   hhmm,
   outlineBtn,
@@ -34,7 +35,7 @@ import {
 } from '@/components/admin/AdminBits';
 import { useCursorPager } from '@/components/data-table/useCursorPager';
 import { BulkImportModal } from '@/components/bulk-import/BulkImportModal';
-import { useFaculty, useFacultyMember } from '@/lib/queries/useFaculty';
+import { useFaculty, useFacultyCount, useFacultyMember } from '@/lib/queries/useFaculty';
 import { useDepartments } from '@/lib/queries/useDepartments';
 import { useSubjects } from '@/lib/queries/useSubjects';
 import { useBatches } from '@/lib/queries/useBatches';
@@ -502,14 +503,14 @@ export default function FacultyPage() {
   const [importOpen, setImportOpen] = useState(false);
   const q = useDebouncedValue(search, 300);
 
-  const { data, isLoading, isError, refetch, isFetching } = useFaculty({
+  const filters = {
     search: q || undefined,
     departmentId: departmentId || undefined,
     status: status || undefined,
     unassigned: unassigned || undefined,
-    cursor: pager.cursor,
-    limit: 25,
-  });
+  };
+  const { data, isLoading, isError, refetch, isFetching } = useFaculty({ ...filters, cursor: pager.cursor, limit: 25 });
+  const total = useFacultyCount(filters).data?.total;
   const departmentsQ = useDepartments({ all: true, status: 'ACTIVE' });
   const departments = new Map((departmentsQ.data?.items ?? []).map((d) => [d.id, d]));
   const departmentOptions = (departmentsQ.data?.items ?? []).map((d) => ({ value: d.id, label: `${d.code} — ${d.name}` }));
@@ -541,6 +542,7 @@ export default function FacultyPage() {
       <AdminPageHeader
         eyebrow="People"
         title="Faculty"
+        aside={<TotalBadge total={total} noun="faculty" filtered={filtered} />}
         subtitle="Teaching staff, what they teach and their invigilation duties"
         actions={
           <>

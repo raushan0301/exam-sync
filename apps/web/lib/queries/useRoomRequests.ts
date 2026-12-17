@@ -5,7 +5,7 @@ import { apiFetch } from '../api-client';
 import { hasStoredSession } from '../token-storage';
 import { queryKeys } from './queryKeys';
 import { fetchList } from './fetch-list';
-import type { ExtraRoomsState, RoomRequest, RoomRequestDetail, RoomRequestStatus } from './types';
+import type { ExtraRoomsState, FirstRoomRequest, PaginatedResult, RoomRequest, RoomRequestDetail, RoomRequestStatus } from './types';
 
 export interface UseRoomRequestsParams {
   status?: RoomRequestStatus;
@@ -31,6 +31,17 @@ export function useRoomRequests(params: UseRoomRequestsParams = {}) {
     queryFn: () => fetchList<RoomRequest>('/room-requests', query),
     enabled: hasStoredSession() && (params.enabled ?? true),
     staleTime: 5_000,
+  });
+}
+
+/** GET /room-requests/first — ADMIN. First room requests of sessions that were already answered, newest first. */
+export function useAnsweredFirstRoomRequests(params: { status?: RoomRequestStatus; cursor?: string; limit: number; enabled: boolean }) {
+  const query = { status: params.status, cursor: params.cursor, limit: String(params.limit) };
+  return useQuery({
+    queryKey: queryKeys.roomRequests({ ...query, first: 'true' }),
+    queryFn: () => apiFetch<PaginatedResult<FirstRoomRequest>>('/room-requests/first', { query }),
+    enabled: hasStoredSession() && params.enabled,
+    staleTime: 0,
   });
 }
 

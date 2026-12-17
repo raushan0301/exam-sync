@@ -406,6 +406,50 @@ describe('Submit for approval', () => {
   });
 });
 
+describe('Editing a saved quiz', () => {
+  it('keeps the saved time, and saving without touching it sends the same time', async () => {
+    seedSubjectAndBatch();
+    setMockQuizzes([makeQuiz({ id: 'q-edit', status: 'DRAFT', preferredDate: '2030-02-01T00:00:00.000Z', preferredTime: '1970-01-01T14:05:00.000Z' })]);
+    setMockQuizApprovalHistory([]);
+    setTokens(VALID_ACCESS_TOKEN, VALID_REFRESH_TOKEN);
+    let sent: Record<string, unknown> | null = null;
+    server.use(
+      http.patch(`${API_BASE_URL}/quizzes/:id`, async ({ request }) => {
+        sent = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(makeQuiz({ id: 'q-edit', status: 'DRAFT' }));
+      }),
+    );
+    renderWithProviders(<QuizDetailView quizId="q-edit" role="FACULTY" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+
+    const time = await screen.findByRole('group', { name: /preferred time/i });
+    expect(within(time).getByLabelText('Hour')).toHaveDisplayValue(/^0?2$/);
+    expect(within(time).getByLabelText('Minute')).toHaveDisplayValue('05');
+    expect(within(time).getByLabelText('AM or PM')).toHaveDisplayValue('PM');
+    expect(screen.queryByText(/1970/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(sent).toMatchObject({ preferred_date: '2030-02-01', preferred_time: '14:05' }));
+  });
+});
+
+describe('Waiting for approval', () => {
+  it('tells the faculty clearly that a submitted quiz is with the admin; the admin does not see it', async () => {
+    seedSubjectAndBatch();
+    setMockQuizzes([makeQuiz({ id: 'q-wait', status: 'SUBMITTED' })]);
+    setMockQuizApprovalHistory([]);
+    setTokens(VALID_ACCESS_TOKEN, VALID_REFRESH_TOKEN);
+    const faculty = renderWithProviders(<QuizDetailView quizId="q-wait" role="FACULTY" />);
+    expect(await screen.findByTestId('waiting-for-review')).toHaveTextContent('Waiting for admin approval');
+    faculty.unmount();
+
+    signInAsAdmin();
+    renderWithProviders(<QuizDetailView quizId="q-wait" role="ADMIN" />);
+    await screen.findByRole('button', { name: 'Approve' });
+    expect(screen.queryByTestId('waiting-for-review')).not.toBeInTheDocument();
+  });
+});
+
 describe('Approve / reject', () => {
   it('approve sends If-Match and succeeds', async () => {
     signInAsAdmin();

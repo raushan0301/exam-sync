@@ -1072,6 +1072,15 @@ export const handlers = [
     });
   }),
   http.get(`${API_BASE_URL}/students/:id/exam-schedule`, () => HttpResponse.json([])),
+  // Before `:id`, as in the API.
+  http.get(`${API_BASE_URL}/students/count`, ({ request }) => {
+    const status = new URL(request.url).searchParams.get('status');
+    return HttpResponse.json({ total: STUDENTS.filter((x) => !status || x.status === status).length });
+  }),
+  http.get(`${API_BASE_URL}/faculty/count`, ({ request }) => {
+    const status = new URL(request.url).searchParams.get('status');
+    return HttpResponse.json({ total: FACULTY.filter((x) => !status || x.status === status).length });
+  }),
   http.get(`${API_BASE_URL}/students/:id`, ({ params }) => {
     const s = STUDENTS.find((x) => x.id === params.id);
     return s ? HttpResponse.json(s) : HttpResponse.json({ message: 'Not found' }, { status: 404 });
@@ -2048,6 +2057,8 @@ export const handlers = [
     const page = items.slice(start, start + limit);
     return HttpResponse.json({ items: page, next_cursor: start + limit < items.length ? page[page.length - 1].id : null });
   }),
+
+  http.get(`${API_BASE_URL}/room-requests/first`, () => HttpResponse.json({ items: [], next_cursor: null })),
 
   http.get(`${API_BASE_URL}/room-requests/:id`, ({ params }) => {
     const req = ROOM_REQUESTS.find((r) => r.id === params.id);

@@ -4,17 +4,19 @@ import type { ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '@/components/ui';
 import { EXAM_TYPES } from '@/components/quiz/exam-types';
-import { shiftMonth, type DayState } from '@/lib/exam-calendar';
+import { shiftMonth, type DayTone } from '@/lib/exam-calendar';
 import { formatTime, formatTimeRange } from '@/lib/format-time';
 import type { CalendarEntry, CalendarExam } from '@/lib/queries/types';
 
 export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 /** Day colours, the same wherever the calendar is shown. */
-export const CELL: Record<DayState, string> = {
+export const CELL: Record<DayTone, string> = {
   PAST: 'border-transparent bg-neutral-100 text-text-subtle',
   HOLIDAY: 'border-border-strong bg-neutral-200 text-text',
-  CLASH: 'border-danger-border bg-danger-bg text-danger-text',
+  // Solid, so it is never mistaken for the soft red of an exam period.
+  CLASH: 'border-danger-text bg-danger-text text-white',
+  PERIOD: 'border-danger-border bg-danger-bg text-danger-text',
   BUSY: 'border-warning-border bg-warning-bg text-warning-text',
   FREE: 'border-success-border bg-success-bg text-success-text',
 };
@@ -76,7 +78,7 @@ function MonthButton({ label, onClick, children }: { label: string; onClick: () 
   );
 }
 
-export function Legend({ items }: { items: { state: DayState; label: string }[] }) {
+export function Legend({ items }: { items: { state: DayTone; label: string }[] }) {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-text-muted" aria-label="What the colours mean">
       {items.map((l) => (
@@ -96,7 +98,7 @@ export function EntryLines({ entries }: { entries: CalendarEntry[] }) {
     <ul className="flex flex-col gap-1 text-xs" aria-label="Holidays and exam periods this month">
       {entries.map((e) => (
         <li key={e.id} className="text-text-muted">
-          <span className="tabular-nums">{entryDates(e)}</span> · <span className="font-semibold text-text">{e.title}</span> ·{' '}
+          <span className="tabular-nums">{entryDates(e)}</span> · <span className={cn('font-semibold', e.kind === 'EXAM_PERIOD' ? 'text-danger-text' : 'text-text')}>{e.title}</span> ·{' '}
           {e.kind === 'HOLIDAY' ? 'holiday, no exams' : 'exam period'}
         </li>
       ))}

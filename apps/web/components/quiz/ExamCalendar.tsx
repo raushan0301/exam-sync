@@ -7,21 +7,23 @@ import { CELL, EntryLines, ExamList, Legend, MonthNav, WEEKDAYS, examCount, long
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { examToday } from '@/lib/attachable-quizzes';
 import { mapError } from '@/lib/error-mapping';
-import { batchClashes, byDate, dayState, entriesOn, holidayOn, leadingBlanks, monthDays, overlapsSlot, type DayState } from '@/lib/exam-calendar';
+import { batchClashes, byDate, dayState, dayTone, holidayOn, leadingBlanks, monthDays, overlapsSlot, periodOn, type DayTone } from '@/lib/exam-calendar';
 import type { CalendarEntry, CalendarExam, ExamPlan } from '@/lib/queries/types';
 import { useExamCalendar } from '@/lib/queries/useExamCalendar';
 import { useExamPlan } from '@/lib/queries/useExamPlan';
 import { BestDates, SlotNotes } from './ExamPlanHints';
 
-const LEGEND: { state: DayState; label: string }[] = [
+const LEGEND: { state: DayTone; label: string }[] = [
   { state: 'FREE', label: 'No exams' },
   { state: 'BUSY', label: 'Other exams, your batch is free' },
   { state: 'CLASH', label: 'Your batch has an exam' },
+  { state: 'PERIOD', label: 'Exam period' },
   { state: 'HOLIDAY', label: 'Holiday' },
   { state: 'PAST', label: 'Past' },
 ];
-const HOVER: Partial<Record<DayState, string>> = {
-  CLASH: 'hover:border-danger-text',
+const HOVER: Partial<Record<DayTone, string>> = {
+  CLASH: 'hover:opacity-90',
+  PERIOD: 'hover:border-danger-text',
   BUSY: 'hover:border-warning-text',
   FREE: 'hover:border-success-text',
 };
@@ -108,9 +110,10 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
               {days.map((date) => {
                 const exams = byDay.get(date) ?? [];
                 const state = dayState(date, exams, batchIds, today, entries);
+                const tone = dayTone(state, date, entries);
                 const past = state === 'PAST';
                 const holiday = holidayOn(entries, date);
-                const period = entriesOn(entries, date).find((e) => e.kind === 'EXAM_PERIOD');
+                const period = periodOn(entries, date);
                 const note = holiday ? holiday.title : period?.title;
                 const spoken = !ready
                   ? 'loading'
@@ -132,11 +135,12 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
                     aria-pressed={date === chosen}
                     aria-label={`${longDay(date)}: ${spoken}`}
                     data-state={ready ? state : 'LOADING'}
+                    data-tone={ready ? tone : undefined}
                     onClick={() => onSelect(date)}
                     className={cn(
                       'flex h-12 min-w-0 flex-col items-center justify-center rounded-md border px-0.5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 sm:h-14',
                       // Never coloured as free before the answer is in.
-                      ready || past ? cn(CELL[state], HOVER[state]) : 'animate-pulse border-transparent bg-neutral-100 text-text-muted',
+                      ready || past ? cn(CELL[tone], HOVER[tone]) : 'animate-pulse border-transparent bg-neutral-100 text-text-muted',
                       date === chosen && 'ring-2 ring-primary-800 ring-offset-1',
                     )}
                   >
@@ -160,7 +164,7 @@ export function ExamCalendar({ value, onSelect, batchIds, time, durationMinutes,
           </div>
 
           <Legend
-            items={LEGEND.filter((l) => (l.state !== 'CLASH' || batchIds.length > 0) && (l.state !== 'HOLIDAY' || entries.some((e) => e.kind === 'HOLIDAY'))).map(
+            items={LEGEND.filter((l) => (l.state !== 'CLASH' || batchIds.length > 0) && (l.state !== 'HOLIDAY' || entries.some((e) => e.kind === 'HOLIDAY')) && (l.state !== 'PERIOD' || entries.some((e) => e.kind === 'EXAM_PERIOD'))).map(
               (l) => (l.state === 'BUSY' && batchIds.length === 0 ? { ...l, label: 'Exams planned' } : l),
             )}
           />
